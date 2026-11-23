@@ -33,12 +33,21 @@ import java.security.MessageDigest
  */
 object Ed25519Verifier {
 
+    /**
+     * Two, spelled out. `BigInteger.TWO` reads better and does not exist
+     * before Android 13: it arrived with Java 9, and a field that is not there
+     * fails this object's initialiser, which the caller sees as a manifest
+     * that never verifies. The JVM the tests run on has it, so only lint's
+     * NewApi check can tell.
+     */
+    private val TWO = BigInteger.valueOf(2)
+
     /** Field modulus, 2^255 - 19. */
-    private val P = BigInteger.TWO.pow(255) - BigInteger.valueOf(19)
+    private val P = TWO.pow(255) - BigInteger.valueOf(19)
 
     /** Order of the base point group. */
     private val L =
-        BigInteger.TWO.pow(252) + BigInteger("27742317777372353535851937790883648493")
+        TWO.pow(252) + BigInteger("27742317777372353535851937790883648493")
 
     /** Curve constant d = -121665 / 121666. */
     private val D = BigInteger.valueOf(-121665)
@@ -46,9 +55,7 @@ object Ed25519Verifier {
         .mod(P)
 
     /** A square root of -1, used to pick the right root when decompressing. */
-    private val SQRT_M1 = BigInteger.TWO.modPow((P - BigInteger.ONE) / BigInteger.valueOf(4), P)
-
-    private val TWO = BigInteger.TWO
+    private val SQRT_M1 = TWO.modPow((P - BigInteger.ONE) / BigInteger.valueOf(4), P)
 
     /**
      * A point in extended homogeneous coordinates, where the affine point is
