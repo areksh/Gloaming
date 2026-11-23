@@ -1,8 +1,8 @@
 package sh.arek.gloaming.ui
 
-import java.time.Instant
-import java.time.ZoneId
-import java.time.temporal.ChronoUnit
+import java.util.Calendar
+import java.util.TimeZone
+import sh.arek.gloaming.domain.startOfLocalHour
 
 /**
  * The stretch of the night the strip draws: all of it, or the hours round now.
@@ -58,12 +58,15 @@ object NightStrips {
      * an hour off UTC has its ticks on its own hours, and stepped in real
      * hours, so the night the clocks go back has the hour of one o'clock twice.
      */
-    fun hourTicks(fromMillis: Long, untilMillis: Long, zone: ZoneId): List<HourTick> {
+    fun hourTicks(fromMillis: Long, untilMillis: Long, zone: TimeZone): List<HourTick> {
         val ticks = mutableListOf<HourTick>()
-        var at = Instant.ofEpochMilli(fromMillis).atZone(zone).truncatedTo(ChronoUnit.HOURS).plusHours(1)
-        while (at.toInstant().toEpochMilli() <= untilMillis) {
-            ticks += HourTick(at.toInstant().toEpochMilli(), at.hour, named = at.hour % 3 == 0)
-            at = at.plusHours(1)
+        val clock = Calendar.getInstance(zone)
+        var at = startOfLocalHour(fromMillis, zone) + TICK_STEP_MILLIS
+        while (at <= untilMillis) {
+            clock.timeInMillis = at
+            val hour = clock.get(Calendar.HOUR_OF_DAY)
+            ticks += HourTick(at, hour, named = hour % 3 == 0)
+            at += TICK_STEP_MILLIS
         }
         return ticks
     }
@@ -131,3 +134,6 @@ internal fun shortLabel(row: TimelineRow): String = when (val subject = row.subj
     is RowSubject.Pass -> subject.pass.name.substringBefore(" (")
     else -> row.title.substringBefore(",")
 }
+
+/** An hour of real time: the ticks step by this, so the night the clocks go back shows one o'clock twice. */
+private const val TICK_STEP_MILLIS = 3_600_000L

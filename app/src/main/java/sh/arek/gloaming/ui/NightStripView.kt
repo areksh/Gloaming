@@ -39,7 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import java.time.ZoneId
+import java.util.TimeZone
 import kotlin.math.floor
 import sh.arek.gloaming.astronomy.SkyBody
 import sh.arek.gloaming.ui.theme.Palette
@@ -96,7 +96,7 @@ fun NightStripView(timeline: Timeline, tolerance: Int, palette: Palette, modifie
     val window = NightStrips.window(timeline, zoom)
     val measurer = rememberTextMeasurer()
     val summary = remember(timeline) { NightStrips.summary(timeline) }
-    val zone = ZoneId.systemDefault()
+    val zone = TimeZone.getDefault()
     val inWindow = window.fromMillis..window.untilMillis
 
     val chart = timeline.chart
@@ -149,7 +149,7 @@ private class StripScene(
     val ticks: List<StripTick>,
     val trip: List<Long>,
     val tolerance: Int,
-    val zone: ZoneId,
+    val zone: TimeZone,
 )
 
 /** One step of a body's bar: its two ends, its middle, and its height there. */

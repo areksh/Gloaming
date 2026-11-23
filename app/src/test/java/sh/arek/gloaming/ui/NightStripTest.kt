@@ -1,7 +1,6 @@
 package sh.arek.gloaming.ui
 
 import java.time.Instant
-import java.time.ZoneId
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -101,21 +100,21 @@ class NightStripTest {
 
     @Test
     fun `hour ticks every hour, every third named`() {
-        val ticks = NightStrips.hourTicks(at("2026-12-14T15:39:00Z"), at("2026-12-14T21:10:00Z"), ZoneId.of("Europe/London"))
+        val ticks = NightStrips.hourTicks(at("2026-12-14T15:39:00Z"), at("2026-12-14T21:10:00Z"), TimeZone.getTimeZone("Europe/London"))
         assertEquals(listOf(16, 17, 18, 19, 20, 21), ticks.map { it.hour })
         assertEquals(listOf(18, 21), ticks.filter { it.named }.map { it.hour })
     }
 
     @Test
     fun `hour ticks on the night the clocks go back`() {
-        val ticks = NightStrips.hourTicks(at("2026-10-24T22:30:00Z"), at("2026-10-25T03:30:00Z"), ZoneId.of("Europe/London"))
+        val ticks = NightStrips.hourTicks(at("2026-10-24T22:30:00Z"), at("2026-10-25T03:30:00Z"), TimeZone.getTimeZone("Europe/London"))
         assertEquals(listOf(0, 1, 1, 2, 3), ticks.map { it.hour })
         assertEquals(listOf(hour, hour, hour, hour), ticks.zipWithNext { a, b -> b.atMillis - a.atMillis })
     }
 
     @Test
     fun `hour ticks fall on the local hour where the zone is half an hour off`() {
-        val kolkata = ZoneId.of("Asia/Kolkata")
+        val kolkata = TimeZone.getTimeZone("Asia/Kolkata")
         val ticks = NightStrips.hourTicks(at("2026-12-14T12:10:00Z"), at("2026-12-14T15:40:00Z"), kolkata)
         assertEquals(listOf(18, 19, 20, 21), ticks.map { it.hour })
         assertEquals(listOf(at("2026-12-14T12:30:00Z"), at("2026-12-14T13:30:00Z"), at("2026-12-14T14:30:00Z"), at("2026-12-14T15:30:00Z")), ticks.map { it.atMillis })

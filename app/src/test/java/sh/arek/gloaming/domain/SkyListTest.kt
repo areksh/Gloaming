@@ -1,7 +1,7 @@
 package sh.arek.gloaming.domain
 
 import java.time.Instant
-import java.time.ZoneOffset
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,7 +19,7 @@ class SkyListTest {
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 
-    private val utc = ZoneOffset.UTC
+    private val utc = TimeZone.getTimeZone("UTC")
     private val every = PassChannel.entries.toSet()
 
     private fun pass(
@@ -79,6 +79,16 @@ class SkyListTest {
         val sky = SkyList.of(night(passes = listOf(late)), now, every, utc)
 
         assertEquals(listOf(at("2026-11-02T19:00:00Z")), sky.passHours.map { it.first })
+    }
+
+    /** The heading is an hour on the observer's clock, which need not be an hour of UTC. */
+    @Test
+    fun `groups by the local hour where the zone is half an hour off`() {
+        val late = pass("2026-11-02T18:56:00Z") // highest 19:01, which is 00:31 in Kolkata
+
+        val sky = SkyList.of(night(passes = listOf(late)), now, every, TimeZone.getTimeZone("Asia/Kolkata"))
+
+        assertEquals(listOf(at("2026-11-02T18:30:00Z")), sky.passHours.map { it.first })
     }
 
     @Test

@@ -1,8 +1,6 @@
 package sh.arek.gloaming.domain
 
-import java.time.Instant
-import java.time.ZoneId
-import java.time.temporal.ChronoUnit
+import java.util.TimeZone
 import sh.arek.gloaming.astronomy.ConstellationTonight
 import sh.arek.gloaming.astronomy.PlanetTonight
 import sh.arek.gloaming.astronomy.SkyEvent
@@ -42,7 +40,7 @@ data class SkyList(
             list: TonightList,
             nowMillis: Long,
             channels: Set<PassChannel>,
-            zone: ZoneId = ZoneId.systemDefault(),
+            zone: TimeZone = TimeZone.getDefault(),
         ): SkyList {
             val shown = list.passes.filter { it.channel in channels }.sortedBy { it.risesAt }
             val (gone, ahead) = shown.partition { it.setsAt <= nowMillis }
@@ -51,7 +49,7 @@ data class SkyList(
             // a heading of 18:00.
             val hours = ahead
                 .sortedBy { it.peaksAt }
-                .groupBy { Instant.ofEpochMilli(it.peaksAt).atZone(zone).truncatedTo(ChronoUnit.HOURS).toInstant().toEpochMilli() }
+                .groupBy { startOfLocalHour(it.peaksAt, zone) }
                 .toList()
                 .sortedBy { it.first }
 
@@ -71,3 +69,19 @@ data class SkyList(
         }
     }
 }
+
+/**
+ * The instant the hour [millis] falls in began, on the clock [zone] keeps.
+ *
+ * By the zone's offset rather than by rounding the instant, so a zone half an
+ * hour off UTC gets its own hours and not Greenwich's. Done with `TimeZone`
+ * because `java.time` needs core library desugaring below Android 8 and none
+ * is configured: reaching for `ZoneId` here once crashed Tonight and Sky on
+ * every Android 7 phone.
+ */
+internal fun startOfLocalHour(millis: Long, zone: TimeZone): Long {
+    val offset = zone.getOffset(millis)
+    return Math.floorDiv(millis + offset, LOCAL_HOUR_MILLIS) * LOCAL_HOUR_MILLIS - offset
+}
+
+private const val LOCAL_HOUR_MILLIS = 3_600_000L
