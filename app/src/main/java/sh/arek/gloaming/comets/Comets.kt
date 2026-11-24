@@ -266,6 +266,12 @@ object Comets {
      * Evaluated for tonight rather than reusing the calendar entry, because the
      * calendar entry is about the best night of the year and what is wanted
      * here is where to look now.
+     *
+     * Tonight is [Twilight.nightAhead], the same night the rest of the tonight
+     * list describes: the darkness under way, or the next. It used to be the
+     * night nearest now, which in the morning is the one just ended, so the
+     * rows gave a best time already past and last night's moon. The night is
+     * handed on by its middle, which is the night nearest to itself.
      */
     fun tonight(
         document: CometsDocument?,
@@ -276,9 +282,11 @@ object Comets {
     ): List<SkyEvent> {
         val comets = document?.comets ?: return emptyList()
         val threshold = settings.cometMagnitudeThreshold.toDouble()
+        val night = Twilight.nightAhead(latitude, longitude, nowMillis) ?: return emptyList()
+        val middle = night.first + (night.last - night.first) / 2
 
         return comets
-            .mapNotNull { nightFor(it, latitude, longitude, settings, nowMillis) }
+            .mapNotNull { nightFor(it, latitude, longitude, settings, middle, nowMillis) }
             .filter { night ->
                 val magnitude = night.magnitude ?: return@filter false
                 magnitude <= threshold && night.best.altitude > 0.0

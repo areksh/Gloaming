@@ -431,6 +431,31 @@ class CometsTest {
         )
     }
 
+    /**
+     * In the morning, tonight is the night ahead. The list used to take the
+     * night nearest now, which after dawn is the one just ended, so the comet
+     * rows gave a best time already past and last night's moon.
+     */
+    @Test
+    fun `describes the coming night in the morning`() {
+        val now = at("1997-03-29T09:00:00Z")
+        val listed = tonight(comet(), now = "1997-03-29T09:00:00Z").first()
+
+        assertTrue(Instant.ofEpochMilli(listed.at).toString(), listed.at > now)
+    }
+
+    /** And at night it is still the night under way, not the next one. */
+    @Test
+    fun `describes the night under way at night`() {
+        val now = at("1997-03-29T23:00:00Z")
+        val listed = tonight(comet(), now = "1997-03-29T23:00:00Z").first()
+
+        assertTrue(
+            Instant.ofEpochMilli(listed.at).toString(),
+            kotlin.math.abs(listed.at - now) < 12 * 3_600_000L,
+        )
+    }
+
     /** No darkness means nothing to list, which at high latitude in June is the answer. */
     @Test
     fun `lists nothing where the sun does not set`() {
