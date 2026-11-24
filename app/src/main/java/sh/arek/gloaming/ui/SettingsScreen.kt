@@ -1728,11 +1728,11 @@ private const val VERDICTS_SHOWN = 8
 
 /**
  * `SimpleDateFormat` rather than `java.time`: minSdk 24 without core library
- * desugaring, the same constraint the calendar screen works under.
+ * desugaring, the same constraint the calendar screen works under. Made when
+ * used, because one made once keeps the zone the app was started in.
  */
-private val ANSWERED_ON = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault())
-
-private fun answeredOn(millis: Long): String = ANSWERED_ON.format(Date(millis))
+private fun answeredOn(millis: Long): String =
+    SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(millis))
 
 /**
  * Whether the app sets its own alert thresholds from the verdicts.
