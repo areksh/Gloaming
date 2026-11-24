@@ -72,6 +72,11 @@ class PassPoller(
     private val now: () -> Long = System::currentTimeMillis,
     private val darkness: DarknessAt = DarknessAt(Twilight::isDark),
     private val localMinuteOfDay: (Long) -> Int = ::deviceLocalMinuteOfDay,
+    /**
+     * What the bookmark's fingerprint is keyed with, read from wherever the
+     * settings above come from. See [BookmarkFingerprint] for why it has to be.
+     */
+    private val bookmarkSalt: () -> String = { "" },
 ) {
 
     private companion object {
@@ -132,8 +137,13 @@ class PassPoller(
         }
 
         val held = state.read()
+        // The bookmark only holds while the settings it was worked out from
+        // do. One made for another position, bar or lead - or made before
+        // bookmarks carried a fingerprint at all - is passed over, and this
+        // check works the answer out again.
+        val inputs = BookmarkFingerprint.passes(user, bookmarkSalt())
         val due = held.nextPassCheckAt
-        if (due != null && at < due) {
+        if (due != null && at < due && held.passCheckFingerprint == inputs) {
             return PassPollResult(PassPlanner.Decision.Resting, due)
         }
 
@@ -209,6 +219,7 @@ class PassPoller(
                 lastTrainAlertAt =
                     if (channel == PassChannel.Trains) at else held.lastTrainAlertAt,
                 nextPassCheckAt = wake,
+                passCheckFingerprint = inputs,
                 // Written as well as scheduled: an alarm does not survive a
                 // reboot, and losing a follow the user has already acted on is
                 // worst at exactly the moment it matters.

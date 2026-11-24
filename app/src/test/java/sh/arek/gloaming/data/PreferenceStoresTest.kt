@@ -327,8 +327,10 @@ class PreferenceStoresTest {
         lastBrightAlertAt = 1_700_000_170_000,
         lastTrainAlertAt = 1_700_000_180_000,
         nextPassCheckAt = 1_700_000_200_000,
+        passCheckFingerprint = "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
         announcedEvents = setOf("SolarEclipse|1700000000000|Tonight"),
         nextEventCheckAt = 1_700_000_300_000,
+        eventCheckFingerprint = "f0e1d2c3b4a5968778695a4b3c2d1e0f",
         announcedComets = setOf("C/1995 O1 (Hale-Bopp)"),
         syncedEvents = setOf("SolarEclipse|1817197223000|42"),
         syncedDestination = CalendarSync.DeviceCalendar,
@@ -442,6 +444,88 @@ class PreferenceStoresTest {
         PreferencesSettingsStore(prefs).clear()
 
         assertEquals(emptySet<String>(), prefs.all.keys intersect written)
+    }
+
+    // --- the bookmark salt ---
+
+    /**
+     * A state written before bookmarks carried a fingerprint reads back with
+     * none, which no fingerprint the poller works out can equal - so the first
+     * check after an update ignores the old bookmark and looks again.
+     */
+    @Test
+    fun `a bookmark from before fingerprints existed reads back without one`() {
+        val prefs = FakeSharedPreferences()
+        prefs.edit()
+            .putLong("next_pass_check_at", 1_700_000_200_000)
+            .putLong("next_event_check_at", 1_700_000_300_000)
+            .commit()
+
+        val state = PreferencesAlertStateStore(prefs).read()
+
+        assertEquals(1_700_000_200_000, state.nextPassCheckAt)
+        assertNull(state.passCheckFingerprint)
+        assertNull(state.eventCheckFingerprint)
+    }
+
+    @Test
+    fun `the bookmark salt is made once and then kept`() {
+        val prefs = FakeSharedPreferences()
+
+        val first = PreferencesBookmarkSalt(prefs).read()
+
+        assertTrue(first, Regex("[0-9a-f]{32}").matches(first))
+        assertEquals(first, PreferencesBookmarkSalt(prefs).read())
+        assertNotEquals(first, PreferencesBookmarkSalt(FakeSharedPreferences()).read())
+    }
+
+    /** An ordinary save is not a reason to forget every bookmark. */
+    @Test
+    fun `saving the settings keeps the bookmark salt`() {
+        val prefs = FakeSharedPreferences()
+        val salt = PreferencesBookmarkSalt(prefs).read()
+
+        PreferencesSettingsStore(prefs).write(everySettingChanged())
+        PreferencesSettingsStore(prefs).write(everySettingChanged().copy(threshold = 20))
+
+        assertEquals(salt, PreferencesBookmarkSalt(prefs).read())
+    }
+
+    /**
+     * Turning before-unlock alerting off clears the mirror so that no position
+     * stays in the weaker store. A fingerprint worked out from that position is
+     * still in the alert state beside it until the poller next runs, and with
+     * the salt left behind it could be matched against every place in turn.
+     */
+    @Test
+    fun `clearing the settings takes the bookmark salt with the position it hid`() {
+        val prefs = FakeSharedPreferences()
+        PreferencesSettingsStore(prefs).write(everySettingChanged())
+        val salt = PreferencesBookmarkSalt(prefs).read()
+
+        PreferencesSettingsStore(prefs).clear()
+
+        assertNotEquals(salt, PreferencesBookmarkSalt(prefs).read())
+    }
+
+    /** The same, for a mirror reduced from the precise position to the grid cell. */
+    @Test
+    fun `making the stored position coarser takes the bookmark salt with the finer one`() {
+        val prefs = FakeSharedPreferences()
+        val precise = UserSettings(
+            latitude = 55.95,
+            longitude = -3.19,
+            alertsBeforeUnlock = true,
+            preciseLocationBeforeUnlock = true,
+        )
+        PreferencesSettingsStore(prefs).write(precise)
+        val salt = PreferencesBookmarkSalt(prefs).read()
+
+        PreferencesSettingsStore(prefs).write(
+            precise.copy(latitude = 56.0, longitude = -3.0, preciseLocationBeforeUnlock = false),
+        )
+
+        assertNotEquals(salt, PreferencesBookmarkSalt(prefs).read())
     }
 }
 

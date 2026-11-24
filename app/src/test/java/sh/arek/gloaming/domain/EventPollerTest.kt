@@ -142,12 +142,62 @@ class EventPollerTest {
     fun `rests without recomputing the calendar when its moment has not come`() = runTest {
         val settings = Settings(located.copy(cloudGateEnabled = false))
         val now = at("2027-07-01T00:00:00Z")
-        val state = State(AlertState(nextEventCheckAt = now + 3_600_000))
+        val state = State(
+            AlertState(
+                nextEventCheckAt = now + 3_600_000,
+                eventCheckFingerprint = BookmarkFingerprint.events(settings.value, salt = ""),
+            ),
+        )
         val calls = mutableListOf<Long>()
 
         val result = poller(settings, state, Notifier(), now, calls = calls).poll()
 
         assertEquals(EventPlanner.Decision.Resting, result.decision)
+        assertTrue(calls.toString(), calls.isEmpty())
+    }
+
+    /**
+     * The moment asked for is only a reason to rest while the answers it was
+     * worked out from still stand. Starring tonight's eclipse, moving, or
+     * asking for more notice used to change nothing until the old bookmark ran
+     * out, up to twelve hours later.
+     */
+    @Test
+    fun `a moment asked for under other settings does not hold a check back`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false, eventAlertsEnabled = true))
+        val state = State()
+        val notifier = Notifier()
+        // Twenty minutes before the eclipse's hour of notice falls due.
+        val now = at("2027-08-02T06:51:11Z")
+
+        // An earlier check, with an hour's notice asked for, leaves a bookmark.
+        val earlier = poller(settings, state, notifier, now).poll()
+        assertTrue(earlier.decision.toString(), earlier.decision !is EventPlanner.Decision.Announce)
+        assertTrue(state.value.nextEventCheckAt!! > now + 60_000L)
+
+        // Two hours' notice makes it due already.
+        settings.value = settings.value.copy(eventAlertLeadMinutes = 120)
+        val result = poller(settings, state, notifier, now + 60_000L).poll()
+
+        assertTrue(
+            "rested on a bookmark made for other settings: ${result.decision}",
+            result.decision is EventPlanner.Decision.Announce,
+        )
+    }
+
+    /** And with nothing changed, the bookmark the last check left still holds. */
+    @Test
+    fun `a moment asked for under the same settings still holds`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val state = State()
+        val now = at("2027-08-02T06:51:11Z")
+        val calls = mutableListOf<Long>()
+
+        val earlier = poller(settings, state, Notifier(), now).poll()
+        val result = poller(settings, state, Notifier(), now + 60_000L, calls = calls).poll()
+
+        assertEquals(EventPlanner.Decision.Resting, result.decision)
+        assertEquals(earlier.nextWakeAtMillis, result.nextWakeAtMillis)
         assertTrue(calls.toString(), calls.isEmpty())
     }
 

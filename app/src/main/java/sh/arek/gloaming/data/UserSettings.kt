@@ -787,6 +787,18 @@ data class AlertState(
     val nextPassCheckAt: Long? = null,
 
     /**
+     * What [nextPassCheckAt] was worked out from: the fingerprint of the
+     * settings and position the pass poller read when it wrote the bookmark.
+     *
+     * A bookmark is only a reason to do nothing while its inputs stand, so the
+     * poller ignores one whose fingerprint is not what the settings give now -
+     * or which has none, as every bookmark written before these existed. See
+     * [sh.arek.gloaming.domain.BookmarkFingerprint], which is also why this is
+     * safe to keep here in device-encrypted storage.
+     */
+    val passCheckFingerprint: String? = null,
+
+    /**
      * The calendar notices already given, keyed by event and phase.
      *
      * A set rather than a single "last announced", because two events can be
@@ -798,6 +810,9 @@ data class AlertState(
 
     /** When the calendar poller asked to be woken next. */
     val nextEventCheckAt: Long? = null,
+
+    /** What [nextEventCheckAt] was worked out from; see [passCheckFingerprint]. */
+    val eventCheckFingerprint: String? = null,
 
     /**
      * The comets the app has spoken about, by name, so it can say when one is

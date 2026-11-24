@@ -97,6 +97,9 @@ private const val KEY_LAST_PASS_CATALOGUE = "last_pass_catalogue"
 private const val KEY_FOLLOWING_CATALOGUE = "following_catalogue"
 private const val KEY_FOLLOWING_PEAK_AT = "following_peak_at"
 private const val KEY_FOLLOWING_RISES_AT = "following_rises_at"
+private const val KEY_PASS_CHECK_FINGERPRINT = "next_pass_check_fingerprint"
+private const val KEY_EVENT_CHECK_FINGERPRINT = "next_event_check_fingerprint"
+private const val KEY_BOOKMARK_SALT = "bookmark_salt"
 
 private const val UNSET = Long.MIN_VALUE
 
@@ -317,7 +320,15 @@ class PreferencesSettingsStore(private val prefs: SharedPreferences) : SettingsS
     }
 
     override fun write(settings: UserSettings) {
+        // Read before the edit. For the before-unlock mirror this flag going
+        // off means the position here is about to become coarser than the one
+        // held, and the bookmark salt has to go with the finer one; see
+        // PreferencesBookmarkSalt. For the ordinary store it changes nothing
+        // that matters: a new salt costs one check that ignores its bookmark.
+        val coarsened = prefs.getBoolean(KEY_PRECISE_BEFORE_UNLOCK, false) &&
+            !settings.preciseLocationBeforeUnlock
         prefs.edit().apply {
+            if (coarsened) remove(KEY_BOOKMARK_SALT)
             if (settings.latitude == null) {
                 remove(KEY_LATITUDE)
             } else {
@@ -421,9 +432,59 @@ class PreferencesSettingsStore(private val prefs: SharedPreferences) : SettingsS
      *
      * Found by watching a calendar row id vanish six seconds after it was
      * written, with the write and the read-back both provably correct.
+     *
+     * The bookmark salt goes too, though [PreferencesBookmarkSalt] wrote it.
+     * It is kept beside these settings because it hides the position in them,
+     * and it has to leave with that position for the same reason.
      */
     fun clear() {
-        prefs.edit().apply { SETTINGS_KEYS.forEach(::remove) }.apply()
+        prefs.edit().apply {
+            SETTINGS_KEYS.forEach(::remove)
+            remove(KEY_BOOKMARK_SALT)
+        }.apply()
+    }
+}
+
+/**
+ * The random value the pollers' bookmark fingerprints are keyed with.
+ *
+ * The fingerprints sit in the alert state, which is device-encrypted and so
+ * readable before first unlock, and they are worked out from the position the
+ * poller read. Keyed with a value nobody can read from the same place, a
+ * fingerprint says nothing about that position; unkeyed, trying every square
+ * kilometre on Earth recovers it in seconds. See
+ * [sh.arek.gloaming.domain.BookmarkFingerprint].
+ *
+ * So [prefs] must be the store the poll's settings are read from - whichever
+ * [BootAware.pollSettings] chooses. With before-unlock alerting off that is the
+ * credential-encrypted one, beside the precise position. With it on it is the
+ * device-encrypted mirror, where the salt protects nothing and need not: the
+ * position it would hide is in the same file.
+ *
+ * The salt is dropped whenever a position it was used on leaves that file or
+ * is made coarser there, because a fingerprint written before then is still in
+ * the alert state until its poller next runs, and with the old salt beside it
+ * it would give the old position back. [PreferencesSettingsStore.clear] does
+ * the first and [PreferencesSettingsStore.write] the second. A new salt only
+ * means the next check ignores its bookmark and looks again.
+ */
+class PreferencesBookmarkSalt(private val prefs: SharedPreferences) {
+
+    /** The salt, made on first use. */
+    fun read(): String = synchronized(LOCK) {
+        prefs.getString(KEY_BOOKMARK_SALT, null)
+            ?: fresh().also { prefs.edit().putString(KEY_BOOKMARK_SALT, it).apply() }
+    }
+
+    private fun fresh(): String = ByteArray(SALT_BYTES)
+        .also { java.security.SecureRandom().nextBytes(it) }
+        .joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+
+    private companion object {
+        const val SALT_BYTES = 16
+
+        /** One for the process: two first reads at once must agree on the salt. */
+        val LOCK = Any()
     }
 }
 
@@ -510,6 +571,8 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             lastTrainAlertAt = prefs.getLong(KEY_LAST_TRAIN_ALERT_AT, UNSET)
                 .takeIf { it != UNSET },
             nextPassCheckAt = prefs.getLong(KEY_NEXT_PASS_CHECK_AT, UNSET).takeIf { it != UNSET },
+            passCheckFingerprint = prefs.getString(KEY_PASS_CHECK_FINGERPRINT, null),
+            eventCheckFingerprint = prefs.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
             announcedEvents = prefs.getStringSet(KEY_ANNOUNCED_EVENTS, emptySet()).orEmpty(),
             announcedComets = prefs.getStringSet(KEY_ANNOUNCED_COMETS, emptySet()).orEmpty(),
             syncedEvents = prefs.getStringSet(KEY_SYNCED_EVENTS, emptySet()).orEmpty(),
@@ -561,6 +624,10 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
                 ?: remove(KEY_NEXT_EVENT_CHECK_AT)
             state.nextPassCheckAt?.let { putLong(KEY_NEXT_PASS_CHECK_AT, it) }
                 ?: remove(KEY_NEXT_PASS_CHECK_AT)
+            state.passCheckFingerprint?.let { putString(KEY_PASS_CHECK_FINGERPRINT, it) }
+                ?: remove(KEY_PASS_CHECK_FINGERPRINT)
+            state.eventCheckFingerprint?.let { putString(KEY_EVENT_CHECK_FINGERPRINT, it) }
+                ?: remove(KEY_EVENT_CHECK_FINGERPRINT)
             state.lastPassCatalogue?.let { putInt(KEY_LAST_PASS_CATALOGUE, it) }
                 ?: remove(KEY_LAST_PASS_CATALOGUE)
             state.followingCatalogue?.let { putInt(KEY_FOLLOWING_CATALOGUE, it) }

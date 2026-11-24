@@ -360,13 +360,69 @@ class PassPollerTest {
         val from = 1637712000000L
         val now = from + 60_000L
         val notifier = Notifier()
-        val state = State(AlertState(nextPassCheckAt = now + 3_600_000L))
+        val settings = settings()
+        val state = State(
+            AlertState(
+                nextPassCheckAt = now + 3_600_000L,
+                passCheckFingerprint = BookmarkFingerprint.passes(settings.value, salt = ""),
+            ),
+        )
 
-        val result = poller(settings(), state, notifier, Cache(document, 600_000L), now).poll()
+        val result = poller(settings, state, notifier, Cache(document, 600_000L), now).poll()
 
         assertEquals(PassPlanner.Decision.Resting, result.decision)
         assertEquals(now + 3_600_000L, result.nextWakeAtMillis)
         assertTrue(notifier.announced.isEmpty())
+    }
+
+    /**
+     * The moment it asked for was worked out from one set of answers - where
+     * the observer is, how high a pass has to climb, how much notice they want
+     * - and is only a reason to do nothing while those answers stand. Lowering
+     * the bar at dusk used to change nothing until the old bookmark ran out,
+     * up to six hours later, with the pass it would now have announced gone.
+     */
+    @Test
+    fun `a moment asked for under other settings does not hold a check back`() = runTest {
+        val from = 1637712000000L
+        val pass = firstVisiblePass(from)
+        val now = pass.peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val settings = settings()
+        val state = State()
+        val cache = Cache(document, 600_000L)
+
+        // An earlier check under a longer lead leaves its bookmark behind.
+        settings.value = settings.value.copy(passAlertLeadMinutes = 10)
+        val earlier = poller(settings, state, notifier, cache, now).poll()
+        assertTrue(earlier.decision.toString(), earlier.decision is PassPlanner.Decision.TooSoon)
+        assertTrue(state.value.nextPassCheckAt!! > now + 60_000L)
+
+        settings.value = settings.value.copy(passAlertLeadMinutes = 30)
+        val result = poller(settings, state, notifier, cache, now + 60_000L).poll()
+
+        assertTrue(
+            "rested on a bookmark made for other settings: ${result.decision}",
+            result.decision is PassPlanner.Decision.Announce,
+        )
+    }
+
+    /** And with nothing changed, the bookmark the last check left still holds. */
+    @Test
+    fun `a moment asked for under the same settings still holds`() = runTest {
+        val from = 1637712000000L
+        val pass = firstVisiblePass(from)
+        val now = pass.peaksAt - 20 * 60_000L
+        val settings = settings()
+        settings.value = settings.value.copy(passAlertLeadMinutes = 10)
+        val state = State()
+        val cache = Cache(document, 600_000L)
+
+        val earlier = poller(settings, state, Notifier(), cache, now).poll()
+        val result = poller(settings, state, Notifier(), cache, now + 60_000L).poll()
+
+        assertEquals(PassPlanner.Decision.Resting, result.decision)
+        assertEquals(earlier.nextWakeAtMillis, result.nextWakeAtMillis)
     }
 
     @Test

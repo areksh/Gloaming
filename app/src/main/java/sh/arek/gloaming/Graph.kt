@@ -30,6 +30,7 @@ import sh.arek.gloaming.data.ManifestRepository
 import sh.arek.gloaming.data.OpenMeteoWeather
 import sh.arek.gloaming.data.OutlookStore
 import sh.arek.gloaming.data.PreferencesAlertStateStore
+import sh.arek.gloaming.data.PreferencesBookmarkSalt
 import sh.arek.gloaming.data.PreferencesSettingsStore
 import sh.arek.gloaming.data.SatelliteRepository
 import sh.arek.gloaming.data.SettingsStore
@@ -163,6 +164,20 @@ object Graph {
     fun alertState(context: Context): AlertStateStore =
         PreferencesAlertStateStore(devicePreferences(context))
 
+    /**
+     * The value the pass and calendar pollers key their bookmark fingerprints
+     * with, from the same store [BootAware.pollSettings] reads the settings
+     * from - which is the rule that keeps a fingerprint from giving away a
+     * position stronger storage is protecting. See [PreferencesBookmarkSalt].
+     */
+    private fun bookmarkSalt(context: Context): String = PreferencesBookmarkSalt(
+        if (BootAware.beforeUnlockEnabled(context)) {
+            devicePreferences(context)
+        } else {
+            credentialPreferences(context)
+        },
+    ).read()
+
     /** Tonight's outlook, in whichever store [BootAware.outlookPartition] chooses. */
     fun outlookStore(context: Context): OutlookStore = BootAware.outlookStore(context)
 
@@ -293,6 +308,7 @@ object Graph {
             state = alertState(application),
             notifier = AndroidPassNotifier(application),
             follower = AndroidPassFollower(application),
+            bookmarkSalt = { bookmarkSalt(application) },
         )
     }
 
@@ -321,6 +337,7 @@ object Graph {
             state = alertState(application),
             notifier = AndroidEventNotifier(application),
             calendarWriter = calendarWriter(application),
+            bookmarkSalt = { bookmarkSalt(application) },
         )
     }
 

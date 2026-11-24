@@ -99,6 +99,11 @@ class EventPoller(
     private val calendarWriter: CalendarWriter? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val localMinuteOfDay: (Long) -> Int = ::deviceLocalMinuteOfDay,
+    /**
+     * What the bookmark's fingerprint is keyed with, read from wherever the
+     * settings above come from. See [BookmarkFingerprint] for why it has to be.
+     */
+    private val bookmarkSalt: () -> String = { "" },
 ) {
 
     suspend fun poll(): EventPollResult {
@@ -122,8 +127,13 @@ class EventPoller(
         }
 
         val held = state.read()
+        // The bookmark only holds while the settings it was worked out from
+        // do. One made before an event was starred, a position moved or more
+        // notice asked for - or made before bookmarks carried a fingerprint at
+        // all - is passed over, and this check works the answer out again.
+        val inputs = BookmarkFingerprint.events(user, bookmarkSalt())
         val due = held.nextEventCheckAt
-        if (due != null && at < due) {
+        if (due != null && at < due && held.eventCheckFingerprint == inputs) {
             return EventPollResult(EventPlanner.Decision.Resting, due)
         }
 
@@ -198,6 +208,7 @@ class EventPoller(
                 announcedEvents = remembered,
                 announcedComets = comets,
                 nextEventCheckAt = wake,
+                eventCheckFingerprint = inputs,
                 syncedEvents = synced.rows,
                 syncedDestination = synced.destination,
             ),
