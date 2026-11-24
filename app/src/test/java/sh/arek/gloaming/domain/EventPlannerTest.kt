@@ -329,6 +329,78 @@ class EventPlannerTest {
         assertEquals(now + EventPlanner.DORMANT_INTERVAL_MILLIS, wake)
     }
 
+    /**
+     * Two notices can fall due on one check, and a check says one thing. The
+     * second was then behind the clock, so "the soonest notice still ahead" did
+     * not count it and the wake fell half a day out - past the end of a
+     * conjunction that lasts an evening.
+     */
+    @Test
+    fun `comes back at once when a second notice is already due`() {
+        val now = at("2026-11-16T01:20:00Z")
+        val first = conjunction(at = "2026-11-16T01:50:00Z")
+        val second = conjunction(at = "2026-11-16T01:50:01Z")
+        val events = listOf(first, second)
+
+        val decision = EventPlanner.decide(events, now, settings, AlertState(), 12 * 60, null)
+        val announced = decision as EventPlanner.Decision.Announce
+        val told = AlertState(
+            announcedEvents = setOf(EventPlanner.key(announced.event, announced.phase)),
+        )
+
+        val wake = EventPlanner.nextWake(decision, events, now, settings, told)
+
+        assertEquals("slept on with a notice already due", now, wake)
+    }
+
+    /**
+     * The bound on that: the wake at once follows an announcement and nothing
+     * else, and every announcement is recorded, so there is one fewer notice
+     * due each time. With the last of them said, the sleep is the ordinary one.
+     */
+    @Test
+    fun `sleeps as usual once everything due has been said`() {
+        val now = at("2026-11-16T01:20:00Z")
+        val first = conjunction(at = "2026-11-16T01:50:00Z")
+        val second = conjunction(at = "2026-11-16T01:50:01Z")
+        val events = listOf(first, second)
+        val told = AlertState(
+            announcedEvents = setOf(
+                EventPlanner.key(first, EventPlanner.Phase.Tonight),
+                EventPlanner.key(second, EventPlanner.Phase.Tonight),
+            ),
+        )
+
+        val wake = EventPlanner.nextWake(
+            EventPlanner.Decision.Announce(second, EventPlanner.Phase.Tonight),
+            events,
+            now,
+            settings,
+            told,
+        )
+
+        assertEquals(now + EventPlanner.DORMANT_INTERVAL_MILLIS, wake)
+    }
+
+    /**
+     * A notice the cloud is holding back stays due for as long as its event
+     * lasts. Coming straight back for it would wake the phone every minute
+     * under an overcast sky, so only an announcement earns the wake at once.
+     */
+    @Test
+    fun `does not come back at once for a notice the cloud is holding`() {
+        val now = at("2026-11-16T01:20:00Z")
+        val events = listOf(conjunction(at = "2026-11-16T01:50:00Z"))
+        val overcast = CloudCover(total = 100, low = 100, mid = 0, high = 0)
+
+        val decision = EventPlanner.decide(events, now, settings, AlertState(), 12 * 60, overcast)
+        assertTrue(decision.toString(), decision is EventPlanner.Decision.TooCloudy)
+
+        val wake = EventPlanner.nextWake(decision, events, now, settings, AlertState())
+
+        assertEquals(now + EventPlanner.DORMANT_INTERVAL_MILLIS, wake)
+    }
+
     // --- keeping the record small ---
 
     /** The announced-keys record cannot grow without bound. */

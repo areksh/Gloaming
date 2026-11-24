@@ -303,22 +303,6 @@ object PassPlanner {
     }
 
     /**
-     * When to wake next, given what was decided.
-     *
-     * The next interesting moment rather than a fixed interval: the point at
-     * which the elements want freshening, the point at which the alert is due,
-     * or - once a pass has been dealt with - after it has finished, so the one
-     * behind it can be considered.
-     */
-    /**
-     * When to look again.
-     *
-     * [passes], [settings] and [state] are the same ones [decide] was given,
-     * and they are needed for one case only: having announced a pass, the
-     * planner must still wake for another channel's pass that falls due before
-     * this one is over. See the [Decision.Announce] branch.
-     */
-    /**
      * The soonest moment another channel needs an alert, or null if none does.
      *
      * Channels that have already spoken and are still inside their interval are
@@ -326,6 +310,12 @@ object PassPlanner {
      * Anything else is worth a wake, even if the pass turns out not to be
      * announced when we get there - one spare wake is cheap and a missed pass
      * is what this exists to prevent.
+     *
+     * A moment already behind [now] counts, as long as the pass itself has yet
+     * to peak. A wake that lands late finds two channels due together and can
+     * only speak for one of them; the other's alert moment is in the past by
+     * then, and leaving it out for that reason slept until the announced pass
+     * had set - past the other's lead, and sometimes past the pass.
      */
     private fun soonestElsewhere(
         passes: List<SatellitePass>,
@@ -336,11 +326,11 @@ object PassPlanner {
     ): Long? = passes
         .asSequence()
         .filter { it.channel != announced }
+        .filter { it.peaksAt > now }
         .filter {
             channelFreeAt(it.channel, settings, state) <= it.peaksAt - settings.passAlertLeadMillis
         }
         .map { it.peaksAt - settings.passAlertLeadMillis }
-        .filter { it > now }
         .minOrNull()
 
     /** When [channel] may next speak, given what it last said. */
@@ -350,6 +340,19 @@ object PassPlanner {
         state: AlertState,
     ): Long = lastAlertAt(channel, state)?.plus(intervalMillis(channel, settings)) ?: Long.MIN_VALUE
 
+    /**
+     * When to wake next, given what was decided.
+     *
+     * The next interesting moment rather than a fixed interval: the point at
+     * which the elements want freshening, the point at which the alert is due,
+     * or - once a pass has been dealt with - after it has finished, so the one
+     * behind it can be considered.
+     *
+     * [passes], [settings] and [state] are the same ones [decide] was given,
+     * and they are needed for one case only: having announced a pass, the
+     * planner must still wake for another channel's pass that falls due before
+     * this one is over. See the [Decision.Announce] branch.
+     */
     fun nextWake(
         decision: Decision,
         now: Long,
@@ -403,10 +406,20 @@ object PassPlanner {
          * 03:00:53 armed the next wake for its own set at 03:34, sleeping past
          * 03:18:24 when the station's pass came due. The station was never
          * mentioned.
+         *
+         * When the other channel's alert is already due, the answer is [now]:
+         * wake again at once, which the alarm's own floor turns into a minute
+         * or so. That cannot go round for ever. It is asked for only after an
+         * announcement, and only for a channel other than the one that spoke
+         * which is free to speak itself. Every announcement closes its channel
+         * for that channel's interval, so with three channels at most two such
+         * wakes follow one another; and a wake that announces nothing takes
+         * one of the other branches here, none of which answers [now].
          */
         is Decision.Announce -> {
             // Waiting out this pass is a cadence and arrives when it arrives.
-            // The other channel's alert is a deadline, so it gets the early ask.
+            // The other channel's alert is a deadline, so it gets the early
+            // ask - which for a deadline already gone is this instant.
             val afterThisPass = decision.pass.setsAt + 1
             val elsewhere = soonestElsewhere(passes, decision.pass.channel, now, settings, state)
                 ?.let { Delivery.askAt(it, now) }

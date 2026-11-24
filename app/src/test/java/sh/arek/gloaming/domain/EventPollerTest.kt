@@ -227,6 +227,41 @@ class EventPollerTest {
         )
     }
 
+    /**
+     * Two notices due on one check, start to finish: one on this wake, a wake
+     * at once for the other, and then the ordinary sleep. The bookmark written
+     * after the first is the wake itself, so the second check is not Resting.
+     */
+    @Test
+    fun `says two notices due together on two wakes a moment apart`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val state = State()
+        val notifier = Notifier()
+        val now = at("2026-11-16T01:20:00Z")
+        val pair = listOf("2026-11-16T01:50:00Z", "2026-11-16T01:50:01Z").map {
+            SkyEvent(
+                kind = EventKind.Conjunction,
+                at = at(it),
+                from = at(it),
+                until = at(it),
+                title = "Mars and Jupiter at their closest",
+                detail = "1.2 degrees apart.",
+                visibility = Visibility.Good,
+            )
+        }
+
+        val first = poller(settings, state, notifier, now, events = pair).poll()
+        assertEquals(1, notifier.told.size)
+        assertEquals("did not come straight back for the second", now, first.nextWakeAtMillis)
+
+        val second = poller(settings, state, notifier, now + 60_000L, events = pair).poll()
+        assertEquals(pair, notifier.told.map { it.first })
+        assertTrue(
+            "came straight back with nothing left to say",
+            second.nextWakeAtMillis > now + 60 * 60_000L,
+        )
+    }
+
     // --- comets ---
 
     /**

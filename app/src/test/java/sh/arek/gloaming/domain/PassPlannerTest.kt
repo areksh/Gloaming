@@ -536,6 +536,72 @@ class PassPlannerTest {
         assertEquals(announced.setsAt + 1, wake)
     }
 
+    /**
+     * A late wake can find two channels due at once: the phone slept through
+     * both alert moments, which is what an inexact alarm does. One is announced
+     * on that wake, and the other must not then wait for the first pass to set
+     * - by which time its own lead is gone, or the pass is. Its alert moment is
+     * already behind us, so "the soonest moment ahead" never saw it.
+     */
+    @Test
+    fun `wakes again at once when another channel is already due`() {
+        val now = peak - 20 * 60_000L
+        val announced = pass(peaksAt = now + 20 * 60_000L, catalogue = 20580)
+        val station = pass(peaksAt = now + 25 * 60_000L, catalogue = 25544)
+        // Both alerts fell due before this wake.
+        assertTrue(station.peaksAt - PassPlanner.LEAD_MILLIS < now)
+
+        val wake = PassPlanner.nextWake(
+            PassPlanner.Decision.Announce(announced),
+            now,
+            listOf(announced, station),
+            settings,
+            AlertState(),
+        )
+
+        assertEquals("slept on with the station already due", now, wake)
+    }
+
+    /**
+     * The bound on that. A channel that has just spoken is closed for its
+     * interval, so the wake at once is only ever for a channel that can still
+     * speak, and there are no more of those than there are channels.
+     */
+    @Test
+    fun `does not wake at once for a due pass on a channel that cannot speak`() {
+        val now = peak - 20 * 60_000L
+        val announced = pass(peaksAt = now + 20 * 60_000L, catalogue = 20580)
+        val station = pass(peaksAt = now + 25 * 60_000L, catalogue = 25544)
+
+        val wake = PassPlanner.nextWake(
+            PassPlanner.Decision.Announce(announced),
+            now,
+            listOf(announced, station),
+            settings,
+            AlertState(lastIssAlertAt = now - 60_000L),
+        )
+
+        assertEquals(announced.setsAt + 1, wake)
+    }
+
+    /** A pass already at its highest is over as far as an alert goes. */
+    @Test
+    fun `does not wake at once for another channel's pass that has peaked`() {
+        val now = peak - 20 * 60_000L
+        val announced = pass(peaksAt = now + 20 * 60_000L, catalogue = 20580)
+        val gone = pass(peaksAt = now - 60_000L, catalogue = 25544)
+
+        val wake = PassPlanner.nextWake(
+            PassPlanner.Decision.Announce(announced),
+            now,
+            listOf(announced, gone),
+            settings,
+            AlertState(),
+        )
+
+        assertEquals(announced.setsAt + 1, wake)
+    }
+
     @Test
     fun `does not follow anything live unless asked`() {
         val settings = UserSettings()

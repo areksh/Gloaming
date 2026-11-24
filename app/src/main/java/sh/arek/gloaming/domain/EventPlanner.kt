@@ -338,6 +338,24 @@ object EventPlanner {
      * end of any event it concerned. Coming back when the silence lifts gives
      * the notice its one remaining chance, and if the event has finished by
      * then [due] finds nothing and nothing is said.
+     *
+     * The other exception is a second notice that was due on the check which
+     * has just announced one. A check says one thing, and the notice left over
+     * is behind [now] too, so it used to wait out the dormant half day and was
+     * lost if its event ended first. After an announcement, with something
+     * else still due, the answer is [now]: come back at once, which the
+     * alarm's own floor turns into a minute or so.
+     *
+     * That cannot go round for ever, and the reason is in the two conditions.
+     * It follows an announcement and nothing else - a notice held back by cloud
+     * stays due for as long as its event lasts, and coming straight back for
+     * that would wake the phone every minute under an overcast sky. And every
+     * announcement is in [state] by the time this is asked, which [due] then
+     * leaves out, so each wake at once has one notice fewer to find and the
+     * run is no longer than the notices that were due.
+     *
+     * @param state as it stands after this check, with anything it announced
+     *   already recorded.
      */
     fun nextWake(
         decision: Decision,
@@ -346,6 +364,8 @@ object EventPlanner {
         settings: UserSettings,
         state: AlertState,
     ): Long {
+        if (decision is Decision.Announce && due(events, now, settings, state) != null) return now
+
         val soonest = announceable(events, settings)
             .flatMap { event ->
                 Phase.entries
