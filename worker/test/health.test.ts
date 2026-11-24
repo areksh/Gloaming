@@ -7,6 +7,7 @@ import {
   notifyMaintainer,
   readHealth,
   recordOutcome,
+  reportFailure,
   reportStaleness,
 } from "../src/health";
 
@@ -307,6 +308,77 @@ describe("reportStaleness", () => {
     await reportStaleness(env, quiet.deps, healthy("stale-d"));
 
     expect(quiet.sent).toHaveLength(0);
+  });
+});
+
+describe("reportFailure", () => {
+  const withTopic = {
+    ...env,
+    NTFY_BASE_URL: "https://ntfy.example",
+    NTFY_TOPIC: "topic",
+  } as unknown as Env;
+
+  /** ntfy refusing the first [refusals] pushes and accepting the rest. */
+  const ntfy = (refusals: number) => {
+    const offered: { title: string; accepted: boolean }[] = [];
+    let left = refusals;
+    const fetcher = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      const accepted = left-- <= 0;
+      offered.push({ title: new Headers(init?.headers).get("Title") ?? "", accepted });
+      return accepted ? new Response("ok") : new Response("rate limited", { status: 429 });
+    }) as unknown as typeof fetch;
+    return { offered, deps: { fetch: fetcher, now } };
+  };
+
+  const failing = { ok: false, error: "503" } as const;
+  const ok = { ok: true } as const;
+
+  it("says a source is failing once, when ntfy takes it", async () => {
+    const source = uniqueSource();
+    const net = ntfy(0);
+
+    await reportFailure(withTopic, net.deps, source, failing);
+    await reportFailure(withTopic, net.deps, source, failing);
+
+    expect(net.offered).toEqual([{ title: `Gloaming: ${source} is failing`, accepted: true }]);
+  });
+
+  it("says a source is failing again when ntfy refused it", async () => {
+    const source = uniqueSource();
+    const net = ntfy(1);
+
+    await reportFailure(withTopic, net.deps, source, failing);
+    await reportFailure(withTopic, net.deps, source, failing);
+    await reportFailure(withTopic, net.deps, source, failing);
+
+    expect(net.offered.map((o) => o.accepted)).toEqual([false, true]);
+  });
+
+  it("says a source recovered again when ntfy refused it", async () => {
+    const source = uniqueSource();
+    await reportFailure(withTopic, ntfy(0).deps, source, failing);
+    const net = ntfy(1);
+
+    await reportFailure(withTopic, net.deps, source, ok);
+    await reportFailure(withTopic, net.deps, source, ok);
+    await reportFailure(withTopic, net.deps, source, ok);
+
+    expect(net.offered).toEqual([
+      { title: `Gloaming: ${source} recovered`, accepted: false },
+      { title: `Gloaming: ${source} recovered`, accepted: true },
+    ]);
+  });
+
+  // Nobody was told it was failing, so there is nothing to take back.
+  it("does not announce the recovery of a failure that was never announced", async () => {
+    const source = uniqueSource();
+    const net = ntfy(Number.POSITIVE_INFINITY);
+    await reportFailure(withTopic, net.deps, source, failing);
+
+    const quiet = ntfy(0);
+    await reportFailure(withTopic, quiet.deps, source, ok);
+
+    expect(quiet.offered).toHaveLength(0);
   });
 });
 

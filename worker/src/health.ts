@@ -238,6 +238,60 @@ export async function reportStaleness(env: Env, deps: Deps, health: Health): Pro
   }
 }
 
+/**
+ * Where the maintainer's having been told a source is failing is kept.
+ *
+ * One object per source rather than one list, because the fetcher keeps the
+ * same record for its own sources from another machine, and a shared list
+ * rewritten by two writers would lose one's update to the other's.
+ */
+const failingLatchKey = (source: string) => `internal/alerted/${source}.json`;
+
+/**
+ * Alerts on a source going into failure and coming back out of it, until the
+ * alert is accepted.
+ *
+ * The same rule as [reportStaleness]: the latch records what the maintainer
+ * has been *told*, so an alert ntfy refused leaves it as it was and the alert
+ * is made again on the next run. It used to be sent only on the transition
+ * into failure, with the answer ignored, so a 429 at that moment lost it for
+ * good and a source could fail for days unannounced. Still once per episode
+ * when ntfy accepts it, so a source down for an hour does not produce twenty
+ * identical alerts.
+ *
+ * A recovery is only announced for a failure that was: if the maintainer
+ * never heard that a source was failing, there is nothing to take back.
+ */
+export async function reportFailure(
+  env: Env,
+  deps: Deps,
+  source: string,
+  outcome: Outcome,
+): Promise<void> {
+  const told = (await env.DATA.get(failingLatchKey(source))) !== null;
+
+  if (!outcome.ok && !told) {
+    const delivered = await notifyMaintainer(env, deps, {
+      title: `Gloaming: ${source} is failing`,
+      body: outcome.error,
+    });
+    if (delivered) {
+      await env.DATA.put(
+        failingLatchKey(source),
+        JSON.stringify({ source, told_at: deps.now().toISOString() }),
+      );
+    }
+  } else if (outcome.ok && told) {
+    const delivered = await notifyMaintainer(env, deps, {
+      title: `Gloaming: ${source} recovered`,
+      body: `${source} is publishing again.`,
+    });
+    if (delivered) {
+      await env.DATA.delete(failingLatchKey(source));
+    }
+  }
+}
+
 /** Publishes the composed health document for anyone debugging from outside. */
 export async function publishHealth(env: Env, sources: string[], now: Date): Promise<Health> {
   const health = await composeHealth(env, sources, now);

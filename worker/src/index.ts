@@ -11,6 +11,7 @@ import {
   notifyMaintainer,
   publishHealth,
   recordOutcome,
+  reportFailure,
   reportStaleness,
   type Outcome,
 } from "./health";
@@ -72,7 +73,9 @@ interface SourceRun {
  *
  * Alerting only on the edge into and out of failure is deliberate: a source
  * down for an hour would otherwise produce twenty identical alerts and train
- * the maintainer to ignore them.
+ * the maintainer to ignore them. The edge is the one the maintainer was told
+ * about, so an alert ntfy refused is made again next run - see
+ * [reportFailure].
  *
  * The failure is returned rather than thrown, so one broken source cannot stop
  * the others from running. The caller rethrows at the end, which keeps a failed
@@ -105,19 +108,8 @@ async function runSource(
   }
 
   try {
-    const transition = await recordOutcome(env, source, outcome, deps.now());
-
-    if (transition === "failed" && !outcome.ok) {
-      await notifyMaintainer(env, deps, {
-        title: `Gloaming: ${source} is failing`,
-        body: outcome.error,
-      });
-    } else if (transition === "recovered") {
-      await notifyMaintainer(env, deps, {
-        title: `Gloaming: ${source} recovered`,
-        body: `${source} is publishing again.`,
-      });
-    }
+    await recordOutcome(env, source, outcome, deps.now());
+    await reportFailure(env, deps, source, outcome);
 
     // Composed first, then judged: a source that has simply stopped being
     // attempted is invisible to the outcome above, because there is no outcome.

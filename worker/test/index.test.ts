@@ -254,3 +254,57 @@ describe("when the health record cannot be written", () => {
     ]);
   });
 });
+
+/**
+ * A "source is failing" alert used to be sent only on the transition into
+ * failure, with nothing checking that ntfy took it. A 429 at that moment lost
+ * it for good, and the source could then fail for days unannounced.
+ */
+describe("a failing alert ntfy did not accept", () => {
+  const SWPC_CRON = "*/5 * * * *";
+  const context = {
+    waitUntil: () => {},
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("is sent again on the next run, and only until it is accepted", async () => {
+    const offline = {
+      ...env,
+      SWPC_OVATION_URL: "http://127.0.0.1:1/ovation",
+      NTFY_BASE_URL: "https://ntfy.example",
+      NTFY_TOPIC: "topic",
+    } as unknown as Env;
+    await env.DATA.delete(["internal/health/swpc.json", "internal/alerted/swpc.json"]);
+
+    const offered: { title: string; accepted: boolean }[] = [];
+    let refuseNext = true;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://ntfy.example/")) throw new Error(`unreachable: ${url}`);
+      const title = new Headers(init?.headers).get("Title") ?? "";
+      if (!title.includes("swpc")) return new Response("ok");
+      const accepted = !refuseNext;
+      refuseNext = false;
+      offered.push({ title, accepted });
+      return accepted ? new Response("ok") : new Response("rate limited", { status: 429 });
+    });
+
+    for (const minute of ["05", "10", "15"]) {
+      const controller = {
+        cron: SWPC_CRON,
+        scheduledTime: Date.parse(`2026-08-22T09:${minute}:00Z`),
+        noRetry: () => {},
+      } as ScheduledController;
+      await worker.scheduled(controller, offline, context).catch(() => {});
+    }
+
+    expect(offered).toEqual([
+      { title: "Gloaming: swpc is failing", accepted: false },
+      { title: "Gloaming: swpc is failing", accepted: true },
+    ]);
+  });
+});
