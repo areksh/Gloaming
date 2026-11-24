@@ -49,6 +49,39 @@ class FileVerdictLogTest {
         assertEquals(emptyList<Verdict>(), log().read())
     }
 
+    /**
+     * A file that will not parse read as empty, so the next answer was
+     * written over the whole season before it. The history is what every
+     * calibrated default rests on, and one damaged write must not cost it.
+     */
+    @Test
+    fun `an answer after a damaged file does not overwrite the history`() {
+        val log = log()
+        log.append(verdict(at = 1L))
+        log.append(verdict(at = 2L))
+        log.append(verdict(at = 3L))
+        val file = File(temporaryFolder.root, FileVerdictLog.FILE_NAME)
+        val history = file.readText()
+        file.writeText(history.take(20))
+
+        log.append(verdict(at = 4L))
+
+        assertEquals(listOf(4L), log.read().map { it.answeredAtMillis })
+        val kept = temporaryFolder.root.listFiles()!!.filter { it.name != FileVerdictLog.FILE_NAME }
+        assertTrue("the damaged history was not kept aside", kept.any { it.readText() == history.take(20) })
+    }
+
+    @Test
+    fun `clearing takes a damaged copy kept aside with it`() {
+        val log = log()
+        File(temporaryFolder.root, FileVerdictLog.FILE_NAME).writeText("{ truncated")
+        log.append(verdict())
+
+        log.clear()
+
+        assertEquals(emptyList<String>(), temporaryFolder.root.list()!!.toList())
+    }
+
     @Test
     fun `round-trips a verdict and the sky it was about`() {
         log().append(verdict())

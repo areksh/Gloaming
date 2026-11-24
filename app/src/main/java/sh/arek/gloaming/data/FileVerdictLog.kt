@@ -32,10 +32,12 @@ class FileVerdictLog(directory: File, private val cap: Int = CAP) : VerdictLog {
         directory.mkdirs()
     }
 
-    override fun read(): List<Verdict> {
+    override fun read(): List<Verdict> = held() ?: emptyList()
+
+    /** What the file holds, or null where there is a file and it will not parse. */
+    private fun held(): List<Verdict>? {
         if (!file.isFile) return emptyList()
-        return runCatching { json.decodeFromString(serializer, file.readText()) }
-            .getOrDefault(emptyList())
+        return runCatching { json.decodeFromString(serializer, file.readText()) }.getOrNull()
     }
 
     /**
@@ -43,20 +45,41 @@ class FileVerdictLog(directory: File, private val cap: Int = CAP) : VerdictLog {
      *
      * Never throws, for the reason the journal does not: a full disk should
      * cost a record, not a broadcast receiver.
+     *
+     * Written aside and renamed into place, so a write the disk cannot finish
+     * leaves the history as it was rather than truncated. A file that will not
+     * parse is renamed out of the way first rather than written over: a
+     * season of answers is what every calibrated default rests on, and a
+     * damaged copy can still be recovered by hand where an overwritten one
+     * cannot.
      */
     override fun append(verdict: Verdict) {
         runCatching {
-            val kept = (read() + verdict).takeLast(cap)
-            file.writeText(json.encodeToString(serializer, kept))
+            val before = held() ?: run {
+                val aside = File(file.parentFile, "$DAMAGED_PREFIX${System.currentTimeMillis()}")
+                if (!file.renameTo(aside)) return
+                emptyList()
+            }
+            val kept = (before + verdict).takeLast(cap)
+            val temporary = File(file.parentFile, "$FILE_NAME.tmp")
+            temporary.writeText(json.encodeToString(serializer, kept))
+            if (!temporary.renameTo(file)) temporary.delete()
         }
     }
 
+    /** Everything, including any damaged copy kept aside: clearing means gone. */
     override fun clear() {
-        runCatching { file.delete() }
+        runCatching {
+            file.delete()
+            file.parentFile?.listFiles { _, name -> name.startsWith(DAMAGED_PREFIX) }?.forEach { it.delete() }
+        }
     }
 
     companion object {
         const val FILE_NAME = "verdicts.json"
+
+        /** A copy that would not parse, set aside with when it was found. */
+        private const val DAMAGED_PREFIX = "$FILE_NAME.damaged-"
 
         /**
          * Two seasons' worth, which is well past the point the recommendations
