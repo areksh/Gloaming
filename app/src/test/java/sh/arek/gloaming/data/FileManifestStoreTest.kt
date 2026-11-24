@@ -45,13 +45,33 @@ class FileManifestStoreTest {
     }
 
     // A half-written pair must not be presented as usable. Reading it back
-    // would hand the repository a body and signature that cannot match.
+    // would hand the repository a body and signature that cannot match. The
+    // two files are the layout before the pair was kept in one, still read on
+    // an install updated from it.
     @Test
-    fun `returns null when only one of the two files exists`() {
-        store().write(CachedManifest("{}".toByteArray(), ByteArray(64)))
-        File(temporaryFolder.root, "manifest.sig").delete()
+    fun `returns null when only one of the two old files exists`() {
+        File(temporaryFolder.root, "manifest.json").writeBytes("{}".toByteArray())
 
         assertNull(store().read())
+    }
+
+    @Test
+    fun `returns null for a file too short to hold the signature it claims`() {
+        File(temporaryFolder.root, "manifest.signed").writeBytes(byteArrayOf(0, 0, 0, 64, 1, 2))
+
+        assertNull(store().read())
+    }
+
+    @Test
+    fun `a new write replaces the old two files`() {
+        File(temporaryFolder.root, "manifest.json").writeBytes("""{"schema":1}""".toByteArray())
+        File(temporaryFolder.root, "manifest.sig").writeBytes(ByteArray(64))
+
+        store().write(CachedManifest("""{"schema":2}""".toByteArray(), ByteArray(64)))
+
+        assertArrayEquals("""{"schema":2}""".toByteArray(), store().read()!!.body)
+        assertTrue(!File(temporaryFolder.root, "manifest.json").exists())
+        assertTrue(!File(temporaryFolder.root, "manifest.sig").exists())
     }
 
     @Test

@@ -1,5 +1,6 @@
 package sh.arek.gloaming.data
 
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
@@ -7,7 +8,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.HttpResult
 
@@ -385,4 +388,103 @@ class ManifestRepositoryTest {
 
         assertEquals("https://sky.arek.sh/v2/status.json", manifest.endpoints["status"])
     }
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private fun serving(signer: Signer, body: ByteArray) = FakeFetcher(
+        mapOf(
+            manifestUrl to Result.success(body),
+            "$manifestUrl.sig" to Result.success(signer.sign(body)),
+        ),
+    )
+
+    /**
+     * The store wrote the signature and then the body, so a kill between the
+     * two left the new signature beside the old body. That pair fails
+     * verification, the app then holds no manifest, and with nothing to
+     * compare against the rollback guard let any older signed copy in.
+     */
+    @Test
+    fun `a write cut short on disk does not let an older manifest back in`() = runTest {
+        val signer = Signer()
+        val current = manifestBody(2_000, "https://sky.arek.sh/v1/status.json")
+        val next = manifestBody(3_000, "https://sky.arek.sh/v3/status.json")
+        val replayed = manifestBody(1_000, "https://attacker.example/status.json")
+        val store = FileManifestStore(folder.root)
+        store.write(CachedManifest(current, signer.sign(current)))
+        // What a kill between the two writes of the next manifest left behind.
+        File(folder.root, "manifest.sig").writeBytes(signer.sign(next))
+
+        val manifest = ManifestRepository(serving(signer, replayed), store, signer.publicKey, manifestUrl).refresh()
+
+        assertEquals("https://sky.arek.sh/v1/status.json", manifest.endpoints["status"])
+    }
+
+    /** A write that cannot finish leaves the whole of the copy before it. */
+    @Test
+    fun `a write that cannot be completed leaves the copy before it`() {
+        val signer = Signer()
+        val current = manifestBody(2_000, "https://sky.arek.sh/v1/status.json")
+        val next = manifestBody(3_000, "https://sky.arek.sh/v3/status.json")
+        val store = FileManifestStore(folder.root)
+        store.write(CachedManifest(current, signer.sign(current)))
+
+        folder.root.setWritable(false)
+        try {
+            runCatching { store.write(CachedManifest(next, signer.sign(next))) }
+        } finally {
+            folder.root.setWritable(true)
+        }
+
+        val held = store.read()!!
+        assertTrue(Ed25519Check.verifies(signer.publicKey, held))
+    }
+
+    /** An install updated from the two-file layout keeps the manifest it held. */
+    @Test
+    fun `reads a manifest kept in the old two-file layout`() {
+        val signer = Signer()
+        val current = manifestBody(2_000, "https://sky.arek.sh/v1/status.json")
+        File(folder.root, "manifest.json").writeBytes(current)
+        File(folder.root, "manifest.sig").writeBytes(signer.sign(current))
+
+        val held = FileManifestStore(folder.root).read()!!
+
+        assertArrayEquals(current, held.body)
+        assertTrue(Ed25519Check.verifies(signer.publicKey, held))
+    }
+
+    @Test
+    fun `refuses a manifest issued more than a day ahead of the device clock`() = runTest {
+        val signer = Signer()
+        val current = manifestBody(1_000, "https://sky.arek.sh/v1/status.json")
+        val ahead = manifestBody(now / 1000 + 2 * 24 * 3600, "https://sky.arek.sh/v9/status.json")
+        val store = FakeStore(CachedManifest(current, signer.sign(current)))
+
+        val manifest = ManifestRepository(serving(signer, ahead), store, signer.publicKey, manifestUrl, now = { now })
+            .refresh()
+
+        assertEquals("https://sky.arek.sh/v1/status.json", manifest.endpoints["status"])
+        assertArrayEquals(current, store.stored!!.body)
+    }
+
+    @Test
+    fun `accepts a manifest a little ahead of a slow device clock`() = runTest {
+        val signer = Signer()
+        val current = manifestBody(1_000, "https://sky.arek.sh/v1/status.json")
+        val ahead = manifestBody(now / 1000 + 3600, "https://sky.arek.sh/v2/status.json")
+        val store = FakeStore(CachedManifest(current, signer.sign(current)))
+
+        val manifest = ManifestRepository(serving(signer, ahead), store, signer.publicKey, manifestUrl, now = { now })
+            .refresh()
+
+        assertEquals("https://sky.arek.sh/v2/status.json", manifest.endpoints["status"])
+    }
+}
+
+/** Whether a held pair verifies, the check the repository makes of it. */
+private object Ed25519Check {
+    fun verifies(publicKey: ByteArray, held: CachedManifest): Boolean =
+        sh.arek.gloaming.crypto.Ed25519Verifier.verify(publicKey, held.body, held.signature)
 }

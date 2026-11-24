@@ -58,7 +58,7 @@ class ManifestRepository(
         val attempt = runCatching { fetchAndVerify() }
         val fetched = attempt.getOrNull()
 
-        if (fetched != null && !isRollback(fetched.manifest, cached)) {
+        if (fetched != null && !isRollback(fetched.manifest, cached) && !isAhead(fetched.manifest)) {
             store.write(fetched.cached)
             return fetched.manifest
         }
@@ -89,6 +89,9 @@ class ManifestRepository(
      */
     private fun isRollback(fetched: Manifest, cached: Manifest?): Boolean =
         cached != null && fetched.issuedAt < cached.issuedAt
+
+    private fun isAhead(fetched: Manifest): Boolean =
+        fetched.issuedAt * 1000L > now() + MAXIMUM_LEAD_MILLIS
 
     /** The cached manifest, if one is present and still verifies. */
     fun lastKnownGood(): Manifest? = runCatching { verifyCached() }.getOrNull()
@@ -141,5 +144,7 @@ class ManifestRepository(
     companion object {
         /** The documented budget: the manifest costs one request a day. */
         const val REFRESH_INTERVAL_MILLIS: Long = 24 * 60 * 60 * 1000L
+
+        const val MAXIMUM_LEAD_MILLIS: Long = 24 * 60 * 60 * 1000L
     }
 }

@@ -1,9 +1,14 @@
 package sh.arek.gloaming.data
 
+import java.io.ByteArrayOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.io.IOException
 
 /**
- * Keeps the last known-good manifest as two files in the app's private storage.
+ * Keeps the last known-good manifest, and its signature, in one file in the
+ * app's private storage.
  *
  * A plain file rather than DataStore or Room: this is one small opaque blob and
  * its signature, written about once a day, and it must be readable early in a
@@ -12,40 +17,67 @@ import java.io.File
  * The bytes are stored exactly as received. The signature covers those exact
  * bytes, so anything that re-encoded them - even re-serialising equivalent JSON
  * - would make the cached copy fail verification.
+ *
+ * One file, written aside and moved into place, so the body and the signature
+ * are replaced together or not at all. They used to be two files written one
+ * after the other, and a kill between the two left a pair that failed
+ * verification: the app then held no manifest, and with nothing to compare
+ * against, the rollback guard let any older signed copy back in. The old pair
+ * is still read when it is all there is, so an update keeps what it held.
  */
-class FileManifestStore(directory: File) : ManifestStore {
+class FileManifestStore(private val directory: File) : ManifestStore {
 
-    private val bodyFile = File(directory, "manifest.json")
-    private val signatureFile = File(directory, "manifest.sig")
+    private val file = File(directory, "manifest.signed")
+    private val legacyBodyFile = File(directory, "manifest.json")
+    private val legacySignatureFile = File(directory, "manifest.sig")
 
     init {
         directory.mkdirs()
     }
 
     override fun read(): CachedManifest? {
-        if (!bodyFile.isFile || !signatureFile.isFile) return null
-        return runCatching { CachedManifest(bodyFile.readBytes(), signatureFile.readBytes()) }
+        if (file.isFile) return runCatching { decode(file.readBytes()) }.getOrNull()
+        if (!legacyBodyFile.isFile || !legacySignatureFile.isFile) return null
+        return runCatching { CachedManifest(legacyBodyFile.readBytes(), legacySignatureFile.readBytes()) }
             .getOrNull()
     }
 
-    /**
-     * The body file's own timestamp, the same choice the element and comet
-     * caches make: the body is written last, so this stamps the moment the
-     * pair was complete.
-     */
-    override fun writtenAt(): Long? = bodyFile.takeIf { it.isFile }?.lastModified()
+    /** The moment the copy held was moved into place. */
+    override fun writtenAt(): Long? =
+        (file.takeIf { it.isFile } ?: legacyBodyFile.takeIf { it.isFile })?.lastModified()
 
     /**
-     * Writes the signature first, then the body.
+     * Writes the pair aside and renames it over the copy held, which replaces
+     * it in one step. A write that does not finish leaves the old copy whole.
      *
-     * A crash between the two leaves a signature that does not match the older
-     * body, so the pair fails verification and is discarded - which is correct.
-     * The other order could leave a new body paired with an old signature, and
-     * that also fails, so either way the store fails closed rather than
-     * presenting an unverified manifest as trusted.
+     * @throws IOException when the new copy could not be put in place.
      */
     override fun write(cached: CachedManifest) {
-        signatureFile.writeBytes(cached.signature)
-        bodyFile.writeBytes(cached.body)
+        val temporary = File(directory, "${file.name}.tmp")
+        temporary.writeBytes(encode(cached))
+        if (!temporary.renameTo(file)) {
+            temporary.delete()
+            throw IOException("could not move the new manifest into place")
+        }
+        legacyBodyFile.delete()
+        legacySignatureFile.delete()
+    }
+
+    private fun encode(cached: CachedManifest): ByteArray {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).use {
+            it.writeInt(cached.signature.size)
+            it.write(cached.signature)
+            it.write(cached.body)
+        }
+        return bytes.toByteArray()
+    }
+
+    private fun decode(bytes: ByteArray): CachedManifest {
+        val input = DataInputStream(bytes.inputStream())
+        val length = input.readInt()
+        if (length < 0 || length > bytes.size - Int.SIZE_BYTES) throw IOException("manifest file is damaged")
+        val signature = ByteArray(length).also { input.readFully(it) }
+        return CachedManifest(bytes.copyOfRange(Int.SIZE_BYTES + length, bytes.size), signature)
     }
 }
