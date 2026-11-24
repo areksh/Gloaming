@@ -146,9 +146,11 @@ pasting the whole URL builds a nonsense hostname; the fetcher checks the format
 and says so rather than letting you find out from a DNS error.
 
 The token needs object read and write, not admin: this reads and writes the
-breaker flag, its own record of the last trip and the health record, writes
-`sats.json`, and deletes the first two when the breaker clears. It cannot
-create or delete buckets.
+breaker flag, its own record of the last trip, the health record and its record
+of having told you a source is failing (`internal/alerted/`), writes
+`sats.json`, and deletes the first two when the breaker clears and the last
+once you have been told the source recovered. It cannot create or delete
+buckets.
 
 ## 6. Configuration
 

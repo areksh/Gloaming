@@ -15,7 +15,7 @@ import {
 } from "./comets";
 import { fetchThroughBreaker } from "./breaker";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
-import { notifyMaintainer, recordOutcome, type Alerting } from "./health";
+import { recordOutcome, reportFailure, type Alerting } from "./health";
 import type { ObjectStore } from "./store";
 
 export const CELESTRAK_SOURCE = "celestrak";
@@ -166,22 +166,14 @@ async function recordFailure(
   now: Date,
 ): Promise<string> {
   try {
-    const transition = await recordOutcome(
-      store,
-      CELESTRAK_SOURCE,
-      { ok: false, error: message },
-      now,
-    );
-    // Only on the edge into failure. A source down for a day would otherwise
-    // produce twelve identical alerts and train the maintainer to ignore
-    // them. The breaker sends its own push when it trips, which says a
-    // different thing: what CelesTrak actually returned.
-    if (transition === "failed") {
-      await notifyMaintainer(alerting, {
-        title: `Gloaming: ${CELESTRAK_SOURCE} is failing`,
-        body: message,
-      });
-    }
+    const outcome = { ok: false, error: message } as const;
+    await recordOutcome(store, CELESTRAK_SOURCE, outcome, now);
+    // Once per failure, not once per run: a source down for a day would
+    // otherwise produce twelve identical alerts and train the maintainer to
+    // ignore them. Owed until ntfy takes it. The breaker sends its own push
+    // when it trips, which says a different thing: what CelesTrak actually
+    // returned.
+    await reportFailure(store, alerting, CELESTRAK_SOURCE, outcome, now);
     return message;
   } catch (recording) {
     const also = explainFailure(recording);
@@ -276,13 +268,8 @@ export async function run(
       };
     }
 
-    const transition = await recordOutcome(store, CELESTRAK_SOURCE, { ok: true }, now());
-    if (transition === "recovered") {
-      await notifyMaintainer(alerting, {
-        title: `Gloaming: ${CELESTRAK_SOURCE} recovered`,
-        body: `${CELESTRAK_SOURCE} is publishing again.`,
-      });
-    }
+    await recordOutcome(store, CELESTRAK_SOURCE, { ok: true }, now());
+    await reportFailure(store, alerting, CELESTRAK_SOURCE, { ok: true }, now());
 
     return published;
   } catch (error) {
@@ -509,13 +496,8 @@ export async function runComets(
       cacheControl: COMETS_CACHE_CONTROL,
     });
 
-    const transition = await recordOutcome(store, COMETS_SOURCE, { ok: true }, now());
-    if (transition === "recovered") {
-      await notifyMaintainer(alerting, {
-        title: `Gloaming: ${COMETS_SOURCE} recovered`,
-        body: `${COMETS_SOURCE} is publishing again.`,
-      });
-    }
+    await recordOutcome(store, COMETS_SOURCE, { ok: true }, now());
+    await reportFailure(store, alerting, COMETS_SOURCE, { ok: true }, now());
 
     return {
       published: true,
@@ -526,18 +508,9 @@ export async function runComets(
     const message = explainFailure(error);
 
     try {
-      const transition = await recordOutcome(
-        store,
-        COMETS_SOURCE,
-        { ok: false, error: message },
-        now(),
-      );
-      if (transition === "failed") {
-        await notifyMaintainer(alerting, {
-          title: `Gloaming: ${COMETS_SOURCE} is failing`,
-          body: message,
-        });
-      }
+      const outcome = { ok: false, error: message } as const;
+      await recordOutcome(store, COMETS_SOURCE, outcome, now());
+      await reportFailure(store, alerting, COMETS_SOURCE, outcome, now());
     } catch (recording) {
       const also = explainFailure(recording);
       return {

@@ -473,6 +473,61 @@ describe("run", () => {
     });
   });
 
+  /**
+   * The failing alert used to go once, on the edge into failure, with ntfy's
+   * answer never read - so a 429 at that moment lost it for good. It is now
+   * owed until ntfy accepts it.
+   */
+  describe("a failing alert ntfy did not accept", () => {
+    /** CelesTrak answering 503, and ntfy refusing the first failing alert. */
+    function refusingOnce() {
+      const offered: { title: string; accepted: boolean }[] = [];
+      let refused = false;
+      const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(url).includes("ntfy")) return new Response("", { status: 503 });
+        const title = new Headers(init?.headers).get("Title") ?? "";
+        const accepted = !title.endsWith("is failing") || refused;
+        if (title.endsWith("is failing")) refused = true;
+        offered.push({ title, accepted });
+        return accepted ? new Response("ok") : new Response("rate limited", { status: 429 });
+      }) as unknown as typeof fetch;
+      return {
+        offered,
+        alerting: { baseUrl: "https://ntfy.example", topic: "secret-topic", fetch: fetcher },
+      };
+    }
+
+    it("is sent again on the next run, and only until it is accepted", async () => {
+      const net = refusingOnce();
+
+      for (let i = 0; i < 3; i += 1) {
+        await run(store, net.alerting, config, now);
+      }
+
+      expect(net.offered.filter((o) => o.title.endsWith("is failing"))).toEqual([
+        { title: "Gloaming: celestrak is failing", accepted: false },
+        { title: "Gloaming: celestrak is failing", accepted: true },
+      ]);
+    });
+
+    it("says it recovered only once ntfy has taken the recovery", async () => {
+      await run(store, network(500).alerting, config, now);
+      store.objects.delete(breakerKey(CELESTRAK_SOURCE)); // the manual reset
+
+      const refusing = network(200, groups);
+      const refused = (async (url: RequestInfo | URL, init?: RequestInit) =>
+        String(url).includes("ntfy")
+          ? new Response("rate limited", { status: 429 })
+          : refusing.alerting.fetch(url, init)) as unknown as typeof fetch;
+      await run(store, { ...refusing.alerting, fetch: refused }, config, now);
+
+      const next = network(200, groups);
+      await run(store, next.alerting, config, now);
+
+      expect(next.pushes.map((p) => p.title)).toEqual(["Gloaming: celestrak recovered"]);
+    });
+  });
+
   it("says in the trip alert when the breaker will clear itself", async () => {
     const net = network(503);
 
