@@ -23,7 +23,11 @@ import io.github.cosinekitty.astronomy.sunPosition
  */
 data class Shower(
     val name: String,
-    /** Solar longitude of maximum, J2000, in degrees - the IMO's own figure. */
+    /**
+     * Solar longitude of maximum, J2000, in degrees - the IMO's own figure.
+     * Carried to the equinox of date before it is searched for: see
+     * [Showers.ofDate].
+     */
     val solarLongitude: Double,
     /** Radiant right ascension at maximum, in hours. */
     val radiantRightAscension: Double,
@@ -275,7 +279,9 @@ object Showers {
      * Every shower peaking between the two instants, in time order.
      *
      * The solar longitude is turned into an instant by searching for when the
-     * sun reaches it, which is why the table never needs a year in it.
+     * sun reaches it, which is why the table never needs a year in it. The
+     * search is for the longitude precessed to that year's equinox, since the
+     * table's is J2000 and the sun's is of date.
      */
     fun peaks(
         latitude: Double,
@@ -302,11 +308,14 @@ object Showers {
     ): List<Pair<Shower, Long>> = buildList {
         var cursor = Time.fromMillisecondsSince1970(fromMillis)
         while (cursor.toMillisecondsSince1970() <= untilMillis) {
-            val ahead = approximateDaysAhead(shower.solarLongitude, cursor)
+            val ahead = approximateDaysAhead(ofDate(shower.solarLongitude, cursor), cursor)
             // Half the window before the estimate, so the crossing sits in the
             // middle of it however far the estimate is out.
             val aimed = cursor.addDays(ahead - SEARCH_DAYS / 2)
-            val found = searchSunLongitude(shower.solarLongitude, aimed, SEARCH_DAYS)
+            // Precessed to the estimate rather than to the cursor, which can be
+            // most of a year earlier: a year of precession is twenty minutes.
+            val target = ofDate(shower.solarLongitude, cursor.addDays(ahead))
+            val found = searchSunLongitude(target, aimed, SEARCH_DAYS)
                 ?: return@buildList
 
             val at = found.toMillisecondsSince1970()
@@ -322,7 +331,40 @@ object Showers {
     }
 
     /**
-     * Roughly how many days until the sun next reaches [targetLongitude].
+     * A J2000 ecliptic longitude carried to the equinox of [time].
+     *
+     * The table's longitudes are J2000, which is how the IMO publishes them,
+     * but `sunPosition` and `searchSunLongitude` both measure from the true
+     * equinox of date. The equinox has moved about 0.37 degrees since 2000,
+     * which is nine hours of the sun's motion and grows by twenty minutes a
+     * year, so searching for the J2000 figure as it stands put every peak
+     * nine hours early - and a peak in the early afternoon on the night
+     * before.
+     *
+     * The shift is the general precession in longitude, 5029.0966 arcseconds
+     * a Julian century plus 1.11113 a century squared (the IAU 1976 value of
+     * Lieske and others, as Meeus gives it in Astronomical Algorithms,
+     * chapter 21). Nutation, which moves the true equinox back and forth by
+     * under twenty arcseconds - a few minutes of the sun's motion - is
+     * ignored, as is the far smaller motion of the ecliptic itself.
+     */
+    internal fun ofDate(j2000Longitude: Double, time: Time): Double {
+        val centuries = time.tt / DAYS_A_CENTURY
+        val precession = PRECESSION_DEGREES * centuries + PRECESSION_SQUARED_DEGREES * centuries * centuries
+        return ((j2000Longitude + precession) % 360.0 + 360.0) % 360.0
+    }
+
+    /** 5029.0966 arcseconds, the linear term of the precession above. */
+    private const val PRECESSION_DEGREES: Double = 5029.0966 / 3600.0
+
+    /** 1.11113 arcseconds, its quadratic term. */
+    private const val PRECESSION_SQUARED_DEGREES: Double = 1.11113 / 3600.0
+
+    private const val DAYS_A_CENTURY: Double = 36525.0
+
+    /**
+     * Roughly how many days until the sun next reaches [targetLongitude],
+     * which is of date like the sun's own.
      *
      * A circular orbit at a constant rate, which is wrong by up to a couple of
      * days over half a year - fine, because this only has to aim a ten-day

@@ -166,10 +166,10 @@ internal object Nights {
     private val showers = listOf(
         Scenario(
             name = "geminids-under-a-dark-sky",
-            about = "14 December 2026: the best shower of the year, at its peak, " +
-                "with no moon to spoil it",
+            about = "14 December 2026: the best shower of the year, on the night " +
+                "after its peak, with no moon to spoil it",
             shows = setOf(Shows.Events, Shows.Shower, Shows.AstronomicalNight),
-            nowMillis = at("2026-12-14T00:30:00Z"),
+            nowMillis = at("2026-12-14T22:30:00Z"),
             settings = at(Places.edinburgh),
         ),
         Scenario(

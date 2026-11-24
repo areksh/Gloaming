@@ -57,6 +57,21 @@ class SkyCalendarTest {
     }
 
     /**
+     * The Geminids of 2026 peak at about 13:40 on 14 December, so from
+     * Edinburgh the night to be out is the one that follows, 14 into 15
+     * December. With the peak nine hours early, at 04:52, the entry belonged
+     * to the night before.
+     */
+    @Test
+    fun `puts the geminids of 2026 on the night after their peak`() {
+        val shower = onlyKind("2026-12-01T00:00:00Z", 30, EventKind.MeteorShower)
+            .first { it.title.contains("Geminids") }
+
+        assertTrue(Instant.ofEpochMilli(shower.from).toString(), shower.from > at("2026-12-14T14:00:00Z"))
+        assertTrue(Instant.ofEpochMilli(shower.until).toString(), shower.until < at("2026-12-15T12:00:00Z"))
+    }
+
+    /**
      * An opposition says in its own text that it is worth looking on any clear
      * night for a few weeks either side, so it has to still be there a few
      * weeks either side.

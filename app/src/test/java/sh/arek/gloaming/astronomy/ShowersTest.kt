@@ -255,13 +255,56 @@ class ShowersTest {
         assertEquals("2026-12-14", dayOf(peak!!.peaksAt).toString())
     }
 
-    /** And on the day itself, hours before it happens. */
+    /**
+     * And on the day itself, hours before it happens. The message used to give
+     * 04:52, which was the J2000 longitude searched for as though it were of
+     * date: nine hours early.
+     */
     @Test
-    fun `finds a shower peaking later the same night`() {
+    fun `finds a shower peaking later the same day`() {
         val peak = named("2026-12-14T00:30:00Z", 5, "Geminids")
 
-        assertNotNull("the Geminids peak at 04:52 UTC on 14 December 2026", peak)
+        assertNotNull("the Geminids peak at about 13:45 UTC on 14 December 2026", peak)
         assertEquals("2026-12-14", dayOf(peak!!.peaksAt).toString())
+    }
+
+    // --- the hour of the peak, which is a J2000 longitude ---
+
+    private fun assertPeaksNear(expected: String, actual: Long) {
+        val minutesOut = kotlin.math.abs(actual - at(expected)) / 60_000
+        assertTrue(
+            "peaked at ${Instant.ofEpochMilli(actual)}, expected near $expected",
+            minutesOut <= 30,
+        )
+    }
+
+    /**
+     * The IMO's solar longitudes are J2000, and the engine's search reads the
+     * sun's longitude against the equinox of date. The equinox has precessed
+     * about 0.37 degrees since 2000, nine hours of the sun's motion, and the
+     * peak used to come out at 04:52 on 14 December rather than 13:40.
+     */
+    @Test
+    fun `puts the geminids of 2026 at their published hour`() {
+        val peak = named("2026-11-01T00:00:00Z", 60, "Geminids")!!
+
+        assertPeaksNear("2026-12-14T13:40:00Z", peak.peaksAt)
+    }
+
+    /** The IMO gave 12 August 2024 between 13h and 16h UT for 140.0 degrees. */
+    @Test
+    fun `puts the perseids of 2024 at their published hour`() {
+        val peak = named("2024-07-01T00:00:00Z", 60, "Perseids")!!
+
+        assertPeaksNear("2024-08-12T13:40:00Z", peak.peaksAt)
+    }
+
+    /** And 3 January 2025 at about 15h UT for the Quadrantids. */
+    @Test
+    fun `puts the quadrantids of 2025 at their published hour`() {
+        val peak = named("2024-12-01T00:00:00Z", 60, "Quadrantids")!!
+
+        assertPeaksNear("2025-01-03T15:00:00Z", peak.peaksAt)
     }
 
     /**
