@@ -151,6 +151,35 @@ class PassFinderTest {
     }
 
     /**
+     * Past the ground track is not past reach. From Lerwick, 8.5 degrees north
+     * of the station's track, the finder announces station passes clearing its
+     * own 10 degree bar, so the coverage note must not tell Lerwick the
+     * station never comes above its horizon.
+     */
+    @Test
+    fun `finds station passes from Lerwick, past the ground track`() {
+        val passes = PassFinder.passes(iss, 60.15, -1.15, from, from + 4 * 24 * 60 * 60 * 1000L)
+
+        assertTrue(passes.isNotEmpty())
+        assertTrue(passes.all { it.peakElevation >= PassFinder.MINIMUM_PEAK_ELEVATION_DEGREES })
+        assertTrue(IssCoverage.of(60.15) != IssCoverage.None)
+    }
+
+    /**
+     * And beyond where the coverage note draws its line, the finder has
+     * nothing to announce: a week from 65 north, none of the station's passes
+     * reaches the bar.
+     */
+    @Test
+    fun `finds no station pass at the bar beyond the coverage line`() {
+        val beyond = IssCoverage.NONE_ABOVE_DEGREES + 0.5
+        val passes = PassFinder.passes(iss, beyond, -1.15, from, from + 7 * 24 * 60 * 60 * 1000L)
+
+        assertTrue(passes.map { it.peakElevation }.toString(), passes.isEmpty())
+        assertEquals(IssCoverage.None, IssCoverage.of(beyond))
+    }
+
+    /**
      * A satellite that simply sits in the sky has no pass to announce.
      *
      * Not something the `visual` or `stations` groups contain, but the search

@@ -862,7 +862,7 @@ class ScreensTest {
         show(settings = UserSettings(latitude = 69.6, longitude = 18.96))
 
         compose.onNodeWithText("Satellite passes").performScrollTo().assertExists()
-        compose.onNodeWithText("never comes above your horizon", substring = true)
+        compose.onNodeWithText("never climbs more than about 10 degrees", substring = true)
             .assertExists()
     }
 

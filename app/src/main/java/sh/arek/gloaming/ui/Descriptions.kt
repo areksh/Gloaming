@@ -143,10 +143,12 @@ fun describeIssCoverage(latitude: Double): String? {
     return when (IssCoverage.of(latitude)) {
         IssCoverage.Covered -> null
 
-        IssCoverage.Marginal -> here + "its passes here are low, brief and occasional."
+        IssCoverage.Marginal -> here + "its passes here stay low, none of them much " +
+            "more than 30 degrees up."
 
-        IssCoverage.None -> here + "it never comes above your horizon. Other bright " +
-            "satellites are unaffected - many of them are in polar orbits."
+        IssCoverage.None -> here + "it never climbs more than about 10 degrees above " +
+            "your horizon. Other bright satellites are unaffected - many of them are in " +
+            "polar orbits."
     }
 }
 

@@ -32,6 +32,21 @@ class IssCoverageTest {
         assertEquals(IssCoverage.Marginal, IssCoverage.of(58.0))
     }
 
+    /**
+     * Lerwick, Helsinki, Anchorage and Trondheim are all past the ground track
+     * and all get station passes above the 10 degree bar: 19 degrees at best
+     * from 60 north, 10 from 64. They used to be told the station never came
+     * above their horizon, by an app that then announced its passes.
+     */
+    @Test
+    fun `calls the band up to about 64 degrees marginal rather than unreachable`() {
+        assertEquals(IssCoverage.Marginal, IssCoverage.of(60.15))
+        assertEquals(IssCoverage.Marginal, IssCoverage.of(60.17))
+        assertEquals(IssCoverage.Marginal, IssCoverage.of(61.22))
+        assertEquals(IssCoverage.Marginal, IssCoverage.of(63.43))
+        assertEquals(IssCoverage.Marginal, IssCoverage.of(-63.43))
+    }
+
     @Test
     fun `gives Tromso nothing`() {
         assertEquals(IssCoverage.None, IssCoverage.of(69.65))

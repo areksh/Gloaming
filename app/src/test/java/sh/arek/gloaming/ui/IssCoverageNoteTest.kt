@@ -25,21 +25,28 @@ class IssCoverageNoteTest {
     fun `tells a user beyond it that the orbit does not reach them`() {
         val text = describeIssCoverage(69.6)
 
+        // Not "never above your horizon": from Tromso it does rise, to about
+        // three degrees, and only from about 72 degrees does it not rise at all.
         assertEquals(
             "The station's orbit reaches 51.6 degrees north and south, and you are at " +
-                "69.6, so it never comes above your horizon. Other bright satellites are " +
-                "unaffected - many of them are in polar orbits.",
+                "69.6, so it never climbs more than about 10 degrees above your horizon. " +
+                "Other bright satellites are unaffected - many of them are in polar orbits.",
             text,
         )
     }
 
+    /**
+     * Not "brief and occasional": from 58 degrees the station clears the 10
+     * degree bar nearly as often as it does from Edinburgh, and for as long.
+     * What is true across the whole band is that it stays low.
+     */
     @Test
     fun `warns a user just past it without promising nothing`() {
         val text = describeIssCoverage(58.0)
 
         assertEquals(
             "The station's orbit reaches 51.6 degrees north and south, and you are at " +
-                "58.0, so its passes here are low, brief and occasional.",
+                "58.0, so its passes here stay low, none of them much more than 30 degrees up.",
             text,
         )
     }
