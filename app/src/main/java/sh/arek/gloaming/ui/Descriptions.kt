@@ -322,10 +322,20 @@ internal fun describeClearSpell(spell: ClearSpell?, tolerance: Int): String = wh
 
     spell.allNight -> "Under $tolerance% cloud for the rest of the night."
 
+    spell.underway && spell.openEnded -> "Clear now, $AS_FAR_AS_THE_FORECAST_GOES."
+
     spell.underway -> "Clear now, until about ${clock(spell.until)}."
+
+    spell.openEnded -> "Clearer from about ${clock(spell.from)}, $AS_FAR_AS_THE_FORECAST_GOES."
 
     else -> "Clearer from about ${clock(spell.from)} until ${clock(spell.until)}."
 }
+
+/**
+ * What is said of a clear spell in place of its end, where the forecast stops
+ * while it is still clear ([ClearSpell.openEnded]).
+ */
+internal const val AS_FAR_AS_THE_FORECAST_GOES = "as far as the forecast goes"
 
 /**
  * The moon's phase in the words everybody uses for it.

@@ -302,6 +302,26 @@ class ClearSpellTest {
         assertFalse(spells[0].allNight)
     }
 
+    /**
+     * The forecast runs two days from midnight GMT, so for tomorrow night it
+     * stops at midnight: a run clear up to its last hour ends where the
+     * forecast does, not where the cloud comes back.
+     */
+    @Test
+    fun `a spell clear to the last hour the forecast holds is open-ended`() {
+        val spell = ClearSpell.first(hours(100, 100, 10, 10), 40, darkFrom = at(0), darkUntil = at(8), nowMillis = at(0))
+
+        assertEquals(Triple(at(2), at(4), true), Triple(spell!!.from, spell.until, spell.openEnded))
+    }
+
+    @Test
+    fun `a spell the darkness or the cloud ends is not open-ended`() {
+        val byDark = ClearSpell.first(hours(100, 10, 10, 10), 40, darkFrom = at(0), darkUntil = at(3), nowMillis = at(0))
+        val byCloud = ClearSpell.first(hours(100, 10, 10, 100), 40, darkFrom = at(0), darkUntil = at(8), nowMillis = at(0))
+
+        assertEquals(false to false, byDark!!.openEnded to byCloud!!.openEnded)
+    }
+
     @Test
     fun `first is the head of all`() {
         val cloud = hours(100, 10, 100, 10, 10, 100)

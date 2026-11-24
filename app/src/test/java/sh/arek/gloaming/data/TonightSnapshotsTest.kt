@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import sh.arek.gloaming.domain.ClearSpell
 import sh.arek.gloaming.domain.Outlook
 import sh.arek.gloaming.domain.OutlookReport
 import sh.arek.gloaming.scenarios.Scenarios
@@ -72,6 +73,20 @@ class TonightSnapshotsTest {
             old(Outlook.Quiet(0L, null, conditional = true))?.forecastHeld to
                 old(Outlook.CannotTell(forecastHeld = false, elementsStale = false))?.forecastHeld,
         )
+    }
+
+    /** A night saved before a clear spell could run past the end of the forecast still opens. */
+    @Test
+    fun `a clear spell written without whether it is open-ended still decodes`() {
+        val written = snapshot()
+        val spell = ClearSpell(1_000L, 2_000L, underway = false, allNight = false, openEnded = true)
+        store().write(written.copy(list = written.list.copy(clearSpell = spell)))
+        val new = file().readText()
+        val old = new.replace(",\"openEnded\":true", "")
+        assertTrue(new != old && !old.contains("openEnded"))
+        file().writeText(old)
+
+        assertEquals(spell.copy(openEnded = false), store().read()?.list?.clearSpell)
     }
 
     @Test

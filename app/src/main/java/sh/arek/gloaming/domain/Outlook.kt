@@ -111,7 +111,8 @@ sealed interface Outlook {
 
     /**
      * An aurora above the threshold, dark and clear now. [clearUntil] only
-     * with a forecast; [conditional] when there is none to say it is clear.
+     * with a forecast, and not where the forecast stops while it is still
+     * clear; [conditional] when there is none to say it is clear.
      */
     @Serializable
     data class AuroraNow(val probability: Int, val clearUntil: Long?, val conditional: Boolean) :
@@ -142,6 +143,8 @@ sealed interface Outlook {
      * that run has already begun and [clearAllNight] whether it covers all the
      * darkness still to come: "cloudy until" and "clear all night" are
      * different sentences, and the times alone cannot tell them apart.
+     * [clearOpenEnded] is whether the forecast stops while that run is still
+     * clear, so [clearUntil] is where it stops rather than when it clouds over.
      * [clearEarlier] is tonight's first clear spell where it comes before
      * that run, so "cloudy until" is never said over hours the forecast has
      * clear.
@@ -156,6 +159,7 @@ sealed interface Outlook {
         val clearAllNight: Boolean = false,
         val clearEarlier: ClearSpell? = null,
         val alsoTonight: List<Pick> = emptyList(),
+        val clearOpenEnded: Boolean = false,
     ) : Outlook
 
     /**
@@ -361,7 +365,7 @@ object Outlooks {
         // recommended aurora is one that is dark and clear now.
         val probability = input.auroraProbability
         if (probability != null && picks.any { it.kind == PickKind.Aurora }) {
-            val clearUntil = night.runAt(now)?.until
+            val clearUntil = night.runAt(now)?.takeUnless { it.openEnded }?.until
             return report(Outlook.AuroraNow(probability, clearUntil, !cloudGate), excluded)
         }
 
@@ -390,6 +394,7 @@ object Outlooks {
                     conditional = !cloudGate,
                     clearUnderway = run?.underway ?: false,
                     clearAllNight = run?.allNight ?: false,
+                    clearOpenEnded = run?.openEnded ?: false,
                     clearEarlier = night.spell?.takeIf { run != null && it.from < run.from },
                 ),
                 excluded,
@@ -508,11 +513,13 @@ object Outlooks {
 
             val from = maxOf(runFrom, windowFrom)
             val until = minOf(runUntil, darkUntil)
+            val forecastEnd = input.hourly.maxOfOrNull { it.atMillis + HOUR_MILLIS }
             return ClearSpell(
                 from = from,
                 until = until,
                 underway = from <= windowFrom,
                 allNight = from <= windowFrom && until >= darkUntil,
+                openEnded = runUntil == forecastEnd && runUntil < darkUntil,
             )
         }
     }

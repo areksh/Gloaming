@@ -19,12 +19,23 @@ import sh.arek.gloaming.data.HourlyCover
 data class ClearSpell(
     /** When it starts, never earlier than now or the start of the darkness. */
     val from: Long,
-    /** When it ends, never later than the end of the darkness. */
+    /**
+     * When it ends, never later than the end of the darkness. Where the
+     * forecast stops first, this is where it stops: see [openEnded].
+     */
     val until: Long,
     /** Whether it has already begun, which changes what there is to say about it. */
     val underway: Boolean,
     /** Whether it covers the whole of tonight's darkness that is still to come. */
     val allNight: Boolean,
+    /**
+     * Whether the forecast stops while it is still clear, before the darkness
+     * ends. [until] is then the end of what is known rather than the cloud
+     * coming back, and is not to be said as when it clouds over: the forecast
+     * runs two days from midnight GMT, so for tomorrow night it stops at
+     * midnight. False in a spell saved before it was kept.
+     */
+    val openEnded: Boolean = false,
 ) {
     companion object {
 
@@ -85,6 +96,7 @@ data class ClearSpell(
             // an out-of-order array would produce a spell running backwards
             // rather than an obvious failure.
             val ordered = hourly.sortedBy { it.atMillis }
+            val forecastEnd = ordered.lastOrNull()?.let { it.atMillis + HOUR_MILLIS }
 
             var runFrom: Long? = null
             var runUntil = 0L
@@ -107,7 +119,7 @@ data class ClearSpell(
                 // A run that is open and not continued has ended. Yielded
                 // before a new run starts, or the clear hour after a gap would
                 // silently replace the run the gap just ended.
-                runFrom?.let { yield(spell(it, runUntil, windowFrom, darkUntil)) }
+                runFrom?.let { yield(spell(it, runUntil, windowFrom, darkUntil, forecastEnd)) }
                 runFrom = null
                 if (clear) {
                     runFrom = entry.atMillis
@@ -115,7 +127,7 @@ data class ClearSpell(
                 }
             }
 
-            runFrom?.let { yield(spell(it, runUntil, windowFrom, darkUntil)) }
+            runFrom?.let { yield(spell(it, runUntil, windowFrom, darkUntil, forecastEnd)) }
         }
 
         private fun spell(
@@ -123,6 +135,7 @@ data class ClearSpell(
             until: Long,
             windowFrom: Long,
             darkUntil: Long,
+            forecastEnd: Long?,
         ): ClearSpell {
             val start = maxOf(from, windowFrom)
             val end = minOf(until, darkUntil)
@@ -131,6 +144,7 @@ data class ClearSpell(
                 until = end,
                 underway = start <= windowFrom,
                 allNight = start <= windowFrom && end >= darkUntil,
+                openEnded = until == forecastEnd && until < darkUntil,
             )
         }
     }

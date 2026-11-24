@@ -562,6 +562,36 @@ class OutlookTest {
         assertEquals(Outlook.AuroraNow(65, spell.until, conditional = false), report.outlook)
     }
 
+    /** A forecast fetched yesterday stops at midnight: "clear until 00:00" is where it stops, not the cloud. */
+    @Test
+    fun `aurora clear where the forecast stops is given no end`() {
+        val now = at("2026-12-13T20:00:00Z")
+        val spell = ClearSpell(now, at("2026-12-14T00:00:00Z"), underway = true, allNight = false, openEnded = true)
+        val hourly = hours("2026-12-13T16:00:00Z", *IntArray(8) { 10 })
+
+        val report = Outlooks.of(
+            tonight(clearSpell = spell),
+            input(now = now, hourly = hourly, auroraProbability = 65),
+        )
+
+        assertEquals(Outlook.AuroraNow(65, null, conditional = false), report.outlook)
+    }
+
+    @Test
+    fun `a pick clear where the forecast stops says so`() {
+        val now = at("2026-12-13T20:00:00Z")
+        val spell = ClearSpell(now, at("2026-12-14T00:00:00Z"), underway = true, allNight = false, openEnded = true)
+        val saturn = planet(SkyBody.Saturn, at("2026-12-13T21:00:00Z"))
+
+        val report = Outlooks.of(
+            tonight(clearSpell = spell, planets = listOf(saturn)),
+            input(now = now, hourly = hours("2026-12-13T16:00:00Z", *IntArray(8) { 10 })),
+        )
+
+        val goOut = report.outlook as Outlook.GoOut
+        assertEquals(true to false, goOut.clearOpenEnded to goOut.clearAllNight)
+    }
+
     @Test
     fun `an old aurora reading is not acted on`() {
         val now = at("2026-12-13T20:00:00Z")

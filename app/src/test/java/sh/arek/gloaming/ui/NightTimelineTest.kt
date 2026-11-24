@@ -410,6 +410,16 @@ class NightTimelineTest {
         assertEquals(1, rows.count { it.subject is RowSubject.Clear })
     }
 
+    /** A forecast that stops at midnight while it is clear says nothing of the cloud after it. */
+    @Test
+    fun `a gap still open where the forecast stops has no end and no cloud returning`() {
+        val stops = (12..23).map { h -> HourlyCover(at("2026-12-14T00:00:00Z") + h * 3_600_000L, if (h >= 21) 10 else 90) }
+
+        val rows = build(list(), hourly = stops)!!.rows.filter { it.subject is RowSubject.Clear }
+
+        assertEquals(listOf("21:00" to "Clear as far as the forecast goes"), rows.map { it.time to it.title })
+    }
+
     @Test
     fun `moonrise says the phase`() {
         val moon = MoonTonight(250.0, 0.38, 0.4, 0.15, risesAt = at("2026-12-14T23:40:00Z"), setsAt = null)

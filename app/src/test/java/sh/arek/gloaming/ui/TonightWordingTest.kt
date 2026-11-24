@@ -1,5 +1,6 @@
 package sh.arek.gloaming.ui
 
+import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -13,6 +14,7 @@ import sh.arek.gloaming.astronomy.Constellations
 import sh.arek.gloaming.astronomy.PlanetTonight
 import sh.arek.gloaming.astronomy.SkyBody
 import sh.arek.gloaming.data.CloudCover
+import sh.arek.gloaming.data.HourlyCover
 import sh.arek.gloaming.data.WatchDuration
 import sh.arek.gloaming.domain.ClearSpell
 import sh.arek.gloaming.domain.MoonTonight
@@ -34,16 +36,19 @@ class TonightWordingTest {
     private val midnight = 1_800_000_000_000L / (24 * hour) * (24 * hour)
 
     private val zone = TimeZone.getDefault()
+    private val locale = Locale.getDefault()
 
-    /** Times are printed in the device's own zone, so the test fixes one. */
+    /** Times are printed in the device's own zone and locale, so the test fixes both. */
     @Before
     fun fixTheZone() {
         TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        Locale.setDefault(Locale.UK)
     }
 
     @After
     fun restoreTheZone() {
         TimeZone.setDefault(zone)
+        Locale.setDefault(locale)
     }
 
     private fun at(hourOfDay: Int) = midnight + hourOfDay * hour
@@ -130,6 +135,19 @@ class TonightWordingTest {
         val spell = ClearSpell(from = at(1), until = at(3), underway = true, allNight = false)
 
         assertEquals("Clear now, until about 03:00.", describeClearSpell(spell, 40))
+    }
+
+    /** Where the forecast stops, the spell has no end it knows of to name. */
+    @Test
+    fun `gives no end to a gap still open where the forecast stops`() {
+        val forecast = (0 until 4).map { HourlyCover(at(it), if (it >= 1) 10 else 90) }
+        val opens = ClearSpell.first(forecast, 40, darkFrom = at(0), darkUntil = at(8), nowMillis = at(0))
+        val open = ClearSpell.first(forecast, 40, darkFrom = at(0), darkUntil = at(8), nowMillis = at(2))
+
+        assertEquals(
+            "Clearer from about 01:00, as far as the forecast goes." to "Clear now, as far as the forecast goes.",
+            describeClearSpell(opens, 40) to describeClearSpell(open, 40),
+        )
     }
 
     @Test

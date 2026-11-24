@@ -227,7 +227,7 @@ object OutlookWords {
             outlook.clearAllNight ->
                 "Clear all night. ${goClause(outlook.picks, at(first)).capital()}."
             outlook.clearUnderway ->
-                "Clear until ${clock(until)}. ${goClause(outlook.picks, at(first)).capital()}."
+                "${clearUntil(until, outlook.clearOpenEnded)}. ${goClause(outlook.picks, at(first)).capital()}."
             else -> {
                 val pick = outlook.picks.first()
                 val start = when {
@@ -235,7 +235,7 @@ object OutlookWords {
                     nearMidnight(from) -> "at midnight"
                     else -> "from ${clock(from)}"
                 }
-                "${laterSpell(outlook.clearEarlier, from, until)} " +
+                "${laterSpell(outlook.clearEarlier, from, until, outlook.clearOpenEnded)} " +
                     "${goClause(outlook.picks, start).capital()}."
             }
         }
@@ -256,17 +256,26 @@ object OutlookWords {
     /**
      * The weather up to a clear run that starts later on. "Cloudy until" only
      * where nothing before it is clear: with an earlier spell, that is said
-     * first and the run is the second.
+     * first and the run is the second. A run the forecast stops in is given
+     * no end and no count of hours: both would be where the forecast stops.
      */
-    private fun laterSpell(earlier: ClearSpell?, from: Long, until: Long): String {
-        earlier ?: return "Cloudy until ${clock(from)}, then ${hours(until - from)}."
+    private fun laterSpell(earlier: ClearSpell?, from: Long, until: Long, openEnded: Boolean): String {
+        if (earlier == null) {
+            val then = if (openEnded) "clear $AS_FAR_AS_THE_FORECAST_GOES" else hours(until - from)
+            return "Cloudy until ${clock(from)}, then $then."
+        }
         val first = if (earlier.underway) {
             "Clear until ${clock(earlier.until)}"
         } else {
             "Clear from ${clock(earlier.from)} to ${clock(earlier.until)}"
         }
-        return "$first, and again from ${clock(from)} to ${clock(until)}."
+        val again = if (openEnded) "from ${clock(from)}, $AS_FAR_AS_THE_FORECAST_GOES" else "from ${clock(from)} to ${clock(until)}"
+        return "$first, and again $again."
     }
+
+    /** "Clear until 01:30", or with no end where the forecast stops while it is clear. */
+    private fun clearUntil(until: Long, openEnded: Boolean): String =
+        if (openEnded) "Clear $AS_FAR_AS_THE_FORECAST_GOES" else "Clear until ${clock(until)}"
 
     /**
      * "go out WHEN for X". Picks more than a quarter of an hour apart each get
@@ -293,7 +302,7 @@ object OutlookWords {
         if (outlook.conditional || from == null || until == null) return null
         return when {
             outlook.clearAllNight -> "Clear all night"
-            outlook.clearUnderway -> "Clear until ${clock(until)}"
+            outlook.clearUnderway -> clearUntil(until, outlook.clearOpenEnded)
             else -> "$startedPhrase ${clock(from)}"
         }
     }
@@ -378,12 +387,14 @@ object OutlookWords {
     /**
      * The next clear spell on an overcast night, for the card under the
      * headline: "Tomorrow from 21:00 until 02:00". Null where the forecast
-     * has none.
+     * has none. With no end where the forecast stops while it is clear, as
+     * for the night after tonight it usually does, at midnight GMT.
      */
     fun nextClear(outlook: Outlook.Overcast, nowMillis: Long): String? {
         val spell = outlook.nextClear ?: return null
         val day = day(spell, nowMillis).removePrefix("on ").capital()
-        return "$day from ${clock(spell.from)} until ${clock(spell.until)}"
+        val until = if (spell.openEnded) "" else " until ${clock(spell.until)}"
+        return "$day from ${clock(spell.from)}$until"
     }
 
     private fun day(spell: ClearSpell, nowMillis: Long): String {

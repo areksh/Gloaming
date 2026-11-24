@@ -302,10 +302,15 @@ object NightTimeline {
             val moments = (trip + also).map { it.atMillis }
             ClearSpell.all(hourly, settings.cloudTolerance, darkFrom, darkUntil, nowMillis)
                 .forEachIndexed { i, spell ->
-                    val title = if (i == 0) "Clear until ${clock(spell.until)}" else "Clear again until ${clock(spell.until)}"
+                    // Where the forecast stops while it is clear, its end is not
+                    // the cloud coming back, and nothing is known after it.
+                    val until = if (spell.openEnded) AS_FAR_AS_THE_FORECAST_GOES else "until ${clock(spell.until)}"
+                    val title = if (i == 0) "Clear $until" else "Clear again $until"
                     val holdsPick = moments.any { it in spell.from..spell.until }
                     row(spell.from, title, RowSubject.Clear, tone = if (holdsPick) RowTone.Strong else RowTone.Normal)
-                    if (!spell.allNight && spell.until < darkUntil) row(spell.until, "Cloud returns", RowSubject.Clear)
+                    if (!spell.allNight && !spell.openEnded && spell.until < darkUntil) {
+                        row(spell.until, "Cloud returns", RowSubject.Clear)
+                    }
                 }
         }
 

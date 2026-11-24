@@ -14,6 +14,7 @@ import sh.arek.gloaming.astronomy.PlanetTonight
 import sh.arek.gloaming.astronomy.SkyBody
 import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
+import sh.arek.gloaming.data.HourlyCover
 import sh.arek.gloaming.domain.ClearSpell
 import sh.arek.gloaming.domain.DarknessShortfall
 import sh.arek.gloaming.domain.Excluded
@@ -94,9 +95,34 @@ class OutlookWordsTest {
         allNight: Boolean = false,
         earlier: ClearSpell? = null,
         also: List<Pick> = emptyList(),
+        openEnded: Boolean = false,
     ) = Outlook.GoOut(
-        picks, from?.let(::at), until?.let(::at), conditional, underway, allNight, earlier, also,
+        picks, from?.let(::at), until?.let(::at), conditional, underway, allNight, earlier, also, openEnded,
     )
+
+    /** A forecast fetched yesterday stops at midnight: nothing is said of the clear sky ending there. */
+    @Test
+    fun `a clear run the forecast stops in is given no end`() {
+        val saturn = listOf(planetPick(SkyBody.Saturn, "2026-12-13T21:00:00Z"))
+        fun headline(underway: Boolean, earlier: ClearSpell? = null) = OutlookWords.headline(
+            report(
+                goOut(
+                    saturn, from = "2026-12-13T20:00:00Z", until = "2026-12-14T00:00:00Z",
+                    underway = underway, earlier = earlier, openEnded = true,
+                ),
+            ),
+        )
+        val earlier = ClearSpell(now, at("2026-12-13T19:30:00Z"), underway = true, allNight = false)
+
+        assertEquals(
+            listOf(
+                "Clear as far as the forecast goes. Go out at 21:00 for Saturn.",
+                "Cloudy until 20:00, then clear as far as the forecast goes. Go out from 20:00 for Saturn.",
+                "Clear until 19:30, and again from 20:00, as far as the forecast goes. Go out from 20:00 for Saturn.",
+            ),
+            listOf(headline(underway = true), headline(underway = false), headline(underway = false, earlier)),
+        )
+    }
 
     // ---- headline and follow
 
@@ -422,6 +448,22 @@ class OutlookWordsTest {
         // The clear spell is the card's to say, so the line under says only what the cloud costs.
         assertEquals("The Geminids peak tonight.", OutlookWords.follow(r, now))
         assertEquals("Tomorrow from 21:00 until 02:00", OutlookWords.nextClear(r.outlook as Outlook.Overcast, now))
+    }
+
+    /**
+     * The forecast runs two days from midnight GMT, so for tomorrow night it
+     * stops at midnight: a spell still clear then has no end the forecast knows.
+     */
+    @Test
+    fun `a next clear spell that runs past the end of the forecast is given no end`() {
+        val forecast = (0 until 48).map {
+            HourlyCover(at("2026-12-13T00:00:00Z") + it * 3_600_000L, if (it >= 45) 10 else 90)
+        }
+        val spell = ClearSpell.first(
+            forecast, 50, at("2026-12-14T16:20:00Z"), at("2026-12-15T07:50:00Z"), at("2026-12-14T16:20:00Z"),
+        )
+
+        assertEquals("Tomorrow from 21:00", OutlookWords.nextClear(Outlook.Overcast(spell, null), now))
     }
 
     @Test
