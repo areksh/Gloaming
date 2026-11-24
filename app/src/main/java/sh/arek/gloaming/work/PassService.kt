@@ -174,11 +174,8 @@ class PassService : Service() {
             return
         }
 
-        Notes.i(
-            applicationContext,
-            TAG,
-            "following ${pass.name}, rises ${pass.risesAt}, sets ${pass.setsAt}",
-        )
+        // Not its rise and set: those, to the millisecond, place the observer.
+        Notes.i(applicationContext, TAG, "following ${JournalLines.pass(pass)}")
         val tracker = LiveTracker(elements, latitude, longitude)
         tick(tracker, pass)
         stopSelf(latestStartId)

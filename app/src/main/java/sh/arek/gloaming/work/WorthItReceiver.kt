@@ -61,8 +61,8 @@ class WorthItReceiver : BroadcastReceiver() {
 
             // Beside the probability, Kp, Bz and source that Sec. 15 asks for,
             // and in the log the user can already export and send. No position,
-            // which is that log's standing contract.
-            Graph.journal(context).append(now, TAG, line(answer, conditions))
+            // which is that log's standing contract: see JournalLines.verdict.
+            Graph.journal(context).append(now, TAG, JournalLines.verdict(answer, conditions))
 
             // Cleared whichever surface answered it, so the Tonight card and
             // the notification cannot both collect an answer about one night.
@@ -72,22 +72,6 @@ class WorthItReceiver : BroadcastReceiver() {
                 store.write(held.copy(pendingVerdict = null))
             }
         }.onFailure { Log.w(TAG, "could not record the verdict", it) }
-    }
-
-    private fun line(answer: Answer, conditions: Conditions): String = buildString {
-        append("${conditions.channel} ${answer.name}")
-        conditions.probability?.let { append(" probability=$it") }
-        conditions.threshold?.let { append(" threshold=$it") }
-        conditions.source?.let { append(" source=$it") }
-        conditions.kp?.let { append(" kp=$it") }
-        conditions.bz?.let { append(" bz=$it") }
-        conditions.cloudTotal?.let { append(" cloud=$it") }
-        conditions.cloudLow?.let { append(" cloudLow=$it") }
-        conditions.cloudMid?.let { append(" cloudMid=$it") }
-        conditions.cloudHigh?.let { append(" cloudHigh=$it") }
-        conditions.peakElevation?.let { append(" elevation=${it.toInt()}") }
-        conditions.magnitude?.let { append(" magnitude=$it") }
-        conditions.moonInterference?.let { append(" moon=$it") }
     }
 
     companion object {

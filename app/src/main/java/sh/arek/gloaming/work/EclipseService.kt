@@ -120,12 +120,15 @@ class EclipseService : Service() {
         val track = EclipseTracks.forPeak(latitude, longitude, peakAt)
 
         if (track == null || EclipseTracks.isOver(track, System.currentTimeMillis())) {
-            Notes.i(applicationContext, TAG, "no eclipse left to follow near $peakAt")
+            // To the minute: an eclipse's local peak and contacts depend on
+            // where it is seen from, and the journal must not say where.
+            val near = JournalLines.minute(peakAt)
+            Notes.i(applicationContext, TAG, "no eclipse left to follow near $near")
             stopSelf(latestStartId)
             return
         }
 
-        Notes.i(applicationContext, TAG, "following ${track.title}, ends ${track.endsAt}")
+        Notes.i(applicationContext, TAG, "following ${track.title}, ends ${JournalLines.minute(track.endsAt)}")
         tick(track, latitude, longitude)
         stopSelf(latestStartId)
     }
