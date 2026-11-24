@@ -157,7 +157,8 @@ object NightTimeline {
      *
      * Passes are the list's best ones only, so every pass row has a verdict
      * from the outlook to match. Passes and events match a verdict on subject
-     * and moment.
+     * and their own moment. A picked event's row is at the moment it was
+     * picked for, so the row says the time the headline does.
      */
     fun of(
         list: TonightList,
@@ -251,10 +252,15 @@ object NightTimeline {
         }
 
         for (event in list.events) {
-            val pick = tagOf { it.kind == PickKind.Event && it.subject == event.title && it.event?.at == event.at }
+            val matches = { it: Pick -> it.kind == PickKind.Event && it.subject == event.title && it.event?.at == event.at }
+            val pick = tagOf(matches)
             val dimmed = unseen.any { it.subject == event.title && it.atMillis == event.at }
+            // A picked event sits where the headline sends you out for it, which
+            // for a shower can be the start of a clear spell hours from its own
+            // moment; one set aside stays at its own, which its verdict names.
+            val at = (trip + also).firstOrNull(matches)?.atMillis ?: event.at
             row(
-                event.at,
+                at,
                 event.title,
                 RowSubject.Event(event),
                 tone = toneOf(pick, dimmed),

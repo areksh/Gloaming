@@ -259,6 +259,25 @@ class NightTimelineTest {
     }
 
     /**
+     * A shower best under cloud at 03:00 is picked from when it clears at
+     * 22:00, and that is when the headline sends you out: its row, and so its
+     * tick and its place in the short list, says the same.
+     */
+    @Test
+    fun `a picked event sits at the moment it was picked for`() {
+        val event = SkyEvent(
+            EventKind.MeteorShower, at("2026-12-15T03:00:00Z"), at("2026-12-14T17:00:00Z"),
+            at("2026-12-15T06:00:00Z"), "Geminids at their best", "", Visibility.Good,
+        )
+        val moment = at("2026-12-14T22:00:00Z")
+        val report = report(goOut(listOf(Pick(PickKind.Event, event.title, moment, event = event))))
+
+        val row = build(list(events = listOf(event)), report)!!.rows.single { it.subject is RowSubject.Event }
+
+        assertEquals(Triple(moment, "22:00", PickTag.Go), Triple(row.atMillis, row.time, row.pick))
+    }
+
+    /**
      * An event under way says so on its row; the noctilucent prompt is
      * worked out for tonight rather than dated, so its window being open is
      * not something happening.
