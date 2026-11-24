@@ -452,6 +452,39 @@ class OutlookTest {
         assertEquals(darkestFrom, (report.outlook as Outlook.GoOut).picks.single().atMillis)
     }
 
+    /**
+     * The radiant is highest at the last moment of the civil night, but the
+     * shower is there all through the dark hours before it.
+     */
+    @Test
+    fun `a shower best at dawn is judged in the dark before it`() {
+        val geminids = shower(at = at("2026-12-14T07:30:00Z"))
+
+        val report = Outlooks.of(tonight(events = listOf(geminids)), input())
+
+        assertEquals(
+            listOf(Pick(PickKind.Event, geminids.title, darkestUntil, event = geminids)) to
+                emptyList<Excluded>(),
+            (report.outlook as? Outlook.GoOut)?.picks to report.excluded,
+        )
+    }
+
+    @Test
+    fun `a shower best at dawn is judged in the dark before it without a forecast`() {
+        val geminids = shower(at = at("2026-12-14T07:30:00Z"))
+
+        val report = Outlooks.of(
+            tonight(events = listOf(geminids)),
+            input(settings = settings.copy(cloudGateEnabled = false)),
+        )
+
+        assertEquals(
+            listOf(Pick(PickKind.Event, geminids.title, darkestUntil, event = geminids)) to
+                emptyList<Excluded>(),
+            (report.outlook as? Outlook.GoOut)?.picks to report.excluded,
+        )
+    }
+
     @Test
     fun `high thin cloud spoils a faint thing but not a bright one`() {
         val thin = (0 until 16).map {

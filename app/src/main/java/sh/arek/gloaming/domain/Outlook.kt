@@ -629,18 +629,34 @@ object Outlooks {
     /**
      * When to judge a shower.
      *
-     * At its best hour if that hour is in a clear run. Otherwise from when it
+     * Its best hour is where the radiant is highest in the civil night, which
+     * for a radiant still climbing at dawn is the last moment before it. A
+     * shower needs full darkness, and it is there for hours before that, so
+     * the best hour is first brought inside the part of its window that is
+     * fully dark; where none of it is, the best hour stands.
+     *
+     * Then at that hour if it is in a clear run. Otherwise from when it
      * clears, if that is inside the shower's window - moved on to full
      * darkness where the spell starts in twilight, because a shower judged at
      * dusk would fail on darkness for a spell that is still clear an hour
-     * later. Without a spell, at its best hour.
+     * later. Without a spell, at that hour.
      */
     private fun showerTime(event: SkyEvent, night: Night): Long {
-        val spell = night.spell ?: return event.at
-        if (night.runAt(event.at) != null) return event.at
+        val best = inDarkest(event, night)
+        val spell = night.spell ?: return best
+        if (night.runAt(best) != null) return best
         val dark = night.list.darkestFrom?.let { maxOf(spell.from, it) } ?: spell.from
         val from = if (dark < spell.until) dark else spell.from
-        return if (from in event.from..event.until) from else event.at
+        return if (from in event.from..event.until) from else best
+    }
+
+    /** [event]'s own moment moved into where its window and full darkness overlap, if they do. */
+    private fun inDarkest(event: SkyEvent, night: Night): Long {
+        val darkestFrom = night.list.darkestFrom ?: return event.at
+        val darkestUntil = night.list.darkestUntil ?: return event.at
+        val from = maxOf(event.from, darkestFrom)
+        val until = minOf(event.until, darkestUntil)
+        return if (from <= until) event.at.coerceIn(from, until) else event.at
     }
 
     /**
