@@ -272,6 +272,88 @@ class EventPlannerTest {
         assertTrue(decision.toString(), decision is EventPlanner.Decision.Announce)
     }
 
+    /** Mars at opposition on [at]: worth a look for three weeks either side. */
+    private fun opposition(at: String) = SkyEvent(
+        kind = EventKind.Opposition,
+        at = at(at),
+        from = at(at) - 21L * 24 * 3_600_000,
+        until = at(at) + 21L * 24 * 3_600_000,
+        title = "Mars at opposition",
+        detail = "At its brightest for two years.",
+        visibility = Visibility.Good,
+    )
+
+    /**
+     * The earliest notice due is not the only one. An opposition's notice
+     * stays due for the six weeks the planet is worth looking at, and under
+     * cloud it is held back on every check of them - so taking only the
+     * earliest meant a week of overcast silenced everything behind it,
+     * including an eclipse's two days of warning, which cloud has no say over
+     * and which is dropped for good twelve hours after it falls due.
+     */
+    @Test
+    fun `a notice the cloud is holding does not stand in the way of one it is not`() {
+        val events = listOf(opposition("2027-08-05T00:00:00Z"), eclipse())
+
+        val decision = decide(
+            events,
+            // An hour after the eclipse's heads-up fell due, and a fortnight
+            // after the opposition's notice did.
+            "2027-07-31T08:11:11Z",
+            cloud = CloudCover(total = 95, low = 90, mid = 40, high = 20),
+        )
+
+        assertEquals(
+            EventPlanner.Decision.Announce(eclipse(), EventPlanner.Phase.HeadsUp),
+            decision,
+        )
+    }
+
+    /** With every notice due held by the same cloud, it says so about the first. */
+    @Test
+    fun `reports the cloud when it holds back everything due`() {
+        val mars = opposition("2027-08-05T00:00:00Z")
+        val events = listOf(mars, conjunction(at = "2027-07-31T09:00:00Z"))
+
+        val decision = decide(
+            events,
+            "2027-07-31T08:11:11Z",
+            cloud = CloudCover(total = 95, low = 90, mid = 40, high = 20),
+        )
+
+        assertEquals(EventPlanner.Decision.TooCloudy(mars), decision)
+    }
+
+    /** Under a clear sky the order is what it always was: the earliest due. */
+    @Test
+    fun `still says the earliest notice due when no cloud is in the way`() {
+        val mars = opposition("2027-08-05T00:00:00Z")
+
+        val decision = decide(listOf(eclipse(), mars), "2027-07-31T08:11:11Z")
+
+        assertEquals(EventPlanner.Decision.Announce(mars, EventPlanner.Phase.Tonight), decision)
+    }
+
+    /**
+     * Having said the one thing the cloud allowed, there is nothing to come
+     * straight back for: what is left is still held, and the calendar is twelve
+     * seconds of arithmetic to rebuild only to find that out.
+     */
+    @Test
+    fun `does not come back at once for what the cloud still holds`() {
+        val now = at("2027-07-31T08:11:11Z")
+        val events = listOf(opposition("2027-08-05T00:00:00Z"), eclipse())
+        val overcast = CloudCover(total = 95, low = 90, mid = 40, high = 20)
+        val decision = EventPlanner.decide(events, now, settings, AlertState(), 12 * 60, overcast)
+        val told = AlertState(
+            announcedEvents = setOf(EventPlanner.key(eclipse(), EventPlanner.Phase.HeadsUp)),
+        )
+
+        val wake = EventPlanner.nextWake(decision, events, now, settings, told, overcast)
+
+        assertTrue("came straight back for a notice still held", wake > now + 60 * 60_000L)
+    }
+
     /** Quiet hours are honoured, the same as everywhere else. */
     @Test
     fun `stays quiet during quiet hours`() {

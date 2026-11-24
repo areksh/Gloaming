@@ -237,19 +237,19 @@ object EventPlanner {
     }
 
     /**
-     * The notice that is due now, if any.
+     * Every notice due now and not yet given, the longest overdue first.
      *
      * A heads-up whose moment has already passed is skipped rather than fired
      * late: somebody installing the app the day before an eclipse would
      * otherwise get a "in two days" notice and an "in an hour" notice within
      * the same afternoon, and only the second is any use.
      */
-    fun due(
+    private fun allDue(
         events: List<SkyEvent>,
         now: Long,
         settings: UserSettings,
         state: AlertState,
-    ): Pair<SkyEvent, Phase>? = announceable(events, settings)
+    ): List<Pair<SkyEvent, Phase>> = announceable(events, settings)
         .filter { now <= it.until }
         .flatMap { event ->
             Phase.entries
@@ -262,15 +262,49 @@ object EventPlanner {
         }
         .filter { (event, phase) -> now >= dueAt(event, phase, settings) }
         .filter { (event, phase) -> key(event, phase) !in state.announcedEvents }
-        .minByOrNull { (event, phase) -> dueAt(event, phase, settings) }
+        .sortedBy { (event, phase) -> dueAt(event, phase, settings) }
+
+    /** The notice that has been due longest, if any is due at all. */
+    fun due(
+        events: List<SkyEvent>,
+        now: Long,
+        settings: UserSettings,
+        state: AlertState,
+    ): Pair<SkyEvent, Phase>? = allDue(events, now, settings, state).firstOrNull()
 
     /**
-     * What to do about the calendar at [now].
+     * The first of [pending] that [cloud] is not holding back, if there is one.
      *
      * The cloud gate applies to the notice on the day and not to the heads-up.
      * A forecast two days out says nothing useful about the sky, and the point
      * of advance notice is to let somebody arrange to be somewhere - which is a
      * decision they should get to make against their own forecast.
+     *
+     * Looking past the first matters because a held notice stays due. An
+     * opposition is worth a look for six weeks, so under a week of cloud its
+     * notice heads the list on every check - and taking the head alone meant
+     * nothing behind it was ever considered, not even an eclipse's heads-up,
+     * which no cloud holds and which is dropped half a day after it falls due.
+     */
+    private fun sayable(
+        pending: List<Pair<SkyEvent, Phase>>,
+        settings: UserSettings,
+        cloud: CloudCover?,
+    ): Pair<SkyEvent, Phase>? {
+        val overcast = settings.cloudGateEnabled &&
+            cloud != null &&
+            cloud.total > settings.cloudTolerance
+        return if (overcast) pending.firstOrNull { it.second == Phase.HeadsUp } else pending.firstOrNull()
+    }
+
+    /**
+     * What to do about the calendar at [now].
+     *
+     * One thing is said per check: the notice due longest that nothing is
+     * holding back. Quiet hours hold all of them alike, so that answer names
+     * the first; cloud holds only the notices for tonight (see [sayable]), so
+     * [Decision.TooCloudy] is the answer only when it holds every one that is
+     * due, and names the first of those.
      */
     fun decide(
         events: List<SkyEvent>,
@@ -280,25 +314,19 @@ object EventPlanner {
         localMinuteOfDay: Int,
         cloud: CloudCover?,
     ): Decision {
-        val (event, phase) = due(events, now, settings, state)
+        val pending = allDue(events, now, settings, state)
+        val (first, _) = pending.firstOrNull()
             ?: return alreadyToldOrNothing(events, now, settings, state)
 
         val quietHours = settings.quietHours
         if (quietHours != null && quietHours.contains(localMinuteOfDay)) {
             return Decision.InQuietHours(
-                event = event,
+                event = first,
                 until = now + quietHours.minutesUntilEnd(localMinuteOfDay) * 60_000L,
             )
         }
 
-        if (phase == Phase.Tonight &&
-            settings.cloudGateEnabled &&
-            cloud != null &&
-            cloud.total > settings.cloudTolerance
-        ) {
-            return Decision.TooCloudy(event)
-        }
-
+        val (event, phase) = sayable(pending, settings, cloud) ?: return Decision.TooCloudy(first)
         return Decision.Announce(event, phase)
     }
 
@@ -354,8 +382,13 @@ object EventPlanner {
      * leaves out, so each wake at once has one notice fewer to find and the
      * run is no longer than the notices that were due.
      *
+     * What is still due but held by [cloud] does not count either. The check
+     * that comes back would only hold it again, having rebuilt a year of
+     * calendar to find that out.
+     *
      * @param state as it stands after this check, with anything it announced
      *   already recorded.
+     * @param cloud the reading [decide] was given, or null for none.
      */
     fun nextWake(
         decision: Decision,
@@ -363,8 +396,13 @@ object EventPlanner {
         now: Long,
         settings: UserSettings,
         state: AlertState,
+        cloud: CloudCover? = null,
     ): Long {
-        if (decision is Decision.Announce && due(events, now, settings, state) != null) return now
+        if (decision is Decision.Announce &&
+            sayable(allDue(events, now, settings, state), settings, cloud) != null
+        ) {
+            return now
+        }
 
         val soonest = announceable(events, settings)
             .flatMap { event ->

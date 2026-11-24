@@ -189,6 +189,7 @@ class EventPoller(
             at,
             user,
             held.copy(announcedEvents = remembered),
+            cloud,
         )
 
         // After the announcement rather than before it: the calendar is a
