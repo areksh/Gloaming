@@ -95,6 +95,8 @@ import sh.arek.gloaming.ui.DimScreen
 import sh.arek.gloaming.ui.GloamingRoot
 import sh.arek.gloaming.ui.downloadRows
 import sh.arek.gloaming.ui.MainUiState
+import sh.arek.gloaming.ui.TypedPosition
+import sh.arek.gloaming.ui.readTypedPosition
 import sh.arek.gloaming.ui.MonthStrips
 import sh.arek.gloaming.ui.NightTimeline
 import sh.arek.gloaming.ui.OutlookWords
@@ -344,8 +346,9 @@ private fun GloamingApp(
 
     var settings by remember { mutableStateOf(settingsStore.read()) }
     var alertState by remember { mutableStateOf(stateStore.read()) }
-    var latitudeInput by remember { mutableStateOf(settings.latitude?.toString().orEmpty()) }
-    var longitudeInput by remember { mutableStateOf(settings.longitude?.toString().orEmpty()) }
+    // Saveable, so a rotation half way through typing a position keeps it.
+    var latitudeInput by rememberSaveable { mutableStateOf(settings.latitude?.toString().orEmpty()) }
+    var longitudeInput by rememberSaveable { mutableStateOf(settings.longitude?.toString().orEmpty()) }
     var quietFromInput by remember {
         mutableStateOf(formatTimeOfDay(settings.quietHours?.startMinute ?: DEFAULT_QUIET_FROM))
     }
@@ -1482,15 +1485,29 @@ private fun GloamingApp(
                         saveSettings(settings)
                     },
                     onSave = {
-                        val latitude = latitudeInput.trim().toDoubleOrNull()?.takeIf { it in -90.0..90.0 }
-                        val longitude = longitudeInput.trim().toDoubleOrNull()?.takeIf { it in -360.0..360.0 }
-                        settings = settings.copy(latitude = latitude, longitude = longitude)
-                        saveSettings(settings)
-                        latitudeInput = latitude?.toString().orEmpty()
-                        longitudeInput = longitude?.toString().orEmpty()
-                        // A new position changes the whole schedule, not just the
-                        // reading: dusk somewhere else is at a different time.
-                        checkNow()
+                        // Anything that is not two good numbers is refused and
+                        // said, with the fields left as typed and the position
+                        // already held left alone. Storing whatever each field
+                        // parsed to deleted it for anybody whose keyboard types
+                        // a decimal comma.
+                        when (val typed = readTypedPosition(latitudeInput, longitudeInput)) {
+                            is TypedPosition.Refused -> locationNote = typed.why
+                            else -> {
+                                val position = typed as? TypedPosition.Valid
+                                locationNote = null
+                                settings = settings.copy(
+                                    latitude = position?.latitude,
+                                    longitude = position?.longitude,
+                                )
+                                saveSettings(settings)
+                                latitudeInput = position?.latitude?.toString().orEmpty()
+                                longitudeInput = position?.longitude?.toString().orEmpty()
+                                // A new position changes the whole schedule, not
+                                // just the reading: dusk somewhere else is at a
+                                // different time.
+                                checkNow()
+                            }
+                        }
                     },
                     onPollNow = { checkNow() },
                     onRequestBatteryExemption = {
