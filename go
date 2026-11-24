@@ -518,18 +518,31 @@ published_fingerprint() {
 # copy of it has to be uninstalled by hand. There is no undoing that after it
 # has been downloaded, which is why the comparison happens here rather than
 # being left as an instruction someone remembers.
+#
+# With `required` as the second argument, not being able to check is a failure
+# too. That is for the paths that publish: "unchecked" printed above a prompt
+# to publish is the comparison being left to someone to remember after all, at
+# the one moment it cannot be undone.
 check_signature() {
-    local apk="$1" signer expected actual
+    local apk="$1" required="${2:-}" signer expected actual
     signer=$(find_apksigner) || {
         echo "Signature unchecked: no apksigner found. Set ANDROID_HOME, or see"
         echo "the fingerprint in README.md and check it by hand."
+        if [ "$required" = "required" ]; then return 1; fi
         return 0
     }
+    # Its own verdict first. An APK it will not accept can still print a
+    # digest, and a digest alone is not a signature that verifies.
+    if ! "$signer" verify "$apk" >/dev/null 2>&1; then
+        echo "apksigner does not accept this APK's signature. Do not publish this."
+        return 1
+    fi
     actual=$("$signer" verify --print-certs "$apk" 2>/dev/null \
         | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
     expected=$(published_fingerprint)
     if [ -z "$actual" ]; then
         echo "Signature unchecked: apksigner read no certificate out of it."
+        if [ "$required" = "required" ]; then return 1; fi
     elif [ "$actual" = "$expected" ]; then
         echo "Signed with the project's key: the fingerprint matches README.md."
     else
@@ -657,7 +670,7 @@ $(printf '%s' "$response" | sed '1d')" ;;
 # exactly one APK attached to it.
 publish_release() {
     local tag="$1" title="$2" notes="$3" prerelease="$4" apk="$5"
-    local payload existing status id
+    local payload existing status id superseded=""
 
     payload=$(jq -n \
         --arg tag "$tag" --arg name "$title" --arg body "$notes" \
@@ -671,15 +684,19 @@ publish_release() {
         id=$(printf '%s' "$existing" | sed '1d' | jq -r '.id')
         echo "  updating the release on $tag"
         github_api PATCH "repos/$GITHUB_REPO/releases/$id" "$payload" >/dev/null
-        # Every asset, not the one matching by name: the APK carries its commit
-        # in the filename, so each push would otherwise leave the last one
-        # attached beside it and the release would accumulate for ever. GitHub
-        # addresses an asset by its own id, not under the release it belongs to.
-        printf '%s' "$existing" | sed '1d' | jq -r '.assets[]?.id' \
-            | while read -r asset; do
-                [ -n "$asset" ] || continue
-                github_api DELETE "repos/$GITHUB_REPO/releases/assets/$asset" >/dev/null
-            done
+        # What is attached now, to be taken off once the new APK is on. Every
+        # asset, not the one matching by name: the APK carries its commit in
+        # the filename, so each push would otherwise leave the last one
+        # attached beside it and the release would accumulate for ever.
+        superseded=$(printf '%s' "$existing" | sed '1d' | jq -r '.assets[]? | "\(.id) \(.name)"')
+        # Only an asset of the very same name has to go first, because GitHub
+        # refuses a second upload under a name it already holds. Anything else
+        # stays until the upload has succeeded: deleting first meant a failed
+        # upload left the one release everybody installs from with no APK.
+        printf '%s\n' "$superseded" | while read -r asset name; do
+            [ -n "$asset" ] && [ "$name" = "$(basename "$apk")" ] || continue
+            github_api DELETE "repos/$GITHUB_REPO/releases/assets/$asset" >/dev/null
+        done
     else
         echo "  creating the release on $tag"
         id=$(github_api POST "repos/$GITHUB_REPO/releases" "$payload" | jq -r '.id')
@@ -701,6 +718,12 @@ publish_release() {
         2*) ;;
         *) die "uploading the APK failed: $upload" ;;
     esac
+    # Now that the new one is attached. GitHub addresses an asset by its own
+    # id, not under the release it belongs to.
+    printf '%s\n' "$superseded" | while read -r asset name; do
+        [ -n "$asset" ] && [ "$name" != "$(basename "$apk")" ] || continue
+        github_api DELETE "repos/$GITHUB_REPO/releases/assets/$asset" >/dev/null
+    done
     echo "  https://github.com/$GITHUB_REPO/releases/tag/$tag"
 }
 
@@ -818,7 +841,7 @@ changelog_section() {
 # it wakes the screen every four minutes, which is exactly what stops a device
 # reaching deep idle for doze-check to measure.
 run_full_release() {
-    local version="$1" tag date built apk notes prerelease answer
+    local version="$1" tag date built apk notes prerelease answer gated
 
     case "$version" in
         v*) die "give the version without the leading v: ./go release ${version#v}" ;;
@@ -840,6 +863,10 @@ nothing about itself. Write the entry first."
     require_signing
     require_github
     require_device
+    # What the gate is about to test. Two hours is long enough for an edit or a
+    # commit to arrive, and the bump below would sweep either into the release
+    # untested.
+    gated=$(git rev-parse HEAD)
 
     cat <<NOTICE
 
@@ -922,6 +949,10 @@ NOTICE
     echo "  Nothing is put back: see GATE_LATITUDE above for why. ./go status reads"
     echo "  out what the phone is set to now."
 
+    [ "$(git rev-parse HEAD)" = "$gated" ] && [ -z "$(git status --porcelain)" ] \
+        || die "the tree changed while the gate ran: it tested $(git rev-parse --short "$gated"),
+and what would be released now is something else. Start again from a clean tree."
+
     echo
     echo "== The bump =="
     date=$(date -u '+%Y-%m-%d')
@@ -939,7 +970,9 @@ NOTICE
     apk="app/build/outputs/apk/release/gloaming-${version}.apk"
     cp "$built" "$apk"
     report_size "$apk"
-    check_signature "$apk" || die "refusing to publish an APK signed with the wrong key"
+    check_signature "$apk" required \
+        || die "refusing to publish an APK not confirmed as signed with the project's key.
+The version bump is committed but nothing was pushed; undo it with: git reset --hard HEAD~1"
     report_provenance
 
     case "$version" in
@@ -966,10 +999,22 @@ undo it with: git reset --hard HEAD~1" ;;
     esac
 
     git tag -a "$tag" -m "Version $version"
-    git push origin main "refs/tags/$tag"
+    # Both or neither. Without --atomic a rejected main still sends the tag,
+    # which then names a commit origin's main does not have.
+    git push --atomic origin main "refs/tags/$tag" \
+        || die "the push was refused, so nothing has left this machine. The bump and the
+tag $tag are both here. Either put right what refused it and run
+  git push --atomic origin main refs/tags/$tag
+and then publish $apk on GitHub by hand, or undo both with
+  git tag -d $tag && git reset --hard HEAD~1"
     echo
     echo "== Publishing =="
-    publish_release "$tag" "$version" "$notes" "$prerelease" "$apk"
+    # In a subshell, so that a failure in there (it ends by exiting) comes back
+    # here to be explained. By now the tag is public and cannot be re-cut.
+    (publish_release "$tag" "$version" "$notes" "$prerelease" "$apk") \
+        || die "$tag is pushed but its release was not published. Do not cut it again:
+attach $apk to a release on that tag by hand, at
+  https://github.com/$GITHUB_REPO/releases/new?tag=$tag"
 }
 
 run_check() {
@@ -1263,25 +1308,33 @@ commit and nothing could reproduce it. Commit them first."
             require_github
         fi
 
+        # Built and checked before anything moves. The rolling tag used to be
+        # pushed first, so a build that then failed, or an APK signed with the
+        # wrong key, left `dev` pointing at a commit whose release still held
+        # the APK of the commit before.
+        if [ "$PUBLISH" -eq 1 ]; then
+            echo "== Building the release APK =="
+            ./gradlew :app:assembleRelease
+            built=$(built_release_apk)
+            [ -n "$built" ] || die "assembleRelease produced no APK"
+            check_signature "$built" required \
+                || die "refusing to publish an APK not confirmed as signed with the project's key"
+            echo
+        fi
+
         # main and the rolling tag in one push, so the pre-push hook runs the
         # suite once rather than once per ref. `+` forces the tag refspec only;
-        # main is never force-pushed by this.
+        # main is never force-pushed by this. --atomic, so that a main origin
+        # refuses does not leave the tag moved onto a commit it does not have.
         echo "== Pushing =="
         if [ "$PUBLISH" -eq 1 ]; then
-            git push origin main "+HEAD:refs/tags/dev"
+            git push --atomic origin main "+HEAD:refs/tags/dev"
         else
             git push origin main
             echo
             echo "Pushed. No development release was published (--no-release)."
             exit 0
         fi
-
-        echo
-        echo "== Building the release APK =="
-        ./gradlew :app:assembleRelease
-        built=$(built_release_apk)
-        [ -n "$built" ] || die "assembleRelease produced no APK"
-        check_signature "$built" || die "refusing to publish an APK signed with the wrong key"
 
         # The filename carries the commit because the version name does not
         # move between releases: every development build between 1.0.0-rc1 and
