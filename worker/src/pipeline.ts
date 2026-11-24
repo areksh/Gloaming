@@ -43,6 +43,19 @@ const MANIFEST_KEY = "v1/index.json";
 const MANIFEST_SIG_KEY = "v1/index.json.sig";
 
 /**
+ * How long one upstream request may take before it counts as no answer.
+ *
+ * Nothing else bounds it: the runtime will wait far longer for a stalled
+ * connection, and an invocation held open by one is an invocation that records
+ * nothing until it ends. SWPC and AuroraWatch answer in well under a second;
+ * the OVATION grid is the largest at about 900 KB. Twenty-five seconds is
+ * generous for all of them, and an invocation's worst case - the grid, then
+ * the three supporting readings together, then a few pushes at ntfy's own ten
+ * seconds - stays around a minute and a half.
+ */
+const UPSTREAM_TIMEOUT_MILLIS = 25_000;
+
+/**
  * Fetches an upstream, naming the app in the User-Agent as AuroraWatch's terms
  * require, and refusing anything that is not a 200.
  *
@@ -58,6 +71,7 @@ const MANIFEST_SIG_KEY = "v1/index.json.sig";
 async function fetchOk(deps: Deps, url: string, userAgent: string): Promise<Response> {
   const response = await fetchOrExplain(deps.fetch, url, {
     headers: { "User-Agent": userAgent },
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MILLIS),
   });
   if (!response.ok) {
     throw new Error(`Upstream ${url} returned ${response.status}`);

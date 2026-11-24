@@ -303,6 +303,12 @@ export async function publishHealth(env: Env, sources: string[], now: Date): Pro
 }
 
 /**
+ * How long a push may take. A push cut off by it counts as refused, so a
+ * latched alert is made again on the next run.
+ */
+const NTFY_TIMEOUT_MILLIS = 10_000;
+
+/**
  * Posts one alert to the maintainer's ntfy topic, and reports whether it landed.
  *
  * Never throws. The alert exists so a human finds out about a problem; if the
@@ -331,6 +337,7 @@ export async function notifyMaintainer(
       method: "POST",
       headers: { Title: note.title },
       body: note.body,
+      signal: AbortSignal.timeout(NTFY_TIMEOUT_MILLIS),
     });
     return response.ok;
   } catch {

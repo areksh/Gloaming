@@ -111,6 +111,31 @@ describe("refreshSpaceWeather", () => {
     }
   });
 
+  // A stalled upstream must not hold the invocation open indefinitely.
+  it("puts a time limit on every upstream request", async () => {
+    const unlimited: string[] = [];
+    const routes = spaceRoutes(10);
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!(init?.signal instanceof AbortSignal)) unlimited.push(url);
+      for (const [fragment, respond] of Object.entries(routes)) {
+        if (url.includes(fragment)) return respond();
+      }
+      throw new Error(`unexpected fetch: ${url}`);
+    }) as unknown as typeof fetch;
+
+    await refreshSpaceWeather(env, { fetch: fetcher, now });
+    await refreshUk(env, {
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!(init?.signal instanceof AbortSignal)) unlimited.push(String(input));
+        return new Response(AURORAWATCH_XML);
+      }) as unknown as typeof fetch,
+      now,
+    });
+
+    expect(unlimited).toEqual([]);
+  });
+
   it("fails loudly when an upstream is down rather than publishing a quiet grid", async () => {
     const { fetcher } = stubFetch({
       ovation_aurora_latest: () => new Response("upstream down", { status: 503 }),

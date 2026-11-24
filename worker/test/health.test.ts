@@ -403,6 +403,22 @@ describe("notifyMaintainer", () => {
     expect(new Headers(calls[0]!.init?.headers).get("Title")).toBe("SWPC failing");
   });
 
+  it("puts a time limit on the push", async () => {
+    let signal: unknown;
+    const fetcher = (async (_url: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+
+    await notifyMaintainer(
+      { ...env, NTFY_BASE_URL: "https://ntfy.example", NTFY_TOPIC: "t" } as unknown as Env,
+      { fetch: fetcher, now },
+      { title: "t", body: "b" },
+    );
+
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
+
   // The alert exists so a human finds out. If ntfy itself is unreachable that
   // must not take down the refresh that was otherwise fine - health.json still
   // records the truth for anyone who looks.
