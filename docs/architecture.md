@@ -354,8 +354,9 @@ is a file replacement.
   whatever else is up within the hour of it. The best two of the rest go to
   `GoOut.alsoTonight`, said with their times in the line under it. Last, the
   adaptive-polling scheduler policy.
-- **scheduling:** `AlarmManager.setWindow()` or chained `OneTimeWorkRequest`s
-  (WorkManager's 15-minute floor is too coarse in both directions, Sec. 9.3);
+- **scheduling:** `AlarmManager.setAndAllowWhileIdle()`, inexact by design,
+  re-armed by each wake for the next. Not WorkManager, whose 15-minute floor
+  is too coarse in both directions (Sec. 9.3);
   every scheduled wake is jittered - spread either side of the requested time
   rather than added to it, so de-aliasing installs does not double as a delay
   (Sec. 2); the battery-optimisation-exemption
@@ -412,8 +413,10 @@ is a file replacement.
   screen brought forward before a background refresh landed cannot write the
   older position back over the newer one.
 - **notification:** one channel per category - `aurora`, `iss-passes`,
-  `bright-satellites`, `comets`, `eclipses`, `meteor-showers`, `conjunctions` -
-  created behind the `SDK_INT >= 26` branch.
+  `bright-satellites`, `starlink-trains`, `comets`, `eclipses`,
+  `meteor-showers`, `conjunctions`, `noctilucent` - and one for each thing
+  followed live (`aurora-live`, `passes-live`, `eclipse-live`), created behind
+  the `SDK_INT >= 26` branch.
 
   **These are local notifications, posted by the device to itself.** The app
   wakes on its own schedule, fetches, decides, and posts. No server is involved
@@ -736,7 +739,11 @@ the project does not yet need.
 
 Greenfield, held to the full TDD bar (ADR-0001).
 
-- **App:** JUnit, with Robolectric where a test needs framework classes. Unit
+- **App:** JUnit on the JVM, with no Robolectric: what needs framework
+  classes is either a pure function beside the Android code, tested on the
+  JVM, or an instrumented test on the phone. That leaves the receivers and
+  services with nothing that runs them outside the overnight harnesses, which
+  is the largest hole in the suite and a known one. Unit
   tests for the grid lookup, the likelihood model, the decision engine
   (hysteresis and each gate), the `oval.bin` pack/unpack round-trip, and the
   null-safe polar-darkness path (Sec. 5). Phase 3 runs Vallado's SGP4
@@ -806,6 +813,18 @@ Greenfield, held to the full TDD bar (ADR-0001).
   The exemption request flow is therefore load-bearing, not a nicety - and the
   exemption is a requirement rather than a refinement, so the app states it
   plainly and the non-exempt schedule is deliberately not accommodated.
+- **Lint is in the gate, because the phone is newer than `minSdk`.** `minSdk`
+  is 24, and the suite runs on a JVM and on one phone ten Android versions
+  newer. A call that older Android lacks therefore compiles and passes
+  everything. Two shipped that way and were found by an audit on 2026-11-23:
+  `BigInteger.TWO` in the manifest verifier, which exists only from API 33 and
+  left every phone from Android 7 to 12 unable to verify a manifest, so with
+  no data at all; and `java.time` on Tonight and Sky, which crashed Android 7.
+  `./go check` runs `:app:lintDebug`, with `NewApi` fatal so that a release
+  build's own vital checks stop on it as well. The same audit ran the JVM
+  suite at four other time zones and under three other locales, which it had
+  never been; tests that read a clock or a date as text pin both through
+  `PinnedClock`.
 - **CI: none, deliberately (ADR-0014).** The gate is two things on the machine
   that holds the signing key and has the phone plugged in. `tools/hooks/pre-push`
   runs `./go check` before every push and refuses the push if it fails; it lives

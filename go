@@ -51,8 +51,9 @@
 #                      about an hour with the phone plugged in), then the
 #                      version bump, the changelog, the tag, and the release
 #                      published to GitHub. It asks before anything leaves
-#                      the machine, and the phone's own location and threshold
-#                      are put back after the harnesses have seeded over them.
+#                      the machine. The phone is left as the harnesses seeded
+#                      it, position and threshold included, and says so at the
+#                      end: `./go status` reads out what it is set to.
 #                      Without a version, build the signed, shrunk release APK
 #                      and say whether the key that signed it is the one
 #                      README.md publishes. It refuses to build without the
@@ -925,7 +926,8 @@ NOTICE
     # decides the schedule and a release cut at eleven in the morning has the
     # app asleep until dusk - nothing to measure, and the interval seeded above
     # does not override it (SkyPoller.nextPoll consults that only without a
-    # position). The phone's own position goes back when the harness exits.
+    # position). The phone keeps the borrowed position afterwards: the harness
+    # puts nothing back, and the notice at the end of the gate says so.
     #
     # Ninety minutes rather than thirty. The best a borrowed site can buy is
     # QUIET_MINUTES - ELEVATED needs the real solar wind, and no location
