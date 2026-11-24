@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -97,9 +96,7 @@ class AndroidPassNotifier(private val context: Context) : PassNotifier {
             // object never quietly replaces another still worth reading.
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(pass.catalogue, notification)
-        }
+        postIfAllowed(context, pass.catalogue, notification)
     }
 
     /**

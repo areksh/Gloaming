@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import sh.arek.gloaming.MainActivity
 import sh.arek.gloaming.R
 import sh.arek.gloaming.astronomy.Compass
@@ -108,9 +107,7 @@ class AndroidAuroraNotifier(private val context: Context) : AuroraNotifier {
 
         // Posting without the runtime permission on API 33+ throws; the user
         // may simply have declined, which is their right and not an error.
-        runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
-        }
+        postIfAllowed(context, NOTIFICATION_ID, notification)
     }
 
     /**

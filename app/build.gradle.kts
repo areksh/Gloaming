@@ -188,6 +188,23 @@ android {
     sourceSets.getByName("androidTest") {
         kotlin.directories.add("src/scenarios/java")
     }
+    // Lint is part of `./go check`, for one reason above the rest: `minSdk` is
+    // 24 and the only phone the suite ever runs on is ten Android versions
+    // newer. A call that does not exist on an older one compiles, passes every
+    // JVM test (the JDK has it) and every instrumented test (so does the
+    // phone), and then fails on the phones nobody here owns. That happened
+    // twice before lint was in the gate: `BigInteger.TWO` in the manifest
+    // verifier, which left every phone below Android 13 with no data at all,
+    // and `java.time` on Tonight, which crashed Android 7. Only NewApi can see
+    // either, so it is fatal, which also puts it in the vital checks a release
+    // build runs on its own.
+    lint {
+        abortOnError = true
+        fatal += "NewApi"
+        // Version nagging is not a defect, and a gate that fails whenever
+        // somebody upstream cuts a release is a gate people learn to skip.
+        disable += setOf("NewerVersionAvailable", "GradleDependency", "AndroidGradlePluginVersion")
+    }
 }
 
 dependencies {

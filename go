@@ -77,8 +77,9 @@
 #                      push. Everything else - JDK 21, the Android SDK - is in
 #                      docs/prerequisites.md.
 #   check              Everything that runs without a phone: the app's unit tests,
-#                      its instrumented sources compiled but not run, and both
-#                      Node projects' tests, typechecks and builds.
+#                      its instrumented sources compiled but not run, lint (which
+#                      is what catches a call older Android does not have), and
+#                      both Node projects' tests, typechecks and builds.
 #   testall            Everything there is: `check`, and then the whole
 #                      instrumented suite - the catalogue of nights with it - on
 #                      the phone, if one is plugged in. If none is, it says so at
@@ -977,7 +978,12 @@ run_check() {
     # invisible until the next time one is plugged in - which is the most
     # expensive place to find out, and the least likely to be a moment when
     # anybody wants to be fixing a compile error.
-    ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin
+    #
+    # Lint is here for the calls that exist on the phone on the desk and not on
+    # the oldest phone the app claims to run on. No test can see those: the JVM
+    # has them and so does the one phone. See the note on `lint` in
+    # app/build.gradle.kts for the two that got out.
+    ./gradlew :app:testDebugUnitTest :app:compileDebugAndroidTestKotlin :app:lintDebug
     node_project worker
     node_project fetcher
 }

@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,9 +77,7 @@ class AndroidEventNotifier(private val context: Context) : EventNotifier {
         // Keyed on the event and the phase, so the notice on the day does not
         // silently replace an advance one the user has not read yet, and two
         // events pending at once do not collapse into one.
-        runCatching {
-            NotificationManagerCompat.from(context).notify(notificationId(event, phase), notification)
-        }
+        postIfAllowed(context, notificationId(event, phase), notification)
     }
 
     /**
@@ -109,9 +106,7 @@ class AndroidEventNotifier(private val context: Context) : EventNotifier {
             .setAutoCancel(true)
             .build()
 
-        runCatching {
-            NotificationManagerCompat.from(context).notify(name.hashCode(), notification)
-        }
+        postIfAllowed(context, name.hashCode(), notification)
     }
 
     /**
