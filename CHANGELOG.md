@@ -7,11 +7,182 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **`./go check` runs lint, and a call older Android lacks fails it.** The
+  suite runs on a JVM and on one phone ten Android versions newer than the
+  oldest supported, so two such calls passed everything and shipped: one left
+  every phone below Android 13 with no data, the other crashed Android 7.
+
+- **`./go push` and `./go release` publish only what was checked.** A
+  signature that could not be checked now stops the publish. `./go push`
+  builds before it moves the `dev` tag, both pushes are atomic, the new APK is
+  uploaded before the old one is taken down, and a release checks after the
+  gate that it is still on the commit the gate tested.
+
 ### Fixed
+
+- **Gloaming works on Android 12 and older.** On anything before Android 13
+  the app could not check the signature on the list of addresses it fetches
+  from, so it had no aurora, satellite or comet data, sent no alerts, and said
+  only "Last check failed". Every release so far was affected.
+
+- **Tonight and Sky open on Android 7.** Both crashed there, Tonight as soon
+  as it drew the night and Sky as soon as it listed the passes.
+
+- **A position typed with a decimal comma is saved.** "55,95" could not be
+  read, and pressing Save then deleted the position already held and said
+  nothing. Anything that cannot be read is now refused with a sentence saying
+  which field, and the position you had is kept.
+
+- **Night vision is red on black everywhere.** The chosen half of Find's aim
+  selector, the cards in the guide, progress bars, the pull-to-refresh disc
+  and the dialogs showed in grey and pale purple.
 
 - **Night vision when finding reddens the bottom bar too.** Only Find's own
   view went red on black, so the bar under it stayed in the day colours. The
   whole screen now goes red while Find is shown, and back as you leave it.
+
+- **The aurora reading is always on Tonight.** A reading at or over your
+  threshold and under three hours old is a card under the headline saying what
+  is in the way; anything weaker or older is one line at the foot. A reading
+  that had sent a notification could be nowhere on the screen it opened.
+
+- **With "Set my thresholds for me" on, the screen uses the values your
+  alerts use.** The settings pages showed the values you had typed, and
+  Tonight and the widget judged by them, while alerts went by the worked-out
+  ones, so an alert could arrive for a reading the screen said nothing about.
+
+- **Allow notifications always leads somewhere.** After two refusals Android
+  stops asking and the button did nothing. It now opens Android's own page for
+  the app's notifications.
+
+- **Ahead keeps the phone's clock when you change time zone.** With the app
+  still running, the list went on showing days and times in the old zone over
+  a sheet that showed the new one. The dates of your answers in Settings did
+  the same.
+
+- **In the polar night, Tonight covers the day ahead.** It covered the day
+  just gone, ending at the moment you looked, so it listed no passes and
+  judged the planets for yesterday.
+
+- **Meteor shower peaks come at the hour the IMO gives.** Every peak was about
+  nine hours early, which put the Geminids of 2026 on the night before their
+  best.
+
+- **A comet's recent sighting counts for its best night, however far ahead.**
+  A report from this week was treated as stale for a night more than a week
+  off, so the calendar showed the formula's guess and called the comet
+  marginal.
+
+- **Tonight's comets describe the coming night when you look in the morning.**
+  They described the night that had just ended, with a best time already past.
+
+- **North of 60 degrees, the app no longer says the space station never
+  reaches you.** Lerwick, Helsinki, Anchorage and Trondheim were told it never
+  came above their horizon, and then sent its passes.
+
+- **A pass that goes dark just before its highest point is called a good
+  pass.** It was headlined "Low and brief, probably faint", even after
+  climbing bright to 70 degrees.
+
+- **A meteor shower at its best near dawn is judged in the dark hours before
+  it.** On a clear, dark night the shower was skipped as "only in twilight",
+  and the headline called the night quiet.
+
+- **A picked event sits at the time the headline gives.** When a shower was
+  moved to the start of a clear spell, its row, its tick on the strip and
+  what's next still gave its own time, hours later and under cloud.
+
+- **A comet the headline picks is in the short list.** It had no row, no tick
+  on the strip, and what's next passed over it.
+
+- **A pass in a later clear spell is given its own time.** The headline used
+  the start of the clear sky, so a four-minute pass at 03:10 read "Go out at
+  midnight".
+
+- **With no forecast for tonight, Tonight says nothing about a gap in the
+  cloud.** It said "No gap in the cloud forecast tonight" under a headline
+  that could not tell.
+
+- **A clear spell that runs past the end of the forecast is given no end.**
+  The card said "Tomorrow from 21:00 until 00:00", and an old forecast put
+  "Cloud returns" at midnight.
+
+- **After midnight the next clear night is named by its day.** At 01:00 under
+  "Overcast all night" it was called "Tonight".
+
+- **One degree is one degree, and the horizon is not up.** Something set aside
+  could read "Only 1 degrees up" or "Only 0 degrees up".
+
+- **An event that is a moment is shared with one time.** A new moon was shared
+  as "21:00 to 21:00".
+
+- **An aurora reading too old to trust no longer sends an alert.** When the
+  app could not fetch new data it went on deciding on whatever it held,
+  however old, and said it had just checked. A reading more than half an hour
+  old is now not used for alerts, and the screen says so.
+
+- **The journal no longer records where a satellite was in your sky.** It
+  wrote each pass's directions, height and distance, which together could
+  reveal where you were to anyone you sent the log to.
+
+- **With alerts before unlock on, opening the app keeps the cloud forecast at
+  the same rough position as the background checks.** The screen stored a
+  position accurate to about a kilometre where a locked phone could give it
+  up.
+
+- **The app fetches nothing over plain http.** On Android 7 to 8.1 an http
+  address or redirect could send a request in the clear.
+
+- **A manifest update cut short can no longer let an older one back in.** A
+  crash between two writes left a copy that failed its check, and with nothing
+  to compare against, any older signed manifest was accepted.
+
+- **A damaged answer history is set aside, not overwritten.** The next "was it
+  worth it?" answer replaced the whole season's history with itself.
+
+- **A malformed request from another app no longer crashes Gloaming.** On
+  Android 7 to 12 it could kill the app, along with a live pass or storm
+  watch.
+
+- **Choosing another calendar moves your starred events to it.** They stayed
+  in the old calendar and went on being updated there.
+
+- **A refused Starlink list no longer stops fresh station elements being
+  published.** The fetcher asks for the supplemental list last, and a refusal
+  of it threw away the station and bright-satellite elements already
+  downloaded; with the breaker then tripped, nothing was published for two
+  days. They are published now, with the trains it already had for up to
+  twelve hours. Needs the fetcher redeployed.
+
+- **Two crons republishing the manifest can no longer leave a body and a
+  signature that disagree.** That would have left every install unable to
+  verify the manifest, and a new install unable to start, while health said
+  ok. Needs the Worker redeployed, as do the five entries below.
+
+- **An AuroraWatch level or a space-weather reading is no longer repeated
+  after its source stops updating.** A UK "red" from before an outage kept UK
+  installs alerting for as long as the outage lasted. A grid from SWPC that
+  has stopped changing is reported as a failure.
+
+- **The maintainer is told when the Worker cannot record health**, and a
+  "source is failing" alert is resent until ntfy accepts it. An R2 outage
+  threw before any alert was sent, and one refused push lost an alert for
+  good.
+
+- **Every request the Worker and the fetcher make has a time limit, and the
+  CelesTrak breaker records a retry before sending it.** A slow CelesTrak
+  could get the run killed before the attempt was written down, and so
+  asked again inside the two days.
+
+- **A comet run without COBS is reported as degraded and keeps the
+  measurements it had.** It replaced measured magnitudes with predictions and
+  said ok.
+
+- **"Recovered" is said only of a source that is working**, and a cron
+  schedule with no handler is recorded and alerted, where it used to look
+  like a schedule that never fired.
 
 ## [1.0.0-rc3] - 2026-11-05
 
