@@ -65,13 +65,14 @@ const STALE_AFTER_MILLIS: Record<string, number> = {
 /**
  * Whether [state] is too old to believe at [now].
  *
- * Only ever applied to a source whose last attempt succeeded. One that is
- * already failing keeps that label, which says strictly more: "failing" names
- * a cause, and "stale" is what you say when there is no cause because nothing
- * has run.
+ * Only ever applied to a source whose last attempt published, fully or
+ * degraded. One that is already failing keeps that label, which says strictly
+ * more: "failing" names a cause, and "stale" is what you say when there is no
+ * cause because nothing has run.
  */
 function isStale(state: SourceHealth, now: Date): boolean {
-  if (state.state !== "ok" || state.last_success === null) {
+  const published = state.state === "ok" || state.state === "degraded";
+  if (!published || state.last_success === null) {
     return false;
   }
   const limit = STALE_AFTER_MILLIS[state.source];

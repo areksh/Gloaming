@@ -132,6 +132,32 @@ describe("composeHealth", () => {
     expect((await readHealth(env, source))?.state).toBe("ok");
   });
 
+  /**
+   * The fetcher records comets as degraded when it published without COBS's
+   * measurements. That is still a run that published, so a source stuck there
+   * that then stops being attempted must go stale like an ok one would.
+   */
+  it("calls a degraded source stale when its last success is too old", async () => {
+    const source = "comets";
+    await env.DATA.put(
+      "internal/health/comets.json",
+      JSON.stringify({
+        source,
+        state: "degraded",
+        last_success: "2026-08-05T01:00:00.000Z",
+        last_error: "COBS: HTTP 503",
+        last_error_at: "2026-08-05T01:00:00.000Z",
+        consecutive_failures: 0,
+      }),
+    );
+
+    const fresh = await composeHealth(env, [source], new Date("2026-08-05T02:00:00Z"));
+    const old = await composeHealth(env, [source], new Date("2026-08-07T01:00:00Z"));
+
+    expect(fresh.sources[source]?.state).toBe("degraded");
+    expect(old.sources[source]?.state).toBe("stale");
+  });
+
   it("leaves a source alone while its last success is recent", async () => {
     const source = "swpc2";
     await recordOutcome(env, source, { ok: true }, now());

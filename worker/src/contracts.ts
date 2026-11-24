@@ -17,12 +17,14 @@ export type Transition = "none" | "failed" | "recovered";
 export interface SourceHealth {
   source: string;
   /**
-   * `ok` and `failing` record what the last attempt did. `stale` is different
-   * in kind: it means nothing has been attempted recently enough for the last
-   * result to be worth believing, and it is decided when the document is
-   * composed rather than stored.
+   * `ok`, `degraded` and `failing` record what the last attempt did. Degraded
+   * is a run that published, but without part of what it normally carries -
+   * comets without COBS's measurements - and says why in `last_error`. `stale`
+   * is different in kind: it means nothing has been attempted recently enough
+   * for the last result to be worth believing, and it is decided when the
+   * document is composed rather than stored.
    */
-  state: "ok" | "failing" | "stale";
+  state: "ok" | "degraded" | "failing" | "stale";
   last_success: string | null;
   last_error: string | null;
   last_error_at: string | null;
