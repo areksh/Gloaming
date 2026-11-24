@@ -1,6 +1,7 @@
 package sh.arek.gloaming.ui
 
 import java.time.Instant
+import java.util.Locale
 import java.util.TimeZone
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,15 +34,21 @@ import sh.arek.gloaming.satellites.SatellitePass
 class OutlookWordsTest {
 
     private lateinit var zone: TimeZone
+    private lateinit var locale: Locale
 
     @Before
     fun fixZone() {
         zone = TimeZone.getDefault()
+        locale = Locale.getDefault()
         TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
+        Locale.setDefault(Locale.UK)
     }
 
     @After
-    fun restoreZone() = TimeZone.setDefault(zone)
+    fun restoreZone() {
+        TimeZone.setDefault(zone)
+        Locale.setDefault(locale)
+    }
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 
@@ -135,7 +142,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Clear until 22:00, and again from 04:00 to 06:00. Go out from 04:00 for H-2A R/B.",
+            "Clear until 22:00, and again from 04:00 to 06:00. Go out at 05:41 for H-2A R/B.",
             OutlookWords.headline(r),
         )
     }
@@ -158,6 +165,56 @@ class OutlookWordsTest {
 
         assertEquals(
             "Clear from 20:00 to 21:00, and again from 01:00 to 03:00. Go out from 01:00 for Saturn.",
+            OutlookWords.headline(r),
+        )
+    }
+
+    /** A pass is over in four minutes: the run it is in starting at midnight is not when to go out. */
+    @Test
+    fun `a pass later in a clear run is given its own time, not the run's start`() {
+        val r = report(
+            goOut(
+                listOf(passPick("ISS (ZARYA)", "2026-12-14T03:10:00Z")),
+                from = "2026-12-14T00:00:00Z",
+                until = "2026-12-14T05:00:00Z",
+            ),
+        )
+
+        assertEquals(
+            "Cloudy until 00:00, then five clear hours. Go out at 03:10 for ISS (ZARYA).",
+            OutlookWords.headline(r),
+        )
+    }
+
+    @Test
+    fun `a dated event later in a clear run is given its own time`() {
+        val r = report(
+            goOut(
+                listOf(eventPick(EventKind.Occultation, "The moon passes in front of Saturn", "2026-12-13T23:15:00Z")),
+                from = "2026-12-13T22:00:00Z",
+                until = "2026-12-14T02:00:00Z",
+            ),
+        )
+
+        assertEquals(
+            "Cloudy until 22:00, then four clear hours. Go out at 23:15 for the moon passing in front of Saturn.",
+            OutlookWords.headline(r),
+        )
+    }
+
+    /** A shower is there for hours, so the start of the clear sky is when to go out for it. */
+    @Test
+    fun `a shower later in a clear run is gone out for from its start`() {
+        val r = report(
+            goOut(
+                listOf(eventPick(EventKind.MeteorShower, "Geminids at their best", "2026-12-14T01:00:00Z")),
+                from = "2026-12-13T22:00:00Z",
+                until = "2026-12-14T02:00:00Z",
+            ),
+        )
+
+        assertEquals(
+            "Cloudy until 22:00, then four clear hours. Go out from 22:00 for the Geminids.",
             OutlookWords.headline(r),
         )
     }

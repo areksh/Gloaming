@@ -229,11 +229,28 @@ object OutlookWords {
             outlook.clearUnderway ->
                 "Clear until ${clock(until)}. ${goClause(outlook.picks, at(first)).capital()}."
             else -> {
-                val start = if (nearMidnight(from)) "at midnight" else "from ${clock(from)}"
+                val pick = outlook.picks.first()
+                val start = when {
+                    !upForHours(pick) -> at(pick.atMillis)
+                    nearMidnight(from) -> "at midnight"
+                    else -> "from ${clock(from)}"
+                }
                 "${laterSpell(outlook.clearEarlier, from, until)} " +
                     "${goClause(outlook.picks, start).capital()}."
             }
         }
+    }
+
+    /**
+     * Whether a pick is there for hours - a planet, a shower, a comet - so
+     * the clear sky starting is when to go out for it. A pass is over in four
+     * minutes and a dated event happens at its moment, and "go out from 22:00"
+     * for either, hours early, gives no time worth having.
+     */
+    private fun upForHours(pick: Pick): Boolean = when (pick.kind) {
+        PickKind.Planet -> true
+        PickKind.Event -> pick.event?.kind == EventKind.MeteorShower || pick.event?.kind == EventKind.Comet
+        PickKind.Pass, PickKind.Aurora -> false
     }
 
     /**
