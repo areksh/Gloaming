@@ -127,6 +127,37 @@ class TwilightNightTest {
     }
 
     /**
+     * In the polar night the night ahead is the darkness from now on, not the
+     * day of it just gone. The window used to be the twenty-four hours ending
+     * at the instant asked about, which qualified as "not closed yet" by the
+     * one millisecond it shared with now, and left Tonight a window from now
+     * until now: no passes, and planets judged for yesterday.
+     */
+    @Test
+    fun `runs the polar night ahead forward from now`() {
+        val moment = at("2026-12-21T12:00:00Z")
+        val ahead = aheadAt("2026-12-21T12:00:00Z", 78.22, 15.65)!!
+
+        assertTrue(Instant.ofEpochMilli(ahead.first).toString(), moment in ahead)
+        assertTrue(
+            Instant.ofEpochMilli(ahead.last).toString(),
+            ahead.last >= moment + 12L * 3_600_000,
+        )
+    }
+
+    /** And the polar night nearest an instant is one the instant is inside. */
+    @Test
+    fun `puts an instant in the polar night inside its own night`() {
+        val moment = at("2026-12-21T12:00:00Z")
+        val night = nightAt("2026-12-21T12:00:00Z", 78.22, 15.65)!!
+
+        assertTrue(
+            "${Instant.ofEpochMilli(night.first)}..${Instant.ofEpochMilli(night.last)}",
+            moment in night && night.last > moment,
+        )
+    }
+
+    /**
      * The polar night has no dawn within the horizon searched, which is true and
      * useless to a loop: the window is bounded so a caller sampling it
      * terminates.

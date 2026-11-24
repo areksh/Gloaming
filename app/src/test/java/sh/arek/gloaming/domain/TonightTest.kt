@@ -233,6 +233,28 @@ class TonightTest {
         assertEquals(null, list.darkFrom)
     }
 
+    /**
+     * The polar night is the other extreme, and its tonight runs from now on.
+     * The window used to be the day of darkness ending at the instant asked
+     * about, so the list ran from now until now and an event three hours off
+     * was left out of a night that has no end.
+     */
+    @Test
+    fun `lists what is coming in the polar night`() {
+        val later = event(from = "2026-12-21T15:00:00Z", until = "2026-12-21T17:00:00Z")
+
+        val list = Tonight.of(
+            satellites = null,
+            comets = null,
+            calendar = listOf(later),
+            settings = UserSettings(latitude = 78.22, longitude = 15.65),
+            nowMillis = at("2026-12-21T12:00:00Z"),
+        )
+
+        assertTrue(list.darkUntil!! > at("2026-12-22T00:00:00Z"))
+        assertEquals(listOf(later), list.events)
+    }
+
     // --- the other two gates on a clear night ---
 
     /**

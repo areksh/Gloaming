@@ -202,7 +202,9 @@ object Twilight {
      *
      * So: the earliest window that has not closed yet. A night already under
      * way keeps its true dusk rather than starting at whenever somebody opened
-     * the app, because the screen says that time out loud.
+     * the app, because the screen says that time out loud. The polar night has
+     * no dusk to keep, so there the window starts at [fromMillis] and runs a
+     * day ahead.
      *
      * Null where there is no darkness to be had, exactly as [nightNearest]:
      * the midnight sun is an answer rather than a failure.
@@ -223,6 +225,11 @@ object Twilight {
      * night after, which is every case an instant can fall between. Shared by
      * the two questions above so that they cannot disagree about where a night
      * begins and ends - only about which of them to pick.
+     *
+     * A darkness with no dawn in reach is bounded at a day. In the polar night
+     * the first window starts at the instant itself rather than a day before
+     * it, because there is no dusk to start it at and a day ending at the
+     * instant is a night already over.
      */
     private fun nightsAround(
         latitude: Double,
@@ -239,7 +246,19 @@ object Twilight {
         // more, at up to a day and a half of ephemeris search each time, which
         // is exactly the polar summer this branch exists for.
         for (candidate in 0 until CANDIDATE_NIGHTS) {
-            when (val found = darkness(latitude, longitude, cursor, belowDegrees)) {
+            var found = darkness(latitude, longitude, cursor, belowDegrees)
+            // Dark a day before the instant with no dawn in sight is the polar
+            // night, and a window cut from the cursor would be the day of it
+            // that ends exactly at the instant: past, yet "not closed", and the
+            // earliest - so it was the night ahead, and Tonight got a window
+            // from now until now. The darkness is one stretch either way, so
+            // the window is taken from the instant asked about instead, and
+            // runs forward from there.
+            if (found is Darkness.Now && found.endsAt == null && cursor < aroundMillis) {
+                cursor = aroundMillis
+                found = darkness(latitude, longitude, cursor, belowDegrees)
+            }
+            when (found) {
                 is Darkness.Now -> {
                     val ends = found.endsAt ?: (cursor + DAY_MILLIS)
                     windows += cursor..ends
