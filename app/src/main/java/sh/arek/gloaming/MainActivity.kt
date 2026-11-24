@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
@@ -94,6 +95,7 @@ import sh.arek.gloaming.ui.DownloadRow
 import sh.arek.gloaming.ui.DimScreen
 import sh.arek.gloaming.ui.GloamingRoot
 import sh.arek.gloaming.ui.downloadRows
+import sh.arek.gloaming.domain.NotificationAsk
 import sh.arek.gloaming.ui.MainUiState
 import sh.arek.gloaming.ui.TypedPosition
 import sh.arek.gloaming.ui.readTypedPosition
@@ -568,9 +570,38 @@ private fun GloamingApp(
         }
     }
 
+    // When the request was made and whether Android wanted a reason given
+    // first: together with how the answer comes back, the only way to tell a
+    // refusal the user gave from one Android gave without showing anything.
+    var notificationsAskedAt by remember { mutableStateOf(0L) }
+    var notificationsRationaleBefore by remember { mutableStateOf(false) }
+    val notificationsActivity = LocalActivity.current
+    fun notificationsRationale(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            notificationsActivity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { notificationsOk = notificationsAllowed() }
+    ) { granted ->
+        notificationsOk = notificationsAllowed()
+        // Android stops asking after two refusals and answers at once with
+        // nothing on the screen, which left Allow a button that did nothing.
+        // Its own page for the app is then the only place to allow it.
+        val unasked = NotificationAsk.shouldOpenSettings(
+            granted = granted,
+            rationaleBefore = notificationsRationaleBefore,
+            rationaleAfter = notificationsRationale(),
+            elapsedMillis = SystemClock.elapsedRealtime() - notificationsAskedAt,
+        )
+        if (unasked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                )
+            }
+        }
+    }
 
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
@@ -1530,6 +1561,8 @@ private fun GloamingApp(
                     },
                     onRequestNotifications = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationsRationaleBefore = notificationsRationale()
+                            notificationsAskedAt = SystemClock.elapsedRealtime()
                             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             context.startActivity(
