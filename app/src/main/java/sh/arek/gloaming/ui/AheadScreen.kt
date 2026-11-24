@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -101,7 +102,10 @@ fun AheadScreen(
     val events = state.calendar
     val starred = state.settings.starredEvents
     val hiddenKinds = state.settings.hiddenEventKinds
-    var opened by remember { mutableStateOf<SkyEvent?>(null) }
+    // By its key rather than as itself, so that an open sheet survives a
+    // rotation, and is about the event as the calendar now has it.
+    var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val opened = openedKey?.let { key -> events.firstOrNull { EventPlanner.starKey(it) == key } }
     // Read from the configuration, so a change of language recomposes the
     // headings; Locale.getDefault() would be read once and never again.
     val locale = LocalConfiguration.current.locales[0]
@@ -111,7 +115,7 @@ fun AheadScreen(
     LaunchedEffect(initialOpen, events) {
         if (initialOpen == null) return@LaunchedEffect
         val event = events.firstOrNull { EventPlanner.starKey(it) == initialOpen } ?: return@LaunchedEffect
-        opened = event
+        openedKey = EventPlanner.starKey(event)
         onInitialOpenShown()
     }
     var choosingKinds by rememberSaveable { mutableStateOf(false) }
@@ -214,6 +218,9 @@ fun AheadScreen(
                             .uppercase(locale),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
+                        // A heading to a screen reader too, so a year of
+                        // entries can be crossed a month at a time.
+                        modifier = Modifier.semantics { heading() },
                     )
                     if (strip != null) MonthStripView(strip)
                 }
@@ -227,7 +234,7 @@ fun AheadScreen(
                         nowMillis = state.nowMillis,
                         starred = EventPlanner.starKey(event) in starred,
                         onToggleStar = { actions.onToggleStar(event) },
-                        onOpen = { opened = event },
+                        onOpen = { openedKey = EventPlanner.starKey(event) },
                     )
                 }
             }
@@ -239,7 +246,7 @@ fun AheadScreen(
             row = eventRow(event),
             state = state,
             actions = actions,
-            onDismiss = { opened = null },
+            onDismiss = { openedKey = null },
         )
     }
 
@@ -378,7 +385,9 @@ private fun EventRow(
             .padding(12.dp),
     ) {
         val day = aheadRowDay(event)
-        Column(Modifier.width(56.dp)) {
+        // At least this wide, and wider when the text is: at the largest font
+        // sizes a fixed column broke the day's name across two lines.
+        Column(Modifier.widthIn(min = 56.dp)) {
             Text(
                 day.first,
                 style = MaterialTheme.typography.labelSmall,
@@ -437,7 +446,11 @@ private fun EventRow(
         // wake anybody.
         TextButton(
             onClick = onToggleStar,
-            modifier = Modifier.testTag(starTag(event)),
+            // Said with the event's name. Heard alone, a hundred buttons in
+            // a row each called "Star" say nothing about what they star.
+            modifier = Modifier
+                .testTag(starTag(event))
+                .semantics { contentDescription = "${if (starred) "Starred" else "Star"}: ${event.title}" },
         ) {
             Text(if (starred) "Starred" else "Star")
         }

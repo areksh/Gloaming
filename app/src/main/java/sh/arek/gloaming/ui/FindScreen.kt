@@ -1,6 +1,8 @@
 package sh.arek.gloaming.ui
 
 import androidx.compose.foundation.background
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import sh.arek.gloaming.domain.EverythingView
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.text.TextStyle
@@ -230,10 +232,17 @@ private fun FindContent(
     clock: () -> Long,
 ) {
     val palette = LocalPalette.current
-    val now by produceState(clock()) {
-        while (true) {
-            delay(TICK_MILLIS)
+    // Only while the app is in front. The tick drives a search for every
+    // target once a second, and left running it went on doing that behind
+    // another app for as long as the system let the process live.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val now by produceState(clock(), lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             value = clock()
+            while (true) {
+                delay(TICK_MILLIS)
+                value = clock()
+            }
         }
     }
     val latitude = state.settings.latitude

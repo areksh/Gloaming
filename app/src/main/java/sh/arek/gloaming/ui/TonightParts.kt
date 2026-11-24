@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -114,7 +114,10 @@ private fun WorthRow(row: TimelineRow, nowMillis: Long, palette: Palette, onClic
             style = MaterialTheme.typography.titleSmall,
             fontWeight = if (trip) FontWeight.Bold else FontWeight.Normal,
             color = if (trip) palette.accent else palette.muted,
-            modifier = Modifier.width(56.dp),
+            // At least this wide, and wider when the text is: a time in bold
+            // at the largest font sizes does not fit a fixed column and
+            // wrapped in the middle of the number.
+            modifier = Modifier.widthIn(min = 56.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(row.title, style = MaterialTheme.typography.titleSmall)
