@@ -49,6 +49,30 @@ class AheadRowsTest {
         visibility = Visibility.Good,
     )
 
+    /**
+     * The list is read in whatever zone the phone is in when it is read. Its
+     * formatters used to be made once, when the class loaded, so somebody who
+     * flew to see an eclipse had a list still keeping the time at home, over
+     * a sheet that had moved with them.
+     */
+    @Test
+    fun `a row's day and times follow the phone's zone as it changes`() {
+        val shown = event() // 19:05 UTC on Sunday 14 March, from 18:05 to 20:05
+
+        assertEquals("19:05 to 20:05", aheadRowTimes(shown))
+        assertEquals("Sun" to "14", aheadRowDay(shown))
+
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Tokyo"))
+
+        assertEquals("04:05 to 05:05", aheadRowTimes(shown))
+        assertEquals("Mon" to "15", aheadRowDay(shown))
+    }
+
+    @Test
+    fun `a moon phase is an instant and has no end to print`() {
+        assertEquals("19:05", aheadRowTimes(event(kind = EventKind.MoonPhase)))
+    }
+
     @Test
     fun `the sheet row carries the event itself`() {
         val shown = event()

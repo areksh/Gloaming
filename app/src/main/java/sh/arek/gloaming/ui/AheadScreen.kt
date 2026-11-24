@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -101,6 +102,9 @@ fun AheadScreen(
     val starred = state.settings.starredEvents
     val hiddenKinds = state.settings.hiddenEventKinds
     var opened by remember { mutableStateOf<SkyEvent?>(null) }
+    // Read from the configuration, so a change of language recomposes the
+    // headings; Locale.getDefault() would be read once and never again.
+    val locale = LocalConfiguration.current.locales[0]
 
     // An event a notification's tap was about, by its star key, opened once
     // the calendar holds it: on a cold start it is still being worked out.
@@ -206,8 +210,8 @@ fun AheadScreen(
             item(key = "month:$key") {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        (strip?.let { "${it.name} ${it.year}" } ?: MONTH.format(Date(inMonth.first().at)))
-                            .uppercase(Locale.getDefault()),
+                        (strip?.let { "${it.name} ${it.year}" } ?: deviceFormat(MONTH).format(Date(inMonth.first().at)))
+                            .uppercase(locale),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                     )
@@ -373,13 +377,14 @@ private fun EventRow(
             .testTag(eventRowTag(event))
             .padding(12.dp),
     ) {
+        val day = aheadRowDay(event)
         Column(Modifier.width(56.dp)) {
             Text(
-                DAY_NAME.format(Date(event.at)),
+                day.first,
                 style = MaterialTheme.typography.labelSmall,
             )
             Text(
-                DAY_NUMBER.format(Date(event.at)),
+                day.second,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -398,7 +403,7 @@ private fun EventRow(
             }
             Text(event.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                "${TIME.format(Date(event.at))}${dash(event)}",
+                aheadRowTimes(event),
                 style = MaterialTheme.typography.labelSmall,
             )
             Text(
@@ -579,6 +584,13 @@ fun shareTag(event: SkyEvent): String = "share:${EventPlanner.starKey(event)}"
 
 fun exportTag(event: SkyEvent): String = "export:${EventPlanner.starKey(event)}"
 
+/** A row's day, as the short name over the number: "Sun" over "14". */
+internal fun aheadRowDay(event: SkyEvent): Pair<String, String> =
+    deviceFormat(DAY_NAME).format(Date(event.at)) to deviceFormat(DAY_NUMBER).format(Date(event.at))
+
+/** A row's time, with the end of its span where it has one: "19:05 to 20:05". */
+internal fun aheadRowTimes(event: SkyEvent): String = "${deviceFormat(TIME).format(Date(event.at))}${dash(event)}"
+
 /**
  * The span, for the things that have one.
  *
@@ -589,17 +601,26 @@ fun exportTag(event: SkyEvent): String = "export:${EventPlanner.starKey(event)}"
 private fun dash(event: SkyEvent): String = when {
     event.kind == EventKind.MoonPhase -> ""
     event.until <= event.from -> ""
-    else -> " to ${TIME.format(Date(event.until))}"
+    else -> " to ${deviceFormat(TIME).format(Date(event.until))}"
 }
 
 /**
+ * A formatter in the device's locale and zone, made when it is asked for.
+ *
  * `SimpleDateFormat` rather than `java.time`, which needs core library
  * desugaring at `minSdk 24` and is not configured - the same reason the poller
  * uses `Calendar`. Device locale and time zone throughout: a calendar printed
  * in UTC would be wrong by an hour for half the year here and by more
  * elsewhere.
+ *
+ * Made per use and never kept. A `SimpleDateFormat` takes the zone it is made
+ * in and holds it, so four of them made once as the class loaded went on
+ * keeping the time of wherever the app was started, and somebody who travelled
+ * to an eclipse read a list still on the clock at home.
  */
-private val MONTH = SimpleDateFormat("MMMM yyyy", Locale.getDefault())
-private val DAY_NAME = SimpleDateFormat("EEE", Locale.getDefault())
-private val DAY_NUMBER = SimpleDateFormat("d", Locale.getDefault())
-private val TIME = SimpleDateFormat("HH:mm", Locale.getDefault())
+private fun deviceFormat(pattern: String) = SimpleDateFormat(pattern, Locale.getDefault())
+
+private const val MONTH = "MMMM yyyy"
+private const val DAY_NAME = "EEE"
+private const val DAY_NUMBER = "d"
+private const val TIME = "HH:mm"
