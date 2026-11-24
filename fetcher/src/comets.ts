@@ -605,13 +605,22 @@ export function buildComets(
   comets: ParsedComet[],
   observations: Map<string, CobsObservation[]>,
   nowMillis: number,
+  /**
+   * Measurements from the previous document, for a run that could not read
+   * COBS. Used as they are, newest report time and all, for a comet that has
+   * no fresh reduction of its own.
+   */
+  carried: Map<string, ObservedMagnitude> = new Map(),
 ): CometsDocument {
   const published: PublishedComet[] = [];
 
   const today = julianDayFromMillis(nowMillis);
 
   for (const comet of comets) {
-    const observed = reduceObservations(observations.get(comet.key) ?? [], nowMillis);
+    const observed =
+      reduceObservations(observations.get(comet.key) ?? [], nowMillis) ??
+      carried.get(comet.key) ??
+      null;
 
     if (observed !== null) {
       // Somebody has looked. That settles it, whichever way it goes, and the

@@ -165,10 +165,15 @@ describe("runComets", () => {
    * are still comets, and the app falls back to the predicted magnitude and
    * says that is what it is doing. So losing COBS costs this run its
    * measurements and not its comets - the same split `readTrains` makes.
+   *
+   * But it is not a success either. This used to record the source as ok and
+   * say nothing, while a document with measured magnitudes was replaced by one
+   * made of predictions alone. It is now recorded as degraded, with the reason,
+   * and the maintainer is told.
    */
-  it("still publishes when COBS cannot be read", async () => {
+  it("still publishes when COBS cannot be read, and says it is degraded", async () => {
     const store = new MemoryStore();
-    const { alerting } = network({ observations: { status: 503 } });
+    const { alerting, pushes } = network({ observations: { status: 503 } });
 
     const result = await runComets(store, alerting, config, now);
 
@@ -176,6 +181,73 @@ describe("runComets", () => {
     expect(result.comets).toBe(1);
     expect(result.measured).toBe(0);
     expect(JSON.parse(store.objects.get("v1/comets.json")!.body).comets[0].observed).toBeNull();
+    const recorded = JSON.parse(store.objects.get(`internal/health/${COMETS_SOURCE}.json`)!.body);
+    expect(recorded.state).toBe("degraded");
+    expect(recorded.last_error).toContain("503");
+    expect(pushes.map((push) => push.title)).toEqual(["Gloaming: comets is degraded"]);
+  });
+
+  describe("when COBS cannot be read after it could", () => {
+    const later = (hours: number) => () => new Date(now().getTime() + hours * 60 * 60 * 1000);
+    const published = (store: MemoryStore) =>
+      JSON.parse(store.objects.get("v1/comets.json")!.body) as {
+        comets: { key: string; observed: { atMillis: number } | null }[];
+      };
+
+    /**
+     * The measurement carries the time of its newest report, and the app ages
+     * it by that, so carrying it forward unchanged cannot make it look newer
+     * than it is.
+     */
+    it("carries forward the measurements it published last time", async () => {
+      const store = new MemoryStore();
+      await runComets(store, network({}).alerting, config, now);
+      const before = published(store).comets[0]!.observed;
+
+      const result = await runComets(
+        store,
+        network({ observations: { status: 503 } }).alerting,
+        config,
+        later(12),
+      );
+
+      expect(result.measured).toBe(1);
+      expect(published(store).comets[0]!.observed).toEqual(before);
+    });
+
+    // A working COBS is never read further back than the longest window, so a
+    // carried measurement past that would publish something it never would.
+    it("stops carrying a measurement whose newest report is over a fortnight old", async () => {
+      const store = new MemoryStore();
+      await runComets(store, network({}).alerting, config, now);
+      const newest = published(store).comets[0]!.observed!.atMillis;
+      const fortnightOn = () => new Date(newest + 14 * 24 * 60 * 60 * 1000 + 60_000);
+
+      await runComets(
+        store,
+        network({ observations: { status: 503 } }).alerting,
+        config,
+        fortnightOn,
+      );
+
+      expect(published(store).comets.every((comet) => comet.observed === null)).toBe(true);
+    });
+
+    it("says once that it is degraded, and again when COBS is back", async () => {
+      const store = new MemoryStore();
+      await runComets(store, network({}).alerting, config, now);
+
+      const first = network({ observations: { status: 503 } });
+      await runComets(store, first.alerting, config, later(12));
+      const second = network({ observations: { status: 503 } });
+      await runComets(store, second.alerting, config, later(24));
+      const back = network({});
+      await runComets(store, back.alerting, config, later(36));
+
+      expect(first.pushes.map((push) => push.title)).toEqual(["Gloaming: comets is degraded"]);
+      expect(second.pushes).toEqual([]);
+      expect(back.pushes.map((push) => push.title)).toEqual(["Gloaming: comets recovered"]);
+    });
   });
 
   it("publishes nothing when the elements cannot be read", async () => {

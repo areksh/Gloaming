@@ -12,6 +12,8 @@ import {
   parseCobsObservations,
   parseCometEls,
   type CobsObservation,
+  type CometsDocument,
+  type ObservedMagnitude,
 } from "./comets";
 import { fetchThroughBreaker } from "./breaker";
 import { upstreamSignal } from "./budget";
@@ -404,18 +406,20 @@ function observationsUrl(base: string, now: Date, page: number): string {
 }
 
 /**
- * The fortnight of observations, or none if COBS cannot be read.
+ * The fortnight of observations, or none and the reason if COBS cannot be
+ * read.
  *
  * Softer than the elements, on the same reasoning `readTrains` uses: without
  * elements there are no comets at all, but without observations there are still
  * comets - the app falls back to the predicted magnitude and says so. Losing
  * the measurements should cost this run its measurements and not its comets.
+ * It is still not a success, so the reason comes back for the run to record.
  */
 async function readObservations(
   alerting: Alerting,
   config: CometConfig,
   now: Date,
-): Promise<Map<string, CobsObservation[]>> {
+): Promise<{ observations: Map<string, CobsObservation[]>; failure: string | null }> {
   const merged = new Map<string, CobsObservation[]>();
 
   try {
@@ -435,29 +439,58 @@ async function readObservations(
   } catch (error) {
     const message = explainFailure(error);
     console.warn(`no observed magnitudes this run: ${message}`);
-    return new Map();
+    return { observations: new Map(), failure: message };
   }
 
-  return merged;
+  return { observations: merged, failure: null };
 }
 
 /**
- * How old the published document is, or null if there is none or it cannot be
- * read.
+ * How old a measurement may be and still be carried forward when COBS cannot
+ * be read: as old as the longest window a working COBS is ever read over.
+ *
+ * Measured from the measurement's own newest report, which is also what the
+ * app ages it by, so carrying it changes nothing about how old it looks - the
+ * app already stops trusting it at the user's own limit, a week by default.
+ * The bound is for the document: a reading a working COBS would no longer have
+ * used must not go on deciding which comets are published.
+ */
+const OBSERVATION_CARRY_MILLIS = OBSERVATION_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+/**
+ * The published document, or null if there is none or it cannot be read.
  *
  * A document that cannot be parsed is treated as absent, so a corrupt object
  * gets replaced on the next run rather than freezing the source forever.
  */
-async function publishedAgeMillis(store: ObjectStore, now: Date): Promise<number | null> {
+async function readPublished(store: ObjectStore): Promise<Partial<CometsDocument> | null> {
   try {
     const stored = await store.get(COMETS_KEY);
-    if (stored === null) return null;
-    const updated = Number((JSON.parse(stored) as { updated?: unknown }).updated);
-    if (!Number.isFinite(updated)) return null;
-    return now.getTime() - updated * 1000;
+    return stored === null ? null : (JSON.parse(stored) as Partial<CometsDocument>);
   } catch {
     return null;
   }
+}
+
+/** How old the published document is, or null if that cannot be told. */
+function publishedAgeMillis(published: Partial<CometsDocument> | null, now: Date): number | null {
+  const updated = Number(published?.updated);
+  return Number.isFinite(updated) ? now.getTime() - updated * 1000 : null;
+}
+
+/** The measurements in [published] still recent enough to carry forward. */
+function carriedObservations(
+  published: Partial<CometsDocument> | null,
+  now: Date,
+): Map<string, ObservedMagnitude> {
+  const carried = new Map<string, ObservedMagnitude>();
+  for (const comet of Array.isArray(published?.comets) ? published.comets : []) {
+    const observed = comet?.observed;
+    if (typeof comet?.key !== "string" || observed === null || observed === undefined) continue;
+    const age = now.getTime() - observed.atMillis;
+    if (age >= 0 && age <= OBSERVATION_CARRY_MILLIS) carried.set(comet.key, observed);
+  }
+  return carried;
 }
 
 /**
@@ -478,7 +511,8 @@ export async function runComets(
   now: () => Date = () => new Date(),
 ): Promise<CometRunResult> {
   try {
-    const age = await publishedAgeMillis(store, now());
+    const previous = await readPublished(store);
+    const age = publishedAgeMillis(previous, now());
     if (age !== null && age >= 0 && age < COMETS_MIN_AGE_MILLIS) {
       return { published: false, comets: 0, measured: 0, skipped: true };
     }
@@ -490,16 +524,31 @@ export async function runComets(
       throw new Error(`${config.elementsUrl} parsed to no comets at all`);
     }
 
-    const observations = await readObservations(alerting, config, now());
-    const document = buildComets(elements, observations, now().getTime());
+    // Without COBS, the measurements already published stand in for comets
+    // still listed, rather than a document of predictions alone replacing one
+    // that had measured magnitudes. The run is then recorded as degraded and
+    // the maintainer told, where it used to say ok and nothing at all.
+    const { observations, failure } = await readObservations(alerting, config, now());
+    const carried = failure === null ? new Map() : carriedObservations(previous, now());
+    const document = buildComets(elements, observations, now().getTime(), carried);
 
     await store.put(COMETS_KEY, JSON.stringify(document), {
       contentType: "application/json",
       cacheControl: COMETS_CACHE_CONTROL,
     });
 
-    await recordOutcome(store, COMETS_SOURCE, { ok: true }, now());
-    await reportFailure(store, alerting, COMETS_SOURCE, { ok: true }, now());
+    const outcome =
+      failure === null
+        ? { ok: true as const }
+        : {
+            ok: true as const,
+            degraded:
+              `published without new measured magnitudes, carrying forward ` +
+              `${document.comets.filter((comet) => comet.observed !== null).length} ` +
+              `from the previous document: ${failure}`,
+          };
+    await recordOutcome(store, COMETS_SOURCE, outcome, now());
+    await reportFailure(store, alerting, COMETS_SOURCE, outcome, now());
 
     return {
       published: true,
