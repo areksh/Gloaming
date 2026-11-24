@@ -120,6 +120,51 @@ class PassDescriptionTest {
         assertEquals(Prominence.Modest, described.prominence)
     }
 
+    /**
+     * A pass that climbs bright to 75 degrees and goes into the shadow seconds
+     * before its highest point is a good pass. It used to be given the lowest
+     * class for not being lit at the peak, headlined "Low and brief, probably
+     * faint", and ranked below passes a fraction as good.
+     */
+    @Test
+    fun `judges a pass that goes out just before its peak by the climb it was lit for`() {
+        val described = PassDescription.of(
+            pass(peakElevation = 75.0, sunlitAtPeak = false, entersShadowAt = 1_190_000L),
+            true,
+        )
+
+        assertEquals(Prominence.Good, described.prominence)
+        assertTrue(described.headline, !described.headline.startsWith("Low"))
+        assertTrue(described.headline, described.headline.contains("shadow"))
+    }
+
+    /** The pre-dawn mirror: lit from just after its peak to the horizon. */
+    @Test
+    fun `judges a pass that lights up just after its peak by the descent it is lit for`() {
+        val described = PassDescription.of(
+            pass(peakElevation = 75.0, sunlitAtPeak = false, leavesShadowAt = 1_210_000L),
+            true,
+        )
+
+        assertEquals(Prominence.Good, described.prominence)
+    }
+
+    /**
+     * Lit for only the start of its climb, a high pass is still a faint one,
+     * but it is not a low one, and the headline must not say it is.
+     */
+    @Test
+    fun `calls a high pass lit only briefly faint without calling it low`() {
+        val described = PassDescription.of(
+            pass(peakElevation = 75.0, sunlitAtPeak = false, entersShadowAt = 1_050_000L),
+            true,
+        )
+
+        assertEquals(Prominence.Modest, described.prominence)
+        assertTrue(described.headline, !described.headline.lowercase().contains("low"))
+        assertTrue(described.headline, described.headline.contains("faint"))
+    }
+
     /** Going out mid-sky is the thing people ask about afterwards. */
     @Test
     fun `mentions the satellite going out part-way across`() {

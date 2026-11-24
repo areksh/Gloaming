@@ -108,7 +108,11 @@ data class PassDescription(
             val opening = when (prominence) {
                 Prominence.Striking -> "Bright, $where."
                 Prominence.Good -> "A good pass, $where."
-                Prominence.Modest -> "Low and brief, probably faint."
+                // Modest is also a high pass lit for only a little of its
+                // crossing, and that one is not low: it is brief.
+                Prominence.Modest ->
+                    if (height == Height.Low) "Low and brief, probably faint."
+                    else "Brief, probably faint, $where."
                 Prominence.InShadow ->
                     "It stays in the Earth's shadow throughout, so there will be nothing to see."
                 Prominence.TooLight -> "The sky will still be too light to see it."
@@ -164,6 +168,23 @@ data class PassDescription(
         const val CLOSE_KM: Double = 700.0
 
         /**
+         * How much of its climb a pass dark at its peak has to have been lit
+         * for, before it is judged as the pass it was rather than as a glimpse.
+         *
+         * The pass carries when it went out but not how high it was then, so
+         * the share of the time from rise to peak is what there is. A low
+         * orbit crosses the sky at a steady angular rate as seen from the
+         * earth's centre, which puts most of the climb low down and the last
+         * of it steep: by three quarters of the way an overhead pass is about
+         * 33 degrees up and one peaking at 50 about 29. So a high pass lit for
+         * that much of its climb reached the middle of the sky in sunlight,
+         * which is what [Prominence.Good] promises - and no more than that,
+         * because it was out by the time it was closest. The same holds the
+         * other way round for a pass that lights up after its peak.
+         */
+        const val LIT_SHARE_FOR_GOOD: Double = 0.75
+
+        /**
          * @param observerIsDark whether the sun is far enough below the horizon
          *   where the observer stands, from
          *   [sh.arek.gloaming.astronomy.Twilight]. Passed in rather than
@@ -183,7 +204,16 @@ data class PassDescription(
             val prominence = when {
                 !observerIsDark -> Prominence.TooLight
                 !everSunlit -> Prominence.InShadow
-                !pass.sunlitAtPeak -> Prominence.Modest
+                // Dark at the peak, but judged by the part that was lit: it
+                // used to be Modest whatever that part was, so a pass bright
+                // all the way to 70 degrees that went out seconds before its
+                // peak was headlined low and ranked below lesser passes.
+                !pass.sunlitAtPeak ->
+                    if (height == Height.High && litShare(pass) >= LIT_SHARE_FOR_GOOD) {
+                        Prominence.Good
+                    } else {
+                        Prominence.Modest
+                    }
                 height == Height.High && pass.rangeAtPeakKm <= CLOSE_KM -> Prominence.Striking
                 height != Height.Low -> Prominence.Good
                 else -> Prominence.Modest
@@ -198,6 +228,22 @@ data class PassDescription(
                 setsTowards = Compass.of(pass.setAzimuth),
                 goesIntoShadow = pass.entersShadowAt != null,
                 comesOutOfShadow = pass.leavesShadowAt != null,
+            )
+        }
+
+        /**
+         * For a pass dark at its peak, the share of its climb it was lit for,
+         * or of its descent where it lights up after the peak. See
+         * [LIT_SHARE_FOR_GOOD].
+         */
+        private fun litShare(pass: SatellitePass): Double {
+            val entersShadowAt = pass.entersShadowAt
+            val leavesShadowAt = pass.leavesShadowAt
+            val climb = (pass.peaksAt - pass.risesAt).toDouble()
+            val descent = (pass.setsAt - pass.peaksAt).toDouble()
+            return maxOf(
+                if (entersShadowAt != null && climb > 0) (entersShadowAt - pass.risesAt) / climb else 0.0,
+                if (leavesShadowAt != null && descent > 0) (pass.setsAt - leavesShadowAt) / descent else 0.0,
             )
         }
     }
