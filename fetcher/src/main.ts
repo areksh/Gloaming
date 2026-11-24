@@ -103,6 +103,12 @@ async function main(): Promise<number> {
       `published sats.json with ${result.satellites} satellites ` +
         `and ${result.trains} Starlink train(s)`,
     );
+    // Published, and still failing: the supplemental list was refused after
+    // the core groups were read. The breaker has tripped all the same, so this
+    // is reported like any other failure.
+    if (result.error !== undefined) {
+      console.error(`published without fresh trains: ${result.error}`);
+    }
   } else {
     // stderr and a non-zero exit, so `systemctl status` and journalctl both
     // show it without anyone having to know where else to look.
@@ -128,7 +134,8 @@ async function main(): Promise<number> {
     console.error(`did not publish comets.json: ${comet.error}`);
   }
 
-  return result.published && (comet.published || comet.skipped) ? 0 : 1;
+  const satellitesOk = result.published && result.error === undefined;
+  return satellitesOk && (comet.published || comet.skipped) ? 0 : 1;
 }
 
 main()

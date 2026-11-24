@@ -304,7 +304,9 @@ is not a fault: a launch is a train for a few nights and then spreads out, so
 most runs find none.
 
 A bad run logs `did not publish sats.json: ...` and exits 1, which `systemctl
-status` shows in red. The message says which of three things went wrong:
+status` shows in red. The message says which of three things went wrong
+(a failure of the supplemental list alone is different, and is described after
+the list):
 
 - **A non-200 from CelesTrak** - `celestrak breaker tripped at ...: HTTP 503
   from ...`. The breaker has tripped, and says when it will try again on its
@@ -318,6 +320,18 @@ status` shows in red. The message says which of three things went wrong:
 - **R2** - `R2 GET|PUT <key> returned <status>` when the bucket refused the
   request (check the credentials, the token's permissions and the bucket name),
   or `R2 <op> <key> could not be sent: <reason>` when it never left the host.
+
+When it is the supplemental Starlink list that fails - the last of the three
+requests, so `stations` and `visual` are already in hand - the run logs
+`published sats.json ...` **and** `published without fresh trains: ...`, and
+exits 1. The station and the bright catalogue go out fresh; the trains, and the
+elements of their two ends, are carried forward unchanged from the `sats.json`
+already in the bucket, but only while they were read from the supplemental list
+less than twelve hours ago (the document's `trains_read`). Past that it goes out
+with no trains. Everything else is as for any other failure: a non-200 trips the
+breaker, the health record says `celestrak` is failing, and the maintainer is
+told. A `403` here usually means only that the list has not changed since it was
+last downloaded.
 
 A run may also log `no trains this run: ...` and still exit 0. That means the
 supplemental document answered 200 but could not be parsed, which costs that

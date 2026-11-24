@@ -81,6 +81,42 @@ function network(status: number, bodies?: Record<string, string>) {
   };
 }
 
+type Group = "stations" | "visual" | "starlink";
+
+/**
+ * Answers each CelesTrak group with a status of its own, which [network]
+ * cannot: one status for every URL never exercises a run whose first two
+ * requests succeed and whose third is refused.
+ */
+function perGroup(statuses: Record<Group, number>, bodies: Partial<Record<Group, string>>) {
+  const requests: string[] = [];
+  const pushes: { title: string; body: string }[] = [];
+
+  const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const target = String(url);
+    if (target.includes("ntfy")) {
+      pushes.push({
+        title: new Headers(init?.headers).get("Title") ?? "",
+        body: String(init?.body ?? ""),
+      });
+      return new Response("ok");
+    }
+    requests.push(target);
+    const group: Group = target.includes("supplemental")
+      ? "starlink"
+      : target.includes("stations")
+        ? "stations"
+        : "visual";
+    return new Response(bodies[group] ?? "", { status: statuses[group] });
+  }) as unknown as typeof fetch;
+
+  return {
+    requests,
+    pushes,
+    alerting: { baseUrl: "https://ntfy.example", topic: "secret-topic", fetch: fetcher },
+  };
+}
+
 /** One Starlink of a launch: low, and at a stated place along the orbit. */
 const starlinkRow = (catalogue: number, launch: string, meanAnomaly: number, meanMotion = 15.9) =>
   `STARLINK-${catalogue},${launch},2026-08-22T01:10:41.579040,${meanMotion},.00010000,53.0000,` +
@@ -591,5 +627,154 @@ describe("run", () => {
     // The six between the ends are not published, and neither is the rest of
     // the group. Well inside a few kilobytes for the whole document.
     expect(store.objects.get("v1/sats.json")!.body.length).toBeLessThan(4096);
+  });
+
+  /**
+   * The supplemental list is asked for last, so by the time it is refused the
+   * two documents the app actually needs are already in hand. CelesTrak
+   * answers 403 when nothing has changed since the last download, which is
+   * exactly what a list refreshed on its own schedule will often say.
+   */
+  describe("when the supplemental list is refused", () => {
+    const fresh = {
+      stations: `${HEADER}\n${row("ISS FRESH", 25544)}\n`,
+      visual: `${HEADER}\n${row("HST FRESH", 20580)}\n`,
+    };
+    const refused = { stations: 200, visual: 200, starlink: 403 } as const;
+
+    const published = () =>
+      JSON.parse(store.objects.get("v1/sats.json")!.body) as {
+        updated: string;
+        trains_read: string | null;
+        satellites: { catalogue: number; name: string }[];
+        trains: unknown[];
+      };
+
+    it("publishes the fresh groups with the trains it already had", async () => {
+      await run(store, network(200, groups).alerting, config, now);
+      const before = published();
+      const later = () => new Date("2026-08-22T20:00:00Z");
+      const net = perGroup(refused, fresh);
+
+      const result = await run(store, net.alerting, config, later);
+
+      const after = published();
+      expect(after.updated).toBe("2026-08-22T20:00:00.000Z");
+      expect(after.satellites.find((s) => s.catalogue === 25544)?.name).toBe("ISS FRESH");
+      expect(after.satellites.find((s) => s.catalogue === 20580)?.name).toBe("HST FRESH");
+      expect(after.trains).toEqual(before.trains);
+      // The two ends, exactly as they were published before.
+      for (const end of [101000, 101007]) {
+        expect(after.satellites.find((s) => s.catalogue === end)).toEqual(
+          before.satellites.find((s) => s.catalogue === end),
+        );
+      }
+      expect(result).toMatchObject({ published: true, satellites: 4, trains: 1 });
+    });
+
+    it("still trips the breaker, records the failure and says so", async () => {
+      await run(store, network(200, groups).alerting, config, now);
+      const net = perGroup(refused, fresh);
+
+      const result = await run(store, net.alerting, config, now);
+
+      expect(result.error).toContain("HTTP 403");
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toMatchObject({
+        status: 403,
+        url: config.starlinkUrl,
+      });
+      const recorded = await health(store);
+      expect(recorded.state).toBe("failing");
+      expect(recorded.last_error).toContain("HTTP 403");
+      expect(net.pushes.map((p) => p.title)).toEqual([
+        "Gloaming: celestrak breaker tripped",
+        "Gloaming: celestrak is failing",
+      ]);
+      // And nothing extra went to CelesTrak to get there.
+      expect(net.requests).toHaveLength(3);
+    });
+
+    it("publishes no trains when there is no previous document", async () => {
+      const net = perGroup(refused, fresh);
+
+      const result = await run(store, net.alerting, config, now);
+
+      expect(result).toMatchObject({ published: true, satellites: 2, trains: 0 });
+      expect(published().trains).toEqual([]);
+    });
+
+    it("publishes no trains when the previous document cannot be read", async () => {
+      await store.put("v1/sats.json", "not json at all");
+      const net = perGroup(refused, fresh);
+
+      const result = await run(store, net.alerting, config, now);
+
+      expect(result).toMatchObject({ published: true, satellites: 2, trains: 0 });
+    });
+
+    /**
+     * Train elements go stale within hours, and a carried train keeps the
+     * stamp of the run that actually read it, so it cannot be carried for
+     * ever on the back of fresh station elements.
+     */
+    it("carries trains read less than twelve hours ago", async () => {
+      await run(store, network(200, groups).alerting, config, now);
+
+      await run(
+        store,
+        perGroup(refused, fresh).alerting,
+        config,
+        () => new Date("2026-08-23T05:59:59.999Z"),
+      );
+
+      expect(published().trains).toHaveLength(1);
+      expect(published().trains_read).toBe("2026-08-22T18:00:00.000Z");
+    });
+
+    it("drops trains read twelve hours ago or more", async () => {
+      await run(store, network(200, groups).alerting, config, now);
+
+      const result = await run(
+        store,
+        perGroup(refused, fresh).alerting,
+        config,
+        () => new Date("2026-08-23T06:00:00.000Z"),
+      );
+
+      expect(published().trains).toEqual([]);
+      expect(published().satellites.map((s) => s.catalogue)).toEqual([20580, 25544]);
+      expect(result).toMatchObject({ published: true, trains: 0 });
+    });
+
+    /** Today's documents have no stamp; their trains were read when they were published. */
+    it("counts a document without a trains stamp as read when it was published", async () => {
+      await run(store, network(200, groups).alerting, config, now);
+      const { trains_read: _stamp, ...unstamped } = published();
+      await store.put("v1/sats.json", JSON.stringify(unstamped));
+
+      await run(
+        store,
+        perGroup(refused, fresh).alerting,
+        config,
+        () => new Date("2026-08-23T05:00:00Z"),
+      );
+      expect(published().trains).toHaveLength(1);
+      expect(published().trains_read).toBe("2026-08-22T18:00:00.000Z");
+
+      await run(
+        store,
+        perGroup(refused, fresh).alerting,
+        config,
+        () => new Date("2026-08-25T06:00:00Z"),
+      );
+      expect(published().trains).toEqual([]);
+    });
+  });
+
+  it("stamps the trains with the run that read them", async () => {
+    await run(store, network(200, groups).alerting, config, now);
+
+    const document = JSON.parse(store.objects.get("v1/sats.json")!.body);
+    expect(document.trains_read).toBe("2026-08-22T18:00:00.000Z");
   });
 });

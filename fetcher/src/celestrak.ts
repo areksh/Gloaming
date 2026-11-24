@@ -84,6 +84,15 @@ export interface SatellitesDocument {
   satellites: SatelliteElements[];
   /** The launches still bunched into a visible train. Empty most of the time. */
   trains: StarlinkTrain[];
+  /**
+   * When [trains] were last actually read from the supplemental list, which is
+   * not always when the document was published: a run whose supplemental
+   * request is refused carries the previous trains forward beside fresh
+   * station elements. Null when no trains have ever been read into this
+   * document's line. Installs that predate it ignore it, as they ignore any
+   * key they do not know.
+   */
+  trains_read: string | null;
 }
 
 /**
@@ -302,6 +311,7 @@ export function buildSatellites(
   parsed: ParsedSatellite[],
   trains: StarlinkTrain[],
   now: Date,
+  trainsRead: string | null = now.toISOString(),
 ): SatellitesDocument {
   const unique = new Map<number, SatelliteElements>();
   for (const satellite of parsed) {
@@ -324,5 +334,6 @@ export function buildSatellites(
     updated: now.toISOString(),
     satellites: [...unique.values()].sort((a, b) => a.catalogue - b.catalogue),
     trains,
+    trains_read: trainsRead,
   };
 }

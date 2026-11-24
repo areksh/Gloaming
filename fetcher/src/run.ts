@@ -1,4 +1,9 @@
-import { buildSatellites, parseOmmCsv, type ParsedSatellite } from "./celestrak";
+import {
+  buildSatellites,
+  parseOmmCsv,
+  type ParsedSatellite,
+  type SatellitesDocument,
+} from "./celestrak";
 import { detectTrains, type StarlinkTrain } from "./trains";
 import {
   OBSERVATION_WINDOW_DAYS,
@@ -46,6 +51,11 @@ export interface RunResult {
   published: boolean;
   satellites: number;
   trains: number;
+  /**
+   * Why the source failed, if it did. Present alongside `published: true` when
+   * the supplemental list was refused after the core groups had been read: the
+   * document went out, and the source is still failing.
+   */
   error?: string;
 }
 
@@ -59,7 +69,8 @@ export interface RunResult {
  * where throwing would take the station and the bright catalogue down with it.
  *
  * A non-200 is a different matter entirely and never reaches here: the breaker
- * stops the run, as CelesTrak's policy requires.
+ * trips and stops all further querying, as CelesTrak's policy requires, and the
+ * run carries the previous trains forward instead - see [carriedTrains].
  */
 function readTrains(
   csv: string,
@@ -76,6 +87,109 @@ function readTrains(
 }
 
 /**
+ * How long trains may be carried forward after they were last actually read.
+ *
+ * A run whose supplemental request is refused still publishes the station and
+ * the bright catalogue, and keeps the trains the published document already
+ * had rather than dropping them. But the app judges the age of every element
+ * set by when the document was published, and a carried train is published
+ * afresh each time, so without a bound it would look as new as the station for
+ * as long as the supplemental list kept refusing. Train elements go stale
+ * within hours - these are satellites still raising their orbits, which is
+ * why they are taken from SupGP at all - so twelve hours is the most they are
+ * worth carrying. Past it the document goes out with no trains.
+ */
+const TRAINS_CARRY_LIMIT_MILLIS = 12 * 60 * 60 * 1000;
+
+interface Trains {
+  trains: StarlinkTrain[];
+  members: ParsedSatellite[];
+  /** When these were read from the supplemental list, ISO-8601, or null if never. */
+  read: string | null;
+}
+
+/**
+ * The trains and their two ends from the document already published, while
+ * they were read recently enough to be worth carrying, otherwise none.
+ *
+ * Read from the bucket, never from CelesTrak, so carrying them forward sends
+ * nothing further to a host that has just refused a request. A document from
+ * before `trains_read` existed counts as read when it was published, which is
+ * when it was. One that is missing or cannot be read means no trains: a train
+ * is an addition, and losing it must not cost the elements underneath.
+ */
+async function carriedTrains(store: ObjectStore, now: Date): Promise<Trains> {
+  const none: Trains = { trains: [], members: [], read: null };
+
+  let previous: Partial<SatellitesDocument>;
+  try {
+    const stored = await store.get(SATS_KEY);
+    if (stored === null) return none;
+    previous = JSON.parse(stored) as Partial<SatellitesDocument>;
+  } catch (error) {
+    console.warn(`no trains carried forward: ${explainFailure(error)}`);
+    return none;
+  }
+
+  const stamp = "trains_read" in previous ? previous.trains_read : previous.updated;
+  const read = typeof stamp === "string" ? stamp : null;
+  if (read === null) return none;
+
+  // A stamp from the future is as untrustworthy as one too old, and treating
+  // it as fresh would let a clock fault hold trains for as long as it lasted.
+  const age = now.getTime() - Date.parse(read);
+  if (!(age >= 0 && age < TRAINS_CARRY_LIMIT_MILLIS)) {
+    return { trains: [], members: [], read };
+  }
+
+  const trains = Array.isArray(previous.trains) ? previous.trains : [];
+  const ends = new Set(trains.flatMap((train) => [train.lead, train.tail]));
+  const members = (Array.isArray(previous.satellites) ? previous.satellites : [])
+    .filter((satellite) => ends.has(satellite.catalogue))
+    .map((satellite) => ({ ...satellite, objectId: null }));
+  return { trains, members, read };
+}
+
+/**
+ * Records a failed run and tells the maintainer on the edge into failure.
+ *
+ * Returns what the run should report. Recording the failure can itself fail -
+ * R2 being unreachable is one way for the run to have gone wrong in the first
+ * place. If it does, the original problem is still the one worth reporting: it
+ * is what a human needs to read, and losing it behind a complaint about the
+ * health record would send them looking in the wrong place entirely.
+ */
+async function recordFailure(
+  store: ObjectStore,
+  alerting: Alerting,
+  message: string,
+  now: Date,
+): Promise<string> {
+  try {
+    const transition = await recordOutcome(
+      store,
+      CELESTRAK_SOURCE,
+      { ok: false, error: message },
+      now,
+    );
+    // Only on the edge into failure. A source down for a day would otherwise
+    // produce twelve identical alerts and train the maintainer to ignore
+    // them. The breaker sends its own push when it trips, which says a
+    // different thing: what CelesTrak actually returned.
+    if (transition === "failed") {
+      await notifyMaintainer(alerting, {
+        title: `Gloaming: ${CELESTRAK_SOURCE} is failing`,
+        body: message,
+      });
+    }
+    return message;
+  } catch (recording) {
+    const also = explainFailure(recording);
+    return `${message} (the health record could not be written either: ${also})`;
+  }
+}
+
+/**
  * One run: fetch the groups, publish the elements, record what happened.
  *
  * The groups are fetched **sequentially on purpose**. In parallel, the second
@@ -83,6 +197,15 @@ function readTrains(
  * is precisely the behaviour the breaker exists to prevent. That holds for the
  * supplemental list too - it goes last, so a breaker already tripped by one of
  * the core groups stops it before it is asked for.
+ *
+ * Going last also means that when the supplemental list is the one refused,
+ * the station and the bright catalogue are already in hand. They are published
+ * all the same, with the trains carried forward from the published document,
+ * and the run is then recorded as failed exactly as any other refusal is: the
+ * breaker has tripped and stops every further request, and the maintainer is
+ * told. Discarding two good documents would have cost every install two days
+ * of fresh elements for a refusal that, at 403, means only that the list has
+ * not changed.
  *
  * Nothing here throws. A scheduled job that crashes is worse than one that
  * records a failure and comes back, and the failure needs to reach the health
@@ -108,16 +231,24 @@ export async function run(
       parsed.push(...parseOmmCsv(await response.text()));
     }
 
-    const starlink = await fetchThroughBreaker(
-      store,
-      alerting,
-      CELESTRAK_SOURCE,
-      { url: config.starlinkUrl, userAgent: config.userAgent },
-      now(),
-    );
-    // Measured at the moment the document is being written, because each
-    // satellite's elements are stated at an epoch of its own.
-    const trains = readTrains(await starlink.text(), now().getTime());
+    let supplementalFailure: string | null = null;
+    let trains: Trains;
+    try {
+      const starlink = await fetchThroughBreaker(
+        store,
+        alerting,
+        CELESTRAK_SOURCE,
+        { url: config.starlinkUrl, userAgent: config.userAgent },
+        now(),
+      );
+      // Measured at the moment the document is being written, because each
+      // satellite's elements are stated at an epoch of its own.
+      const at = now();
+      trains = { ...readTrains(await starlink.text(), at.getTime()), read: at.toISOString() };
+    } catch (error) {
+      supplementalFailure = explainFailure(error);
+      trains = await carriedTrains(store, now());
+    }
 
     // Only the two ends of each train, not the launch. Everything the app says
     // about a train comes from when the front rises and when the back is clear,
@@ -126,11 +257,24 @@ export async function run(
     const ends = new Set(trains.trains.flatMap((train) => [train.lead, train.tail]));
     parsed.push(...trains.members.filter((member) => ends.has(member.catalogue)));
 
-    const document = buildSatellites(parsed, trains.trains, now());
+    const document = buildSatellites(parsed, trains.trains, now(), trains.read);
     await store.put(SATS_KEY, JSON.stringify(document), {
       contentType: "application/json",
       cacheControl: SATS_CACHE_CONTROL,
     });
+
+    const published = {
+      published: true,
+      satellites: document.satellites.length,
+      trains: document.trains.length,
+    };
+
+    if (supplementalFailure !== null) {
+      return {
+        ...published,
+        error: await recordFailure(store, alerting, supplementalFailure, now()),
+      };
+    }
 
     const transition = await recordOutcome(store, CELESTRAK_SOURCE, { ok: true }, now());
     if (transition === "recovered") {
@@ -140,46 +284,9 @@ export async function run(
       });
     }
 
-    return {
-      published: true,
-      satellites: document.satellites.length,
-      trains: document.trains.length,
-    };
+    return published;
   } catch (error) {
-    const message = explainFailure(error);
-
-    // Recording the failure can itself fail - R2 being unreachable is one way
-    // for the run to have gone wrong in the first place. If it does, the
-    // original problem is still the one worth reporting: it is what a human
-    // needs to read, and losing it behind a complaint about the health record
-    // would send them looking in the wrong place entirely.
-    try {
-      const transition = await recordOutcome(
-        store,
-        CELESTRAK_SOURCE,
-        { ok: false, error: message },
-        now(),
-      );
-      // Only on the edge into failure. A source down for a day would otherwise
-      // produce twelve identical alerts and train the maintainer to ignore
-      // them. The breaker sends its own push when it trips, which says a
-      // different thing: what CelesTrak actually returned.
-      if (transition === "failed") {
-        await notifyMaintainer(alerting, {
-          title: `Gloaming: ${CELESTRAK_SOURCE} is failing`,
-          body: message,
-        });
-      }
-    } catch (recording) {
-      const also = explainFailure(recording);
-      return {
-        published: false,
-        satellites: 0,
-        trains: 0,
-        error: `${message} (the health record could not be written either: ${also})`,
-      };
-    }
-
+    const message = await recordFailure(store, alerting, explainFailure(error), now());
     return { published: false, satellites: 0, trains: 0, error: message };
   }
 }
