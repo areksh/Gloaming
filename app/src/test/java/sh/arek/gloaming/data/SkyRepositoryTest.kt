@@ -65,6 +65,8 @@ class SkyRepositoryTest {
     private class FakeCache(
         var status: Pair<String, String?>? = null,
         var grid: CachedGrid? = null,
+        var statusAt: Long? = null,
+        var gridAt: Long? = null,
     ) : SkyCache {
         override fun readStatus() = status
         override fun writeStatus(body: String, etag: String?) {
@@ -75,6 +77,65 @@ class SkyRepositoryTest {
         override fun writeGrid(cached: CachedGrid) {
             grid = cached
         }
+
+        override fun statusWrittenAt() = statusAt
+        override fun gridWrittenAt() = gridAt
+    }
+
+    @Test
+    fun `a status that has just arrived was received now`() = runTest {
+        val http = FakeFetcher().apply { ok(statusUrl, statusJson("etag-1").toByteArray(), "s2") }
+        val cache = FakeCache(grid = CachedGrid("etag-1", gridBytes(64)), statusAt = 10L, gridAt = 10L)
+
+        assertEquals(1_000L, repository(http, cache).refresh(manifest).receivedAt)
+    }
+
+    /**
+     * Not now: the status is republished with a new body every few minutes,
+     * so a copy the server keeps calling current has stopped being replaced.
+     */
+    @Test
+    fun `a status answered 304 is as old as the copy held`() = runTest {
+        val http = FakeFetcher().apply { notModified(statusUrl) }
+        val cache = FakeCache(
+            status = statusJson("etag-1") to "status-1",
+            grid = CachedGrid("etag-1", gridBytes(64)),
+            statusAt = 400L,
+            gridAt = 10L,
+        )
+
+        assertEquals(400L, repository(http, cache).refresh(manifest).receivedAt)
+    }
+
+    @Test
+    fun `a status from the cache after a failed fetch is as old as the copy held`() = runTest {
+        val http = FakeFetcher().apply { fails(statusUrl) }
+        val cache = FakeCache(
+            status = statusJson("etag-1") to "status-1",
+            grid = CachedGrid("etag-1", gridBytes(64)),
+            statusAt = 400L,
+        )
+
+        assertEquals(400L, repository(http, cache).refresh(manifest).receivedAt)
+    }
+
+    @Test
+    fun `a grid the server confirms with a 304 is as current as the status`() = runTest {
+        val http = FakeFetcher().apply {
+            ok(statusUrl, statusJson("etag-2").toByteArray(), "s2")
+            notModified(ovalUrl)
+        }
+        val cache = FakeCache(grid = CachedGrid("etag-1", gridBytes(64)), gridAt = 10L)
+
+        assertEquals(1_000L, repository(http, cache).refresh(manifest).receivedAt)
+    }
+
+    @Test
+    fun `a held copy of unknown age has no arrival time`() = runTest {
+        val http = FakeFetcher().apply { fails(statusUrl) }
+        val cache = FakeCache(status = statusJson("etag-1") to "status-1", grid = CachedGrid("etag-1", gridBytes(64)))
+
+        assertNull(repository(http, cache).refresh(manifest).receivedAt)
     }
 
     private fun repository(http: HttpFetcher, cache: SkyCache) =

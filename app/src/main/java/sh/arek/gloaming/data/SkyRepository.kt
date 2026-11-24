@@ -10,8 +10,22 @@ class SkySnapshot(
     val status: SkyStatus,
     /** Null when no grid has been fetched, or the cached one is unusable. */
     val grid: OvalGrid?,
-    /** Milliseconds since the epoch when the status was last transferred. */
-    val statusFetchedAt: Long,
+    /**
+     * When this device received the reading, by its own clock, or null when
+     * that cannot be told.
+     *
+     * Now, for a status that has just arrived. For one served from the cache,
+     * because the fetch failed or the server answered 304, it is when that
+     * copy arrived: the status is republished with a new body every few
+     * minutes, so a copy that has not been replaced in a long while is old
+     * whatever the server says about it. Where the grid was replaced upstream
+     * and the new one could not be had, the older of the two.
+     *
+     * Both ends are read from the device clock, so a clock that is simply
+     * wrong cancels out. The server's own `generated` stamp is deliberately
+     * not used: it would measure the device clock against the server's.
+     */
+    val receivedAt: Long?,
 )
 
 /** The cached grid and the ETag it was served with. */
@@ -25,11 +39,14 @@ interface SkyCache {
     fun writeGrid(cached: CachedGrid)
 
     /**
-     * When each was last written, or null where nothing is held.
+     * When each was last written, by the device clock, or null where nothing
+     * is held or it cannot be told.
      *
-     * Defaulted to null so that a fake in a test is not obliged to have an
-     * opinion about it: these exist for the downloads card, which asks how old
-     * the copy on the device is, and no poller reads them.
+     * Written only when a new body arrives, never on a 304, so this is when
+     * the copy held arrived. The downloads card shows it, and the poller goes
+     * by it: a reading served from the cache is as old as this says, and past
+     * a limit it is not decided on. Defaulted to null for fakes in tests, which
+     * the repository reads as "age unknown" and the poller as too old to use.
      */
     fun statusWrittenAt(): Long? = null
     fun gridWrittenAt(): Long? = null
@@ -66,13 +83,27 @@ class SkyRepository(
             ?: throw SkyUnavailableException("Manifest advertises no status endpoint")
 
         val cachedStatus = cache.readStatus()
-        val status = fetchStatus(statusUrl, cachedStatus)
+        val (status, statusArrived) = fetchStatus(statusUrl, cachedStatus)
         val grid = resolveGrid(manifest, status)
 
-        return SkySnapshot(status, grid, now())
+        val receivedAt = when {
+            grid.current -> statusArrived
+            statusArrived == null || grid.arrived == null -> null
+            else -> minOf(statusArrived, grid.arrived)
+        }
+        return SkySnapshot(status, grid.grid, receivedAt)
     }
 
-    private suspend fun fetchStatus(url: String, cached: Pair<String, String?>?): SkyStatus {
+    /**
+     * A grid, whether it is the one the status names, and when it arrived.
+     *
+     * A grid the status names is as current as the status, however long ago it
+     * was written: the grid often goes unchanged for hours.
+     */
+    private class ResolvedGrid(val grid: OvalGrid?, val current: Boolean, val arrived: Long?)
+
+    /** The status, and when this device received it. See [SkySnapshot.receivedAt]. */
+    private suspend fun fetchStatus(url: String, cached: Pair<String, String?>?): Pair<SkyStatus, Long?> {
         val fetched = runCatching {
             when (val result = http.get(url, cached?.second)) {
                 HttpResult.NotModified -> null
@@ -87,11 +118,12 @@ class SkyRepository(
             }
         }.getOrNull()
 
-        if (fetched != null) return fetched
+        if (fetched != null) return fetched to now()
 
         val body = cached?.first ?: throw SkyUnavailableException("No status available")
-        return runCatching { json.decodeFromString(SkyStatus.serializer(), body) }
+        val status = runCatching { json.decodeFromString(SkyStatus.serializer(), body) }
             .getOrElse { throw SkyUnavailableException("Cached status is unreadable", it) }
+        return status to cache.statusWrittenAt()
     }
 
     /**
@@ -100,16 +132,22 @@ class SkyRepository(
      * A grid that fails to inflate is discarded rather than cached, so a
      * corrupted download cannot poison later wakes.
      */
-    private suspend fun resolveGrid(manifest: Manifest, status: SkyStatus): OvalGrid? {
+    private suspend fun resolveGrid(manifest: Manifest, status: SkyStatus): ResolvedGrid {
         val cached = cache.readGrid()
         val haveCurrent = cached != null && cached.etag != null && cached.etag == status.ovalEtag
 
+        // The server saying the held grid is still its grid makes it current,
+        // whatever the status claimed.
+        var confirmed = haveCurrent
         if (!haveCurrent) {
             val url = manifest.endpoints[ENDPOINT_OVAL]
             if (url != null) {
                 val fetched = runCatching {
                     when (val result = http.get(url, cached?.etag)) {
-                        HttpResult.NotModified -> null
+                        HttpResult.NotModified -> {
+                            confirmed = true
+                            null
+                        }
                         is HttpResult.Ok -> {
                             // Inflate before caching: an unusable grid must not
                             // replace a usable one.
@@ -119,11 +157,12 @@ class SkyRepository(
                         }
                     }
                 }.getOrNull()
-                if (fetched != null) return fetched
+                if (fetched != null) return ResolvedGrid(fetched, current = true, arrived = now())
             }
         }
 
-        return cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
+        val held = cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
+        return ResolvedGrid(held, current = confirmed, arrived = cache.gridWrittenAt())
     }
 
     /** How old the held status document is, or null when there is none. */

@@ -156,12 +156,19 @@ class SkyPollerTest {
         override fun writtenAt(): Long? = null
     }
 
-    private class Cache(var status: Pair<String, String?>? = null, var g: CachedGrid? = null) :
-        SkyCache {
+    /** Holds what it is given, and says it was written when it is told it was. */
+    private class Cache(
+        var status: Pair<String, String?>? = null,
+        var g: CachedGrid? = null,
+        var statusAt: Long? = null,
+        var gridAt: Long? = null,
+    ) : SkyCache {
         override fun readStatus() = status
         override fun writeStatus(body: String, etag: String?) { status = body to etag }
         override fun readGrid() = g
         override fun writeGrid(cached: CachedGrid) { g = cached }
+        override fun statusWrittenAt() = statusAt
+        override fun gridWrittenAt() = gridAt
     }
 
     private fun poller(
@@ -178,6 +185,7 @@ class SkyPollerTest {
         signature: ByteArray = this.signature,
         statusBody: String = this.statusBody,
         gridCell: Pair<Int, Int> = 56 to 357,
+        cache: Cache = Cache(),
     ): SkyPoller {
         val http = Fetcher(
             mapOf(
@@ -190,7 +198,7 @@ class SkyPollerTest {
         )
         return SkyPoller(
             manifests = ManifestRepository(http, Manifests(null), publicKey, manifestUrl),
-            sky = SkyRepository(http, Cache(), now = { nowMillis }),
+            sky = SkyRepository(http, cache, now = { nowMillis }),
             weather = weather,
             settings = settings,
             state = state,
@@ -344,6 +352,118 @@ class SkyPollerTest {
         assertEquals(42, state.value.lastProbability)
         assertEquals(nowMillis, state.value.lastPollAt)
         assertNull(state.value.lastError)
+    }
+
+    /**
+     * A storm-level status and grid, held on the device since they last
+     * arrived [ago] milliseconds before now.
+     */
+    private fun heldFor(ago: Long, probability: Int = 70) = Cache(
+        status = statusBody to "etag",
+        g = CachedGrid("e1", grid(probability)),
+        statusAt = nowMillis - ago,
+        gridAt = nowMillis - ago,
+    )
+
+    /**
+     * A phone behind a captive portal, or with the CDN out of reach, still
+     * holds the last status and grid it was sent. Those can be days old, and
+     * deciding on them as if they had just arrived announced a storm that was
+     * long over and left the screen saying the check had just succeeded.
+     */
+    @Test
+    fun `does not alert on a reading two hours old when nothing newer can be had`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+
+        val result = poller(
+            70, settingsAt(), state, notifier,
+            failing = setOf(statusUrl, ovalUrl),
+            cache = heldFor(2 * 3_600_000L),
+        ).poll()
+
+        assertTrue(result.outcome.toString(), result.outcome is PollOutcome.TooOld)
+        assertEquals(emptyList<Int>(), notifier.notified)
+        val error = state.value.lastError
+        assertTrue("said nothing about the age: $error", error != null && error.contains("2 hours old"))
+    }
+
+    @Test
+    fun `neither starts nor holds storm mode on a reading too old to go by`() = runTest {
+        val weather = Weather(known = CloudCover(5, 0, 0, 5))
+
+        val result = poller(
+            StormMode.ENTER_PROBABILITY + 10, settingsAt(), State(), Notifier(),
+            failing = setOf(statusUrl, ovalUrl),
+            weather = weather,
+            stormRunning = true,
+            cache = heldFor(2 * 3_600_000L, StormMode.ENTER_PROBABILITY + 10),
+        ).poll()
+
+        assertFalse(result.storm)
+    }
+
+    /**
+     * Under the limit a held reading is still the sky as it was a few
+     * refreshes ago, and an aurora lasts longer than that. One missed fetch
+     * must not cost an alert.
+     */
+    @Test
+    fun `decides as usual on a held reading younger than the limit`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+
+        val result = poller(
+            70, settingsAt(), state, notifier,
+            failing = setOf(statusUrl, ovalUrl),
+            cache = heldFor(10 * 60_000L),
+        ).poll()
+
+        assertEquals(PollOutcome.Notified(70), result.outcome)
+        assertNull(state.value.lastError)
+    }
+
+    /** What the screen and the widget give as the reading's age. */
+    @Test
+    fun `records when the reading arrived, not when the poll ran`() = runTest {
+        val state = State()
+
+        poller(
+            70, settingsAt(), state, Notifier(),
+            failing = setOf(statusUrl, ovalUrl),
+            cache = heldFor(10 * 60_000L),
+        ).poll()
+
+        assertEquals(nowMillis, state.value.lastPollAt)
+        assertEquals(nowMillis - 10 * 60_000L, state.value.lastReadingAt)
+    }
+
+    @Test
+    fun `a reading just fetched arrived now`() = runTest {
+        val state = State()
+
+        poller(42, settingsAt(), state, Notifier(), cache = heldFor(3 * 3_600_000L)).poll()
+
+        assertEquals(nowMillis, state.value.lastReadingAt)
+    }
+
+    /**
+     * A grid the status says has been replaced, and which could not be
+     * fetched again, is as old as the copy held: the status being new does not
+     * make the grid beneath it new.
+     */
+    @Test
+    fun `a replaced grid that cannot be fetched again is as old as the copy held`() = runTest {
+        val notifier = Notifier()
+        val cache = Cache(
+            g = CachedGrid("an older grid", grid(70)),
+            gridAt = nowMillis - 2 * 3_600_000L,
+        )
+
+        val result = poller(70, settingsAt(), State(), notifier, failing = setOf(ovalUrl), cache = cache).poll()
+
+        assertTrue(result.outcome.toString(), result.outcome is PollOutcome.TooOld)
+        assertEquals(emptyList<Int>(), notifier.notified)
     }
 
     // A background wake that crashes is worse than one that records a failure

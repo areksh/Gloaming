@@ -69,7 +69,10 @@ object WidgetContent {
             return Text(NO_READING, "Tap to set your location", worthLooking = false)
         }
 
-        val age = state.lastPollAt?.let { now - it }
+        // From when the reading arrived rather than when the last poll ran: a
+        // phone that cannot reach the CDN goes on polling, and decides nothing
+        // on, a reading that can be days old.
+        val age = state.readingAt?.let { now - it }
         val probability = state.lastProbability
             ?.takeIf { age != null && age < STALE_AFTER_MILLIS }
 
@@ -78,7 +81,7 @@ object WidgetContent {
             // not current, and the sentence beside it would read as if it were.
             state.lastError != null -> "Last check failed"
             held != null && holds(held, settings, state, now) -> held.headline
-            else -> describeAge(state.lastPollAt, now)
+            else -> describeAge(state.readingAt, now)
         }
 
         return Text(

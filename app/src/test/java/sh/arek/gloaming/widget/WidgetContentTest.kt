@@ -221,6 +221,20 @@ class WidgetContentTest {
         assertTrue(!content.worthLooking)
     }
 
+    /**
+     * The poll can be a minute old while the reading it fell back on is a
+     * day old: a phone that cannot reach the CDN goes on polling. The age is
+     * the reading's.
+     */
+    @Test
+    fun `goes by when the reading arrived, not when the last poll ran`() {
+        val stale = AlertState(lastProbability = 42, lastPollAt = now - minute, lastReadingAt = now - 13 * 60 * minute)
+        val held = AlertState(lastProbability = 42, lastPollAt = now - minute, lastReadingAt = now - 20 * minute)
+
+        assertEquals(WidgetContent.NO_READING, content(state = stale).headline)
+        assertTrue(content(state = held).detail, content(state = held).detail.contains("20 minutes ago"))
+    }
+
     @Test
     fun `still shows a reading that is merely a few hours old`() {
         val state = AlertState(lastProbability = 42, lastPollAt = now - 3 * 60 * minute)

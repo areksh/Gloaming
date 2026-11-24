@@ -318,6 +318,7 @@ class PreferenceStoresTest {
         armed = false,
         lastPollAt = 1_700_000_100_000,
         lastProbability = 41,
+        lastReadingAt = 1_700_000_090_000,
         lastError = "offline",
         lastFromAuroraWatch = true,
         lastPassPeakAt = 1_700_000_150_000,

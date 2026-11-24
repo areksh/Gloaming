@@ -60,6 +60,7 @@ private const val KEY_LAST_ALERT_PROBABILITY = "last_alert_probability"
 private const val KEY_ARMED = "armed"
 private const val KEY_LAST_POLL_AT = "last_poll_at"
 private const val KEY_LAST_PROBABILITY = "last_probability"
+private const val KEY_LAST_READING_AT = "last_reading_at"
 private const val KEY_LAST_ERROR = "last_error"
 private const val KEY_LAST_FROM_AURORAWATCH = "last_from_aurorawatch"
 private const val KEY_LAST_PASS_PEAK_AT = "last_pass_peak_at"
@@ -498,6 +499,7 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             armed = prefs.getBoolean(KEY_ARMED, true),
             lastPollAt = if (lastPollAt == UNSET) null else lastPollAt,
             lastProbability = lastProbability.takeIf { it >= 0 },
+            lastReadingAt = prefs.getLong(KEY_LAST_READING_AT, UNSET).takeIf { it != UNSET },
             lastError = prefs.getString(KEY_LAST_ERROR, null),
             lastFromAuroraWatch = prefs.getBoolean(KEY_LAST_FROM_AURORAWATCH, false),
             lastPassPeakAt = prefs.getLong(KEY_LAST_PASS_PEAK_AT, UNSET).takeIf { it != UNSET },
@@ -529,6 +531,7 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             state.lastPollAt?.let { putLong(KEY_LAST_POLL_AT, it) } ?: remove(KEY_LAST_POLL_AT)
             state.lastProbability?.let { putInt(KEY_LAST_PROBABILITY, it) }
                 ?: remove(KEY_LAST_PROBABILITY)
+            state.lastReadingAt?.let { putLong(KEY_LAST_READING_AT, it) } ?: remove(KEY_LAST_READING_AT)
             state.lastError?.let { putString(KEY_LAST_ERROR, it) } ?: remove(KEY_LAST_ERROR)
             putBoolean(KEY_LAST_FROM_AURORAWATCH, state.lastFromAuroraWatch)
             state.lastPassPeakAt?.let { putLong(KEY_LAST_PASS_PEAK_AT, it) }

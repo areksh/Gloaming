@@ -61,6 +61,26 @@ sealed interface PollOutcome {
     data object AlertsDisabled : PollOutcome
     data object NoGrid : PollOutcome
     data class Failed(val reason: String) : PollOutcome
+
+    /**
+     * The only reading to be had arrived [ageMinutes] ago, past
+     * [SkyPoller.READING_MAX_AGE_MILLIS], so nothing was decided on it. Null
+     * minutes is a reading whose age could not be told at all.
+     */
+    data class TooOld(val ageMinutes: Long?) : PollOutcome {
+        /** For the trouble line on Tonight, which shows it as it stands. */
+        fun sentence(): String {
+            val age = ageMinutes ?: return "The aurora reading's age cannot be told and no newer one " +
+                "has arrived, so it is not being used for alerts."
+            val said = when {
+                age < 60 -> "$age minute${if (age == 1L) "" else "s"}"
+                age < 48 * 60 -> (age / 60).let { "$it hour${if (it == 1L) "" else "s"}" }
+                else -> "${age / (24 * 60)} days"
+            }
+            return "The aurora reading is $said old and no newer one has arrived, " +
+                "so it is not being used for alerts."
+        }
+    }
 }
 
 /**
@@ -120,7 +140,10 @@ class SkyPoller(
         return PollResult(
             outcome = attempt.outcome,
             next = nextPoll(user, at, attempt.status),
-            storm = storm(user, at, attempt.probability),
+            // A reading too old to go by is evidence that nothing current is
+            // coming in, unlike a poll that reached nothing at all, so a watch
+            // started on it ends rather than running on a display long over.
+            storm = attempt.outcome !is PollOutcome.TooOld && storm(user, at, attempt.probability),
         )
     }
 
@@ -133,6 +156,8 @@ class SkyPoller(
         val source: Likelihood.Source? = null,
         /** The sky as it was, where an alert went out about it. */
         val conditions: Conditions? = null,
+        /** When the reading arrived on this device. See [sh.arek.gloaming.data.SkySnapshot.receivedAt]. */
+        val readingAt: Long? = null,
     )
 
     private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long): Attempt {
@@ -147,6 +172,17 @@ class SkyPoller(
 
         val manifest = manifests.refresh()
         val snapshot = sky.refresh(manifest)
+        val receivedAt = snapshot.receivedAt
+        // Before anything is decided, because everything after this treats the
+        // reading as the sky now. A copy that cannot be dated, or that the
+        // device clock says arrived in the future, is not one to wake anybody
+        // on either. No status is handed on: the schedule should not keep the
+        // storm cadence for a storm that may be long over.
+        val age = receivedAt?.let { at - it }
+        if (age == null || age < 0 || age > READING_MAX_AGE_MILLIS) {
+            val minutes = age?.takeIf { it >= 0 }?.let { it / 60_000L }
+            return Attempt(PollOutcome.TooOld(minutes), readingAt = receivedAt)
+        }
         val status = snapshot.status
         val grid = snapshot.grid ?: return Attempt(PollOutcome.NoGrid, status)
 
@@ -175,6 +211,7 @@ class SkyPoller(
         if (decision != AlertDecision.Notify) {
             return Attempt(
                 PollOutcome.Quiet(probability, decision), status, probability, likelihood.source,
+                readingAt = receivedAt,
             )
         }
 
@@ -185,6 +222,7 @@ class SkyPoller(
         if (gated != AlertDecision.Notify) {
             return Attempt(
                 PollOutcome.Quiet(probability, gated), status, probability, likelihood.source,
+                readingAt = receivedAt,
             )
         }
 
@@ -214,6 +252,7 @@ class SkyPoller(
                 threshold = user.threshold,
                 subject = "Aurora",
             ),
+            readingAt = receivedAt,
         )
     }
 
@@ -323,6 +362,7 @@ class SkyPoller(
                 armed = false,
                 lastPollAt = timestamp,
                 lastProbability = outcome.probability,
+                lastReadingAt = attempt.readingAt,
                 lastError = null,
                 lastFromAuroraWatch = fromAuroraWatch,
                 // Replaces whatever was there. The card asks about the last
@@ -337,6 +377,7 @@ class SkyPoller(
                     AlertDecision.shouldReArm(outcome.probability, threshold),
                 lastPollAt = timestamp,
                 lastProbability = outcome.probability,
+                lastReadingAt = attempt.readingAt,
                 lastError = null,
                 lastFromAuroraWatch = fromAuroraWatch,
             )
@@ -344,6 +385,15 @@ class SkyPoller(
             is PollOutcome.Failed -> previous.copy(
                 lastPollAt = timestamp,
                 lastError = outcome.reason,
+            )
+
+            // The reading on the screen stays, at its real age where that is
+            // known, so it is shown as old rather than as just checked. The
+            // error is what puts the trouble line under it.
+            is PollOutcome.TooOld -> previous.copy(
+                lastPollAt = timestamp,
+                lastReadingAt = attempt.readingAt ?: previous.lastReadingAt,
+                lastError = outcome.sentence(),
             )
 
             else -> previous.copy(lastPollAt = timestamp, lastError = null)
@@ -355,6 +405,17 @@ class SkyPoller(
     companion object {
         /** The manifest key for the cloud forecast, which is never compiled in. */
         const val ENDPOINT_WEATHER = "weather"
+
+        /**
+         * How old a reading may be and still be decided on.
+         *
+         * The status is republished every three to five minutes, so a copy
+         * this old means several refreshes in a row have been missed: behind a
+         * captive portal, with the CDN out of reach, or with the publisher
+         * stalled. Anything younger is a missed fetch or two, and an aurora
+         * lasts longer than that.
+         */
+        const val READING_MAX_AGE_MILLIS: Long = 30 * 60 * 1000L
     }
 }
 

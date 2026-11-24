@@ -312,7 +312,9 @@ fun auroraReading(state: MainUiState): AuroraReading? {
     if (!state.settings.hasLocation) return null
     return OutlookWords.auroraReading(
         probability = state.alertState.lastProbability,
-        polledAt = state.alertState.lastPollAt,
+        // When the reading arrived, not when the last poll ran: a poll that
+        // cannot reach the CDN keeps a reading that can be hours old.
+        polledAt = state.alertState.readingAt,
         threshold = state.settings.threshold,
         report = state.outlook,
         nowMillis = state.nowMillis,

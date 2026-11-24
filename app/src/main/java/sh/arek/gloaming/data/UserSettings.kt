@@ -731,6 +731,16 @@ data class AlertState(
     val armed: Boolean = true,
     val lastPollAt: Long? = null,
     val lastProbability: Int? = null,
+    /**
+     * When this device received the status the last reading came from, by its
+     * own clock.
+     *
+     * Not [lastPollAt]: a poll that could not reach the CDN decides on the
+     * copy it already holds, which may have arrived hours earlier, and the
+     * reading is as old as that copy rather than as old as the poll. Null in a
+     * state written before this was kept; see [readingAt].
+     */
+    val lastReadingAt: Long? = null,
     val lastError: String? = null,
     /**
      * Whether the last reading came from the UK magnetometer layer rather than
@@ -854,7 +864,15 @@ data class AlertState(
      * is the one anybody can still remember.
      */
     val pendingVerdict: String? = null,
-)
+) {
+    /**
+     * When the reading on the screen arrived: what its age is told from.
+     *
+     * The poll time stands in only for a state written before the arrival was
+     * kept, and only until the next poll that takes a reading.
+     */
+    val readingAt: Long? get() = lastReadingAt ?: lastPollAt
+}
 
 interface AlertStateStore {
     fun read(): AlertState

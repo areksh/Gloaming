@@ -171,7 +171,7 @@ private const val MINUTE_MILLIS = 60_000L
 private fun skyFor(state: MainUiState, latitude: Double, longitude: Double, now: Long): Sky {
     val alert = state.alertState
     return FindTargets.skyAt(
-        latitude, longitude, now, alert.lastProbability, alert.lastPollAt, state.settings.threshold,
+        latitude, longitude, now, alert.lastProbability, alert.readingAt, state.settings.threshold,
     )
 }
 
@@ -261,7 +261,7 @@ private fun FindContent(
         // work must stay out of the per-second tick and the compass readings.
         val available = remember(
             now / MINUTE_MILLIS, list, state.elements, latitude, longitude,
-            state.settings.threshold, state.alertState.lastProbability, state.alertState.lastPollAt, handedIn,
+            state.settings.threshold, state.alertState.lastProbability, state.alertState.readingAt, handedIn,
         ) {
             FindTargets.availableAt(
                 list, state.elements, latitude, longitude, now, handedIn, skyFor(state, latitude, longitude, now),

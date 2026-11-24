@@ -1103,7 +1103,7 @@ private fun GloamingApp(
                             nowMillis = now,
                             hourly = forecast,
                             auroraProbability = probability,
-                            auroraAgeMillis = state.lastPollAt
+                            auroraAgeMillis = state.readingAt
                                 ?.takeIf { probability != null }
                                 ?.let { now - it },
                             // How long ago the elements were published, which
