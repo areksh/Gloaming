@@ -294,4 +294,19 @@ tasks.withType<Test>().configureEach {
     inputs.dir("src/main/vendor")
         .withPropertyName("vendoredSource")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+
+    // The same hole, for the other files a test reads off the disk rather than
+    // off the classpath: the manifest (ManifestPermissionsTest, BackupRulesTest),
+    // the backup and extraction rules beside it, and the font's licence
+    // (CreditsTest). A permission added to the manifest changes no class, so
+    // the one test that exists to notice it reported up to date instead.
+    inputs.file("src/main/AndroidManifest.xml")
+        .withPropertyName("manifestSource")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main/res/xml")
+        .withPropertyName("xmlResources")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main/fonts")
+        .withPropertyName("fontLicences")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }
