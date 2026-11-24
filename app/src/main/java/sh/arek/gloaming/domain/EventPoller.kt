@@ -190,6 +190,7 @@ class EventPoller(
             starred = user.starredEvents,
             events = events,
             synced = held.syncedEvents,
+            syncedTo = held.syncedDestination,
         )
 
         state.write(
@@ -197,7 +198,8 @@ class EventPoller(
                 announcedEvents = remembered,
                 announcedComets = comets,
                 nextEventCheckAt = wake,
-                syncedEvents = synced,
+                syncedEvents = synced.rows,
+                syncedDestination = synced.destination,
             ),
         )
         return EventPollResult(decision, wake)

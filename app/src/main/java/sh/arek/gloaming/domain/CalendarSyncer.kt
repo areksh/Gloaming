@@ -14,8 +14,18 @@ import sh.arek.gloaming.data.CalendarSync
 object CalendarSyncer {
 
     /**
+     * The record as it now stands, to be written back.
+     *
+     * @property rows "star key|row id" per entry.
+     * @property destination the calendar those rows are in, or null where that
+     *   is not known.
+     */
+    data class Synced(val rows: Set<String>, val destination: CalendarSync?)
+
+    /**
      * @param synced the record as stored: "star key|row id" per entry.
-     * @return the record as it now stands, to be written back.
+     * @param syncedTo the calendar those rows were written to, or null where
+     *   that is not known.
      */
     fun sync(
         writer: CalendarWriter?,
@@ -23,7 +33,8 @@ object CalendarSyncer {
         starred: Set<String>,
         events: List<SkyEvent>,
         synced: Set<String>,
-    ): Set<String> {
+        syncedTo: CalendarSync? = null,
+    ): Synced {
         val held = CalendarSyncPlan.read(synced)
 
         // Nothing to do and nothing to undo. Notably this is also the answer
@@ -31,15 +42,23 @@ object CalendarSyncer {
         // rows stay where they are, because the app cannot reach them, and the
         // record stays with them so that granting it again finds them rather
         // than writing a second copy of everything.
-        if (writer == null || !writer.isPermitted()) return synced
+        if (writer == null || !writer.isPermitted()) return Synced(synced, syncedTo)
 
         // Switching the destination off takes back everything the app put
         // there. Leaving the entries would make "off" mean "stop adding more",
         // which is not what anybody reading that switch would expect.
-        val plan = if (destination == CalendarSync.Off) {
-            CalendarSyncPlan.clearing(held)
-        } else {
-            CalendarSyncPlan.of(starred, events, held)
+        //
+        // Moving to another calendar takes them out of the old one first and
+        // writes them afresh to the new. Kept, they stayed where they were and
+        // went on being updated there by row id, never reaching the calendar
+        // just chosen. Only when the old one is known: an install from before
+        // it was recorded leaves its rows alone rather than delete on a guess.
+        val moved = syncedTo != null && syncedTo != destination
+        val plan = when {
+            destination == CalendarSync.Off -> CalendarSyncPlan.clearing(held)
+            moved -> CalendarSyncPlan.of(starred, events, emptyMap())
+                .let { it.copy(remove = held.values.toList()) }
+            else -> CalendarSyncPlan.of(starred, events, held)
         }
 
         plan.remove.forEach { writer.remove(it) }
@@ -55,6 +74,6 @@ object CalendarSyncer {
             writer.write(event, destination, plan.keep[key])?.let { key to it }
         }
 
-        return CalendarSyncPlan.flatten(plan.keep + written)
+        return Synced(CalendarSyncPlan.flatten(plan.keep + written), destination)
     }
 }

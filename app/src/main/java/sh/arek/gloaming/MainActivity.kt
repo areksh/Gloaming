@@ -689,11 +689,15 @@ private fun GloamingApp(
                     starred = user.starredEvents,
                     events = results.calendar,
                     synced = held.syncedEvents,
+                    syncedTo = held.syncedDestination,
                 )
-                if (record != held.syncedEvents) {
+                if (record.rows != held.syncedEvents || record.destination != held.syncedDestination) {
                     // Through the state the screen holds, so the next sync in
                     // this composition sees what this one wrote.
-                    alertState = store.read().copy(syncedEvents = record)
+                    alertState = store.read().copy(
+                        syncedEvents = record.rows,
+                        syncedDestination = record.destination,
+                    )
                     store.write(alertState)
                 }
                 calendarName = writer.destinationName(user.calendarSync)

@@ -85,6 +85,7 @@ private const val KEY_ECLIPSE_FOLLOW_MAX = "eclipse_follow_max_minutes"
 private const val KEY_HIDDEN_KINDS = "hidden_event_kinds"
 private const val KEY_ANNOUNCED_COMETS = "announced_comets"
 private const val KEY_SYNCED_EVENTS = "synced_events"
+private const val KEY_SYNCED_DESTINATION = "synced_destination"
 private const val KEY_PENDING_VERDICT = "pending_verdict"
 private const val KEY_COMET_MAGNITUDE = "comet_magnitude_threshold"
 private const val KEY_COMET_ALTITUDE = "minimum_comet_altitude_degrees"
@@ -512,6 +513,10 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             announcedEvents = prefs.getStringSet(KEY_ANNOUNCED_EVENTS, emptySet()).orEmpty(),
             announcedComets = prefs.getStringSet(KEY_ANNOUNCED_COMETS, emptySet()).orEmpty(),
             syncedEvents = prefs.getStringSet(KEY_SYNCED_EVENTS, emptySet()).orEmpty(),
+            // By name, as the setting is; a name this build does not know
+            // reads as not known, which clears nothing.
+            syncedDestination = CalendarSync.entries
+                .firstOrNull { it.name == prefs.getString(KEY_SYNCED_DESTINATION, null) },
             pendingVerdict = prefs.getString(KEY_PENDING_VERDICT, null),
             nextEventCheckAt = prefs.getLong(KEY_NEXT_EVENT_CHECK_AT, UNSET).takeIf { it != UNSET },
             lastPassCatalogue = prefs.getInt(KEY_LAST_PASS_CATALOGUE, -1).takeIf { it >= 0 },
@@ -548,6 +553,8 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             putStringSet(KEY_ANNOUNCED_EVENTS, state.announcedEvents.toSet())
             putStringSet(KEY_ANNOUNCED_COMETS, state.announcedComets.toSet())
             putStringSet(KEY_SYNCED_EVENTS, state.syncedEvents.toSet())
+            state.syncedDestination?.let { putString(KEY_SYNCED_DESTINATION, it.name) }
+                ?: remove(KEY_SYNCED_DESTINATION)
             state.pendingVerdict?.let { putString(KEY_PENDING_VERDICT, it) }
                 ?: remove(KEY_PENDING_VERDICT)
             state.nextEventCheckAt?.let { putLong(KEY_NEXT_EVENT_CHECK_AT, it) }

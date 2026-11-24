@@ -74,7 +74,7 @@ class CalendarSyncerTest {
         )
 
         assertEquals(listOf(eclipse), writer.written.map { it.first })
-        assertEquals(setOf("${key(eclipse)}|1"), record)
+        assertEquals(setOf("${key(eclipse)}|1"), record.rows)
     }
 
     @Test
@@ -103,7 +103,7 @@ class CalendarSyncerTest {
         )
 
         assertEquals(listOf("42"), writer.removed)
-        assertEquals(emptySet<String>(), record)
+        assertEquals(emptySet<String>(), record.rows)
     }
 
     /**
@@ -125,7 +125,7 @@ class CalendarSyncerTest {
         )
 
         assertEquals(listOf("42"), writer.removed)
-        assertEquals(emptySet<String>(), record)
+        assertEquals(emptySet<String>(), record.rows)
         // And the calendar itself goes, so "off" does not leave an empty one
         // named after the app sitting in somebody's calendar list.
         assertEquals(1, writer.discarded)
@@ -155,11 +155,11 @@ class CalendarSyncerTest {
         writer.written.clear()
 
         val twice = CalendarSyncer.sync(
-            writer, CalendarSync.OwnCalendar, setOf(key(eclipse)), listOf(eclipse), once,
+            writer, CalendarSync.OwnCalendar, setOf(key(eclipse)), listOf(eclipse), once.rows,
         )
 
         assertTrue(writer.written.toString(), writer.written.isEmpty())
-        assertEquals(once, twice)
+        assertEquals(once.rows, twice.rows)
     }
 
     /**
@@ -185,7 +185,7 @@ class CalendarSyncerTest {
         assertEquals(listOf(moved), writer.written.map { it.first })
         assertEquals("42", writer.written.single().third)
         assertEquals(emptyList<String>(), writer.removed)
-        assertEquals(setOf("${key(comet)}|42"), record)
+        assertEquals(setOf("${key(comet)}|42"), record.rows)
     }
 
     /**
@@ -208,7 +208,7 @@ class CalendarSyncerTest {
             synced = held,
         )
 
-        assertEquals(held, record)
+        assertEquals(held, record.rows)
     }
 
     /**
@@ -232,7 +232,7 @@ class CalendarSyncerTest {
 
         assertEquals(emptyList<String>(), writer.removed)
         assertTrue(writer.written.toString(), writer.written.isEmpty())
-        assertEquals(held, record)
+        assertEquals(held, record.rows)
     }
 
     @Test
@@ -242,7 +242,7 @@ class CalendarSyncerTest {
 
         assertEquals(
             held,
-            CalendarSyncer.sync(null, CalendarSync.OwnCalendar, emptySet(), emptyList(), held),
+            CalendarSyncer.sync(null, CalendarSync.OwnCalendar, emptySet(), emptyList(), held).rows,
         )
     }
 
@@ -259,6 +259,83 @@ class CalendarSyncerTest {
             writer, CalendarSync.OwnCalendar, setOf(key(eclipse)), listOf(eclipse), emptySet(),
         )
 
-        assertEquals(emptySet<String>(), record)
+        assertEquals(emptySet<String>(), record.rows)
+    }
+
+    /**
+     * Moving to another calendar used to leave the rows already written in
+     * the old one, and go on updating them there by bare row id - so the
+     * entries never reached the calendar the user had just chosen.
+     */
+    @Test
+    fun `moving to another calendar takes the rows out of the old one and writes them to the new`() {
+        val eclipse = event()
+        val writer = FakeWriter()
+
+        val record = CalendarSyncer.sync(
+            writer = writer,
+            destination = CalendarSync.DeviceCalendar,
+            starred = setOf(key(eclipse)),
+            events = listOf(eclipse),
+            synced = setOf("${key(eclipse)}|42"),
+            syncedTo = CalendarSync.OwnCalendar,
+        )
+
+        assertEquals(listOf("42"), writer.removed)
+        assertEquals(listOf(Triple(eclipse, CalendarSync.DeviceCalendar, null)), writer.written)
+        assertEquals(setOf("${key(eclipse)}|1"), record.rows)
+        assertEquals(CalendarSync.DeviceCalendar, record.destination)
+    }
+
+    /**
+     * An install from before the destination was recorded does not know where
+     * its rows are, and an update must not delete anything by surprise.
+     */
+    @Test
+    fun `with the old calendar unknown, removes nothing and records the one in use`() {
+        val eclipse = event()
+        val writer = FakeWriter()
+        val held = setOf("${key(eclipse)}|42")
+
+        val record = CalendarSyncer.sync(
+            writer = writer,
+            destination = CalendarSync.DeviceCalendar,
+            starred = setOf(key(eclipse)),
+            events = listOf(eclipse),
+            synced = held,
+            syncedTo = null,
+        )
+
+        assertEquals(emptyList<String>(), writer.removed)
+        assertEquals(held, record.rows)
+        assertEquals(CalendarSync.DeviceCalendar, record.destination)
+    }
+
+    @Test
+    fun `the same calendar as before is left as it is`() {
+        val eclipse = event()
+        val writer = FakeWriter()
+        val held = setOf("${key(eclipse)}|42")
+
+        val record = CalendarSyncer.sync(
+            writer, CalendarSync.OwnCalendar, setOf(key(eclipse)), listOf(eclipse), held,
+            syncedTo = CalendarSync.OwnCalendar,
+        )
+
+        assertEquals(emptyList<String>(), writer.removed)
+        assertEquals(held, record.rows)
+    }
+
+    /** Where the rows are has not changed if the app could not reach them. */
+    @Test
+    fun `without the permission the rows are still where they were`() {
+        val eclipse = event()
+
+        val record = CalendarSyncer.sync(
+            FakeWriter(permitted = false), CalendarSync.DeviceCalendar, setOf(key(eclipse)), listOf(eclipse),
+            setOf("${key(eclipse)}|42"), syncedTo = CalendarSync.OwnCalendar,
+        )
+
+        assertEquals(CalendarSync.OwnCalendar, record.destination)
     }
 }

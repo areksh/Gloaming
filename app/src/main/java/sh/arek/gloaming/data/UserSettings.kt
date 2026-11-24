@@ -851,6 +851,17 @@ data class AlertState(
     val syncedEvents: Set<String> = emptySet(),
 
     /**
+     * The calendar the rows in [syncedEvents] were written to.
+     *
+     * So that choosing another calendar can take them out of the old one
+     * first, rather than leaving them there and updating them in place by row
+     * id. Null is "not known", which is every install from before this was
+     * kept: nothing is cleared on its account, so an update deletes nothing by
+     * surprise, and the next sync records the calendar then in use.
+     */
+    val syncedDestination: CalendarSync? = null,
+
+    /**
      * The most recent alert nobody has said anything about, as encoded
      * [Conditions].
      *
