@@ -125,6 +125,30 @@ class CreditsTest {
         assertEquals(shipped.readText().trim(), licence.trim())
     }
 
+    /**
+     * Everything compiled into the APK from elsewhere is Apache-2.0, which
+     * asks that a copy of the licence goes with the work. Compared with the
+     * file beside the source, so neither can be edited without the other.
+     */
+    @Test
+    fun `credits the bundled libraries with the whole Apache licence`() {
+        val credit = named("The libraries inside the app")!!
+
+        for (library in listOf("OkHttp", "Okio", "Kotlin", "kotlinx.serialization", "kotlinx.coroutines", "AndroidX", "Compose")) {
+            assertTrue("$library is not named", credit.body.contains(library))
+        }
+        val licence = credit.licence!!
+        assertTrue(licence.startsWith("Apache License"))
+        assertTrue(licence.contains("Version 2.0, January 2004"))
+        assertTrue(licence.contains("4. Redistribution."))
+        assertTrue(licence.trim().endsWith("END OF TERMS AND CONDITIONS"))
+        val shipped = listOf(
+            "src/main/licences/Apache-2.0.txt",
+            "app/src/main/licences/Apache-2.0.txt",
+        ).map(::File).first { it.isFile }
+        assertEquals(shipped.readText().trim(), licence.trim())
+    }
+
     /** Their usage policy asks for credit, and the elements are now in use. */
     @Test
     fun `credits CelesTrak for the orbital elements`() {

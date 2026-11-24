@@ -309,4 +309,7 @@ tasks.withType<Test>().configureEach {
     inputs.dir("src/main/fonts")
         .withPropertyName("fontLicences")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main/licences")
+        .withPropertyName("licenceTexts")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }

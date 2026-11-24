@@ -294,4 +294,24 @@ fun credits(fromAuroraWatch: Boolean): List<Credit> = buildList {
             ),
         ),
     )
+
+    add(
+        Credit(
+            name = "The libraries inside the app",
+            body = "OkHttp and Okio from Square, which make every request; the Kotlin " +
+                "standard library, kotlinx.serialization and kotlinx.coroutines from " +
+                "JetBrains; and AndroidX and Jetpack Compose from the Android Open " +
+                "Source Project, which draw every screen. All under the Apache " +
+                "License 2.0.",
+            links = listOf(
+                CreditLink("OkHttp", "https://square.github.io/okhttp/"),
+                CreditLink("Kotlin", "https://kotlinlang.org/"),
+                CreditLink("Jetpack Compose", "https://developer.android.com/jetpack/compose"),
+            ),
+            // The whole text, as with the MIT notice above: the licence asks
+            // that a copy of it goes with the work, and the libraries' own
+            // copies do not come through the build into the APK.
+            licence = APACHE_LICENCE,
+        ),
+    )
 }
