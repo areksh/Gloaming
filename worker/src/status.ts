@@ -28,8 +28,15 @@ const ACTIVITY_THRESHOLDS: ReadonlyArray<readonly [number, Activity]> = [
 ];
 
 export interface SpacePartial {
+  /** When this Worker last fetched the grid successfully. */
   updated: string;
   observationTime: string;
+  /**
+   * When this Worker first saw the grid at [observationTime]. Absent from a
+   * partial written before it existed. Advances with every new observation, so
+   * its age is how long SWPC's grid has stood still.
+   */
+  observationSince?: string;
   forecastTime: string;
   ovalEtag: string | null;
   maxProbability: number;
@@ -38,9 +45,71 @@ export interface SpacePartial {
 }
 
 export interface UkPartial {
+  /** AuroraWatch UK's own time for the status. */
   updated: string;
   status: string;
   siteId: string;
+  /**
+   * When this Worker last fetched it successfully. Absent from a partial
+   * written before it existed, which is then judged by [updated] instead.
+   */
+  fetched?: string;
+}
+
+/**
+ * How long the UK level may go without a successful fetch before it is left
+ * out of `status.json`.
+ *
+ * A partial is only replaced by a run that succeeds, so without a limit the last
+ * level before an outage is republished for as long as the outage lasts - and a
+ * stuck "red" raises every UK install's probability and alerts them for all of
+ * it. Thirty minutes is ten missed three-minute cycles, so a run or two lost to
+ * a blip changes nothing, while a level older than that no longer says what the
+ * magnetometers see now. Left out, the app has no UK reading and falls back to
+ * the global grid, which is exactly what it does outside the UK.
+ */
+export const UK_PARTIAL_EXPIRES_MILLIS = 30 * 60 * 1000;
+
+/**
+ * How long the space-weather fields may go without a successful fetch, or
+ * without the grid's observation moving, before they are left out.
+ *
+ * An hour: twelve missed five-minute cycles, and the same hour after which the
+ * Worker's own staleness alert calls the source stopped. Left out, the document
+ * says `global_activity: "unknown"` with every space-weather field null, which
+ * the app reads as "the server could not say" - never as quiet.
+ */
+export const SPACE_PARTIAL_EXPIRES_MILLIS = 60 * 60 * 1000;
+
+/** Whether [stamp] is a readable time no more than [limit] before [now]. */
+function within(stamp: string | undefined, now: string, limit: number): boolean {
+  if (stamp === undefined) {
+    return true;
+  }
+  const age = Date.parse(now) - Date.parse(stamp);
+  return Number.isFinite(age) && age <= limit;
+}
+
+/** The UK partial, or null once it is too old to repeat. */
+function liveUk(uk: UkPartial | null, now: string): UkPartial | null {
+  if (uk === null) {
+    return null;
+  }
+  return within(uk.fetched ?? uk.updated, now, UK_PARTIAL_EXPIRES_MILLIS) ? uk : null;
+}
+
+/**
+ * The space partial, or null once it is too old to repeat: either nothing has
+ * fetched it for an hour, or SWPC has gone on serving one observation for that
+ * long.
+ */
+function liveSpace(space: SpacePartial | null, now: string): SpacePartial | null {
+  if (space === null) {
+    return null;
+  }
+  const fetched = within(space.updated, now, SPACE_PARTIAL_EXPIRES_MILLIS);
+  const moving = within(space.observationSince, now, SPACE_PARTIAL_EXPIRES_MILLIS);
+  return fetched && moving ? space : null;
 }
 
 export interface Status {
@@ -77,12 +146,21 @@ export function activityFor(peak: number): Activity {
   return "none";
 }
 
+/**
+ * Composes the published document from the two partials.
+ *
+ * An expired partial is composed exactly as a missing one, which is the form
+ * every installed app already handles: see [UK_PARTIAL_EXPIRES_MILLIS] and
+ * [SPACE_PARTIAL_EXPIRES_MILLIS].
+ */
 export function composeStatus(input: {
   space: SpacePartial | null;
   uk: UkPartial | null;
   now: string;
 }): Status {
-  const { space, uk, now } = input;
+  const { now } = input;
+  const space = liveSpace(input.space, now);
+  const uk = liveUk(input.uk, now);
 
   return {
     schema: STATUS_SCHEMA,

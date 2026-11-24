@@ -98,6 +98,83 @@ describe("composeStatus", () => {
     expect(status.aurorawatch).toBeNull();
   });
 
+  /**
+   * A partial is only ever replaced by a successful run, so while a source is
+   * failing its last word is composed into every later document with a fresh
+   * `generated`. A UK "red" from before an outage would go on raising every UK
+   * install's probability and alerting them for as long as it lasted.
+   */
+  describe("an expired partial", () => {
+    const empty = {
+      global_activity: "unknown",
+      max_probability: null,
+      oval_etag: null,
+      oval_observed: null,
+      oval_forecast: null,
+      space_updated: null,
+      kp: null,
+      solar_wind: null,
+    };
+
+    it("leaves out an AuroraWatch level not refreshed for over half an hour", () => {
+      const red = { ...uk, status: "red", fetched: "2026-08-04T18:00:00Z" };
+
+      const status = composeStatus({ space, uk: red, now: "2026-08-04T21:40:00Z" });
+
+      // Null is what the app already reads as "no UK reading", and it falls
+      // back to the global grid; it is not quiet.
+      expect(status.aurorawatch).toBeNull();
+      expect(status.kp?.value).toBe(4.33);
+    });
+
+    it("keeps an AuroraWatch level refreshed within half an hour", () => {
+      const recent = { ...uk, fetched: "2026-08-04T21:10:00Z" };
+
+      const status = composeStatus({ space, uk: recent, now: "2026-08-04T21:40:00Z" });
+
+      expect(status.aurorawatch?.status).toBe("amber");
+    });
+
+    // A partial written before fetch times were recorded is judged by
+    // AuroraWatch's own update time, which can only be earlier.
+    it("judges an AuroraWatch level with no fetch time by its own update time", () => {
+      expect(
+        composeStatus({ space, uk, now: "2026-08-04T22:09:00Z" }).aurorawatch?.status,
+      ).toBe("amber");
+      expect(composeStatus({ space, uk, now: "2026-08-04T22:10:00Z" }).aurorawatch).toBeNull();
+    });
+
+    it("leaves out space weather not refreshed for over an hour", () => {
+      const recent = { ...uk, fetched: "2026-08-04T22:30:00Z" };
+
+      const status = composeStatus({ space, uk: recent, now: "2026-08-04T22:31:00Z" });
+
+      // The form the app already treats as "the server could not say": not
+      // "none", which would read as no aurora anywhere.
+      expect(status).toMatchObject(empty);
+      expect(status.aurorawatch?.status).toBe("amber");
+    });
+
+    it("keeps space weather refreshed within the hour", () => {
+      const status = composeStatus({ space, uk, now: "2026-08-04T22:29:00Z" });
+
+      expect(status.global_activity).toBe("moderate");
+    });
+
+    /**
+     * SWPC can answer 200 with a grid whose observation never moves. Fetched
+     * every five minutes it looks fresh by its fetch time, so the observation
+     * itself has to be judged too.
+     */
+    it("leaves out space weather whose grid has not moved for over an hour", () => {
+      const frozen = { ...space, updated: "2026-08-04T21:40:00Z", observationSince: "2026-08-04T20:30:00Z" };
+
+      const status = composeStatus({ space: frozen, uk, now: "2026-08-04T21:40:00Z" });
+
+      expect(status).toMatchObject(empty);
+    });
+  });
+
   // The app displays data age prominently, so every component carries the time
   // it was actually observed rather than the time it was republished.
   it("carries each source's own observation time, not the composition time", () => {

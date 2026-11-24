@@ -24,6 +24,7 @@ import { parseKp, parseOvation, parseSolarWindMagField, parseSolarWindSpeed } fr
 import {
   composeStatus,
   maxProbability,
+  SPACE_PARTIAL_EXPIRES_MILLIS,
   type SpacePartial,
   type UkPartial,
 } from "./status";
@@ -72,7 +73,7 @@ async function readPartial<T>(bucket: R2Bucket, key: string): Promise<T | null> 
   return JSON.parse(await stored.text()) as T;
 }
 
-/** Recomposes and republishes `status.json` from whichever partials exist. */
+/** Recomposes and republishes `status.json` from whichever partials exist and are recent. */
 async function republishStatus(env: Env, now: Date): Promise<void> {
   const [space, uk] = await Promise.all([
     readPartial<SpacePartial>(env.DATA, SPACE_PARTIAL_KEY),
@@ -182,12 +183,47 @@ export async function ensureManifest(env: Env, now: () => Date = () => new Date(
   });
 }
 
+/**
+ * How long SWPC may serve one observation before the source counts as failing.
+ *
+ * The grid normally moves every few minutes. The same hour after which
+ * `status.json` stops repeating the space-weather fields, so the maintainer is
+ * told at the moment installs stop being told anything about it - although
+ * installs go on deciding from the frozen `oval.bin` they hold, which nothing
+ * on this side can withdraw.
+ */
+const GRID_FROZEN_AFTER_MILLIS = SPACE_PARTIAL_EXPIRES_MILLIS;
+
 /** SWPC: the OVATION grid plus the Kp and solar wind readings. */
 export async function refreshSpaceWeather(env: Env, deps: Deps): Promise<void> {
   const agent = env.USER_AGENT;
 
   const gridResponse = await fetchOk(deps, env.SWPC_OVATION_URL, agent);
   const grid = parseOvation(await gridResponse.json());
+
+  // When this observation was first seen. A 200 whose grid never moves passes
+  // every other check, and installed apps decide from the grid itself, so this
+  // is the only thing that can tell a human SWPC has stood still.
+  // A partial that cannot be read counts as none, as it did before this read
+  // existed: the write below replaces it, where throwing here never would.
+  const previous = await readPartial<SpacePartial>(env.DATA, SPACE_PARTIAL_KEY).catch(
+    () => null,
+  );
+  const now = deps.now();
+  const observationSince =
+    previous !== null && previous.observationTime === grid.observationTime
+      ? (previous.observationSince ?? previous.updated)
+      : now.toISOString();
+  const still = now.getTime() - Date.parse(observationSince);
+  if (still > GRID_FROZEN_AFTER_MILLIS) {
+    // Thrown before anything is written, so the partial keeps the moment the
+    // grid stopped and the next run fails the same way until it moves.
+    throw new Error(
+      `SWPC's aurora grid is frozen: it has served the observation of ` +
+        `${grid.observationTime} since ${observationSince}`,
+    );
+  }
+
   const packed = packOvalGrid(grid);
 
   // Opaque gzip bytes: the client inflates them. See gzip() for why no
@@ -214,6 +250,7 @@ export async function refreshSpaceWeather(env: Env, deps: Deps): Promise<void> {
   const partial: SpacePartial = {
     updated: deps.now().toISOString(),
     observationTime: grid.observationTime,
+    observationSince,
     forecastTime: grid.forecastTime,
     ovalEtag: written.httpEtag,
     maxProbability: maxProbability(packed),
@@ -237,6 +274,7 @@ export async function refreshUk(env: Env, deps: Deps): Promise<void> {
     updated: status.updated,
     status: status.status,
     siteId: status.siteId,
+    fetched: deps.now().toISOString(),
   };
 
   await env.DATA.put(UK_PARTIAL_KEY, JSON.stringify(partial));

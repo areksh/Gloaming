@@ -123,6 +123,63 @@ describe("refreshSpaceWeather", () => {
   });
 });
 
+/**
+ * SWPC answering 200 with a grid that never moves is invisible to every other
+ * check: each run succeeds, the partial is rewritten with a fresh fetch time,
+ * and installed apps go on deciding from the frozen grid. Only the grid's own
+ * observation time can tell, so a run judges it and fails the source.
+ */
+describe("a frozen grid", () => {
+  const at = (iso: string) => ({ fetch: stubFetch(spaceRoutes(73)).fetcher, now: () => new Date(iso) });
+
+  async function forget() {
+    await env.DATA.delete("internal/space.json");
+  }
+
+  it("fails the source when the observation has not advanced for over an hour", async () => {
+    await forget();
+    await refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"));
+
+    await expect(refreshSpaceWeather(env, at("2026-08-04T22:41:00Z"))).rejects.toThrow(
+      /frozen/,
+    );
+  });
+
+  it("does not call a grid frozen within the hour", async () => {
+    await forget();
+    await refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"));
+    await refreshSpaceWeather(env, at("2026-08-04T22:10:00Z"));
+
+    await expect(refreshSpaceWeather(env, at("2026-08-04T22:39:00Z"))).resolves.toBeUndefined();
+  });
+
+  // Nothing recorded - a new bucket, or the partial deleted - is no evidence
+  // that anything has stood still, however old the observation itself is.
+  it("does not call a grid frozen on the first run with nothing recorded", async () => {
+    await forget();
+
+    await expect(refreshSpaceWeather(env, at("2026-08-05T09:00:00Z"))).resolves.toBeUndefined();
+  });
+
+  it("replaces a recorded partial that cannot be read rather than failing on it", async () => {
+    await env.DATA.put("internal/space.json", "not json");
+
+    await expect(refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"))).resolves.toBeUndefined();
+  });
+
+  it("counts from when the observation was first seen, not from the last fetch", async () => {
+    await forget();
+    await refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"));
+    for (const minute of ["21:55", "22:10", "22:25", "22:40"]) {
+      await refreshSpaceWeather(env, at(`2026-08-04T${minute}:00Z`));
+    }
+
+    await expect(refreshSpaceWeather(env, at("2026-08-04T22:41:00Z"))).rejects.toThrow(
+      /frozen/,
+    );
+  });
+});
+
 describe("refreshUk", () => {
   it("publishes the AuroraWatch level into status.json", async () => {
     const { fetcher } = stubFetch({ "current-status.xml": () => new Response(AURORAWATCH_XML) });
