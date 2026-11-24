@@ -148,19 +148,29 @@ object Comets {
         return observed.magnitude - distanceTerms
     }
 
-    /** Everything known about one comet on the night nearest [aroundMillis]. */
+    /**
+     * Everything known about one comet on the night nearest [aroundMillis].
+     *
+     * Whether its measurement is fresh is judged at [nowMillis], the moment
+     * the question is asked, and not at the night it is about. A measurement
+     * taken yesterday is the best evidence there is for a night three weeks
+     * off; judged at that night it was three weeks stale, so a calendar entry
+     * worked out from the measurement then quoted the bare formula, said
+     * nobody had reported the comet, and was marked marginal.
+     */
     fun nightFor(
         comet: PublishedComet,
         latitude: Double,
         longitude: Double,
         settings: UserSettings,
         aroundMillis: Long,
+        nowMillis: Long = aroundMillis,
     ): CometNight? {
         val absolute = effectiveAbsoluteMagnitude(
             comet,
             latitude,
             longitude,
-            aroundMillis,
+            nowMillis,
             settings.cometObservationStaleMillis,
         )
         val best = CometFinder.bestInDarkness(
@@ -177,7 +187,7 @@ object Comets {
             best = best,
             magnitude = best.magnitude,
             measured = comet.hasFreshObservation(
-                aroundMillis,
+                nowMillis,
                 settings.cometObservationStaleMillis,
             ),
             moonInterference = Twilight.moonInterference(latitude, longitude, aroundMillis),
@@ -300,9 +310,9 @@ object Comets {
         aroundMillis: Long,
         nowMillis: Long,
     ): CometNight? {
-        val found = nightFor(comet, latitude, longitude, settings, aroundMillis)
+        val found = nightFor(comet, latitude, longitude, settings, aroundMillis, nowMillis)
         if (found != null && found.best.atMillis >= nowMillis) return found
-        return nightFor(comet, latitude, longitude, settings, nowMillis + LOOK_FORWARD_MILLIS)
+        return nightFor(comet, latitude, longitude, settings, nowMillis + LOOK_FORWARD_MILLIS, nowMillis)
     }
 
     private data class Window(val from: Long, val until: Long, val brightestAt: Long)

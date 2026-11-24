@@ -341,6 +341,27 @@ class CometsTest {
         )
     }
 
+    /**
+     * A measurement that is fresh today stays the basis of the entry for a best
+     * night weeks away. Its age used to be judged again at that night, by when
+     * it would be stale, so the entry quoted the bare formula's magnitude, said
+     * nobody had reported the comet, and was marked marginal - while the window
+     * it sat in had been worked out from the measurement.
+     */
+    @Test
+    fun `judges a measurement's freshness now rather than on the best night`() {
+        val event = calendar(
+            comet(magnitudeH = 12.0, observed = ObservedMagnitude(2.0, at("1997-02-28T00:00:00Z"), 30, 15)),
+        ).first()
+
+        assertTrue(
+            "best night ${Instant.ofEpochMilli(event.at)} is not beyond the staleness window",
+            event.at > at("1997-03-08T00:00:00Z"),
+        )
+        assertTrue(event.detail, event.detail.contains("from 15 observers"))
+        assertTrue(event.detail, !event.detail.contains("predicted rather than measured"))
+    }
+
     @Test
     fun `keeps the published magnitude when nobody has measured anything`() {
         assertEquals(
