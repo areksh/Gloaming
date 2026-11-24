@@ -200,7 +200,16 @@ export async function reportStaleness(env: Env, deps: Deps, health: Health): Pro
   const previously = latch.filter((source) => known.includes(source));
 
   const started = nowStale.filter((source) => !previously.includes(source));
-  const ended = previously.filter((source) => !nowStale.includes(source));
+  // Back and well is a recovery. Back and failing, or degraded, is not: it is
+  // released from the latch without a word, because the source's own failing
+  // or degraded alert says what it is doing now and announces the recovery
+  // when there is one. Saying "recovered" here as well used to land in the
+  // same invocation as "is failing".
+  const ended = previously.filter((source) => health.sources[source]?.state === "ok");
+  const handedOver = previously.filter((source) => {
+    const state = health.sources[source]?.state;
+    return state === "failing" || state === "degraded";
+  });
 
   const announced: string[] = [];
   for (const source of started) {
@@ -229,9 +238,11 @@ export async function reportStaleness(env: Env, deps: Deps, health: Health): Pro
 
   // Nothing delivered means nothing to remember: leaving the latch as it stands
   // is what makes the next cycle try again.
-  if (announced.length > 0 || cleared.length > 0) {
+  if (announced.length > 0 || cleared.length > 0 || handedOver.length > 0) {
     const kept = latch.filter((source) => !known.includes(source));
-    const held = previously.filter((source) => !cleared.includes(source));
+    const held = previously.filter(
+      (source) => !cleared.includes(source) && !handedOver.includes(source),
+    );
     await env.DATA.put(
       STALE_LATCH_KEY,
       JSON.stringify({ sources: [...kept, ...held, ...announced] }),

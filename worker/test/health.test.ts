@@ -328,6 +328,27 @@ describe("reportStaleness", () => {
     expect(retry.sent[0]?.title).toContain("recovered");
   });
 
+  /**
+   * A stale source whose next run fails drops out of the stale set, and was
+   * announced as recovered in the same invocation that announced it failing.
+   * It is failing, not recovered; from there the failing alert has the story,
+   * and says "recovered" itself when the source is back.
+   */
+  it("does not call a stale source recovered when it comes back failing", async () => {
+    const source = "stale-g";
+    await reportStaleness(env, pushes().deps, stale(source));
+
+    const failing = stale(source);
+    failing.sources[source] = { ...failing.sources[source]!, state: "failing" };
+    const next = pushes();
+    await reportStaleness(env, next.deps, failing);
+    const after = pushes();
+    await reportStaleness(env, after.deps, healthy(source));
+
+    expect(next.sent).toEqual([]);
+    expect(after.sent).toEqual([]);
+  });
+
   it("stays quiet about a source that was never stale", async () => {
     const quiet = pushes();
 
