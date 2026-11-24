@@ -84,6 +84,53 @@ internal val NightColorScheme = darkColorScheme(
     outlineVariant = NightRedFaint,
     error = NightRed,
     onError = NightBlack,
+
+    // Every role, not only the ones this app names. Material fills in what is
+    // left out, in lavender and grey, and its own components draw with roles
+    // nothing here ever mentions: a segmented button's chosen half and a
+    // progress bar's track are secondaryContainer, a card is
+    // surfaceContainerHighest, the pull-to-refresh disc surfaceContainerHigh.
+    // NightVisionTest walks the whole scheme, so a role a later Material adds
+    // fails there rather than on a hillside.
+    //
+    // A container is something chosen or filled, and has to show: the faintest
+    // red, with full red on it.
+    primaryContainer = NightRedFaint,
+    onPrimaryContainer = NightRed,
+    secondaryContainer = NightRedFaint,
+    onSecondaryContainer = NightRed,
+    tertiaryContainer = NightRedFaint,
+    onTertiaryContainer = NightRed,
+    errorContainer = NightRedFaint,
+    onErrorContainer = NightRed,
+    inversePrimary = NightRed,
+    inverseSurface = NightRedFaint,
+    inverseOnSurface = NightRed,
+    primaryFixed = NightRedFaint,
+    primaryFixedDim = NightRedFaint,
+    onPrimaryFixed = NightRed,
+    onPrimaryFixedVariant = NightRedDim,
+    secondaryFixed = NightRedFaint,
+    secondaryFixedDim = NightRedFaint,
+    onSecondaryFixed = NightRed,
+    onSecondaryFixedVariant = NightRedDim,
+    tertiaryFixed = NightRedFaint,
+    tertiaryFixedDim = NightRedFaint,
+    onTertiaryFixed = NightRed,
+    onTertiaryFixedVariant = NightRedDim,
+
+    // Anything a layout sits on is unlit, however raised Material thinks it
+    // is, and nothing is tinted for elevation: a card three shades above black
+    // is most of the screen glowing.
+    surfaceTint = NightBlack,
+    surfaceBright = NightBlack,
+    surfaceDim = NightBlack,
+    surfaceContainerLowest = NightBlack,
+    surfaceContainerLow = NightBlack,
+    surfaceContainer = NightBlack,
+    surfaceContainerHigh = NightBlack,
+    surfaceContainerHighest = NightBlack,
+    scrim = NightBlack,
 )
 
 @Composable

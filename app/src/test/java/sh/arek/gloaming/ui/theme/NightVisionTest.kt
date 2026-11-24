@@ -1,5 +1,6 @@
 package sh.arek.gloaming.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -58,6 +59,48 @@ class NightVisionTest {
         for ((name, colour) in surfaces) {
             assertEquals("$name is not black", Color.Black.value, colour.value)
         }
+    }
+
+    /**
+     * Every colour the scheme holds, by reflection, so a role nobody listed is
+     * still checked.
+     *
+     * The lists above name the roles this app set, and that was the hole: a
+     * scheme is some fifty roles, Material fills in whichever are left out, and
+     * its defaults are lavender and grey. A segmented button, a card, a
+     * progress track and the pull-to-refresh disc draw with container roles
+     * that were never set here, so each lit up in night vision while every
+     * test of the roles that had been thought of passed.
+     */
+    private val everyRole: Map<String, Color> =
+        ColorScheme::class.java.declaredMethods
+            .filter { it.name.startsWith("get") && it.parameterCount == 0 && it.returnType == Long::class.javaPrimitiveType }
+            .associate { it.name.removePrefix("get").substringBefore('-') to Color((it.invoke(NightColorScheme) as Long).toULong()) }
+
+    @Test
+    fun `finds the whole scheme to check`() {
+        assertTrue("only ${everyRole.size} roles found: ${everyRole.keys}", everyRole.size >= 36)
+        assertTrue(everyRole.keys.containsAll(listOf("Primary", "SecondaryContainer", "SurfaceContainerHighest", "Scrim")))
+    }
+
+    @Test
+    fun `no role carries green or blue, whether set here or left to Material`() {
+        val lit = everyRole.filterValues { it.green != 0f || it.blue != 0f }.keys.sorted()
+        assertEquals("roles that are not pure red or black", emptyList<String>(), lit)
+    }
+
+    /**
+     * Anything a layout sits on stays unlit: a card or a sheet a few shades
+     * above black is most of the screen glowing.
+     */
+    @Test
+    fun `every ground a layout sits on is unlit, the tinted and raised ones too`() {
+        val grounds = everyRole.filterKeys {
+            it == "Background" || it == "Scrim" || it == "SurfaceTint" || (it.startsWith("Surface") && it != "SurfaceVariant")
+        }
+        assertTrue(grounds.size >= 9)
+        val glowing = grounds.filterValues { it != Color.Black }.keys.sorted()
+        assertEquals("grounds that are lit", emptyList<String>(), glowing)
     }
 
     // Text has to stay legible, or the mode gets switched off and the point is
