@@ -1,4 +1,5 @@
 import type { SourceHealth, Transition } from "../../worker/src/contracts";
+import { ntfySignal } from "./budget";
 import type { ObjectStore } from "./store";
 
 export type { SourceHealth, Transition };
@@ -93,6 +94,7 @@ export async function notifyMaintainer(
       method: "POST",
       headers: { Title: note.title },
       body: note.body,
+      signal: ntfySignal(),
     });
     return response.ok;
   } catch {

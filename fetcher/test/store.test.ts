@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { R2_TIMEOUT_MILLIS } from "../src/budget";
 import { R2Store } from "../src/store";
 
 /**
@@ -48,6 +49,26 @@ describe("R2Store", () => {
     expect(calls[0]!.url).toBe(
       "https://abc123.r2.cloudflarestorage.com/gloaming-data/internal/breaker/celestrak.json",
     );
+  });
+
+  // A stalled bucket must not outlast the systemd unit. One signal covers the
+  // client's retries too, since it passes the same options to each attempt.
+  it("puts a time limit on every request", async () => {
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    let signal: AbortSignal | null = null;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      signal = (input as Request).signal;
+      return new Response("{}");
+    });
+
+    await new R2Store(credentials).put("v1/sats.json", "{}");
+
+    expect(timeout).toHaveBeenCalledWith(R2_TIMEOUT_MILLIS);
+    const made = timeout.mock.results[0]!.value as AbortSignal;
+    timeout.mockRestore();
+    // The request follows the timeout's signal: aborting one aborts the other.
+    expect(signal).not.toBeNull();
+    expect(made).toBeInstanceOf(AbortSignal);
   });
 
   it("signs every request", async () => {

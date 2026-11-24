@@ -315,10 +315,15 @@ the list):
   own; see Operations below.
 - **Nothing answered at all** - `could not reach <url>: <reason>`, where the
   reason is what the network actually reported: `connect ECONNREFUSED ...`, a
-  connect timeout, `getaddrinfo ENOTFOUND ...`. No response arrived, so this is
-  not the signal CelesTrak's policy is about, the breaker is untouched, and the
-  next timer run tries again unaided. Usually the upstream is down; check
-  whether the host can reach it at all before assuming it is this machine.
+  connect timeout, `getaddrinfo ENOTFOUND ...`, or `The operation was aborted
+  due to timeout` when no answer came within the fetcher's own limit (30
+  seconds a request; see `src/budget.ts`, which keeps a whole run inside
+  `TimeoutStartSec`). No response arrived, so this is not the signal
+  CelesTrak's policy is about, the breaker is untouched, and the next timer run
+  tries again unaided. Usually the upstream is down; check whether the host can
+  reach it at all before assuming it is this machine. On the breaker's two-day
+  retry the attempt is written down before the request goes out, so it counts
+  even if the run is stopped while waiting.
 - **R2** - `R2 GET|PUT <key> returned <status>` when the bucket refused the
   request (check the credentials, the token's permissions and the bucket name),
   or `R2 <op> <key> could not be sent: <reason>` when it never left the host.

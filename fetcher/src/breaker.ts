@@ -1,5 +1,6 @@
 import { notifyMaintainer, type Alerting } from "./health";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
+import { upstreamSignal } from "./budget";
 import type { ObjectStore } from "./store";
 
 /**
@@ -32,9 +33,11 @@ export interface BreakerState {
   note: string;
   tripped_at: string;
   /**
-   * When an automatic attempt last went out and got no answer. That waits two
-   * days like a refusal, but no response arrived to replace the trip, so the
-   * trip stands and this restarts the clock.
+   * When an automatic attempt last went out. Written before the request leaves,
+   * so a run killed while it is in flight still counts as the attempt. An
+   * attempt that gets no answer waits two days like a refusal, but no response
+   * arrived to replace the trip, so the trip stands and this restarts the
+   * clock; a 200 deletes the flag, and a refusal replaces it.
    */
   attempted_at?: string;
 }
@@ -126,8 +129,14 @@ export async function trip(
   source: string,
   failure: { status: number; url: string },
   now: Date,
+  /**
+   * The trip a retry went out under, when there is one. The stored flag
+   * already carries this attempt's `attempted_at` by then and would read as a
+   * trip still holding, when what came back is a fresh refusal.
+   */
+  retried: BreakerState | null = null,
 ): Promise<BreakerState> {
-  const existing = await readBreaker(store, source);
+  const existing = retried ?? (await readBreaker(store, source));
   if (existing !== null && holds(existing, now)) {
     return existing;
   }
@@ -187,10 +196,10 @@ export interface BreakerQuery {
  * from wherever it pointed, and 301 is the one code that means "this URL is
  * legacy and will stop working".
  *
- * A connection that fails outright leaves a closed breaker alone: no response
- * arrived, so it is not the signal the policy is about, and a transient network
- * fault must not demand a human before elements can refresh again. It still
- * fails the run, which is what the health record and its alert exist for -
+ * A connection that fails outright, or a request cut off by its time limit,
+ * leaves a closed breaker alone: no response arrived, so it is not the signal
+ * the policy is about, and a transient network fault must not demand a human
+ * before elements can refresh again. It still fails the run, which is what the health record and its alert exist for -
  * carrying the URL and the reason, because `fetch failed` on its own does not
  * say even which host was being asked. On an attempt two days on it is a
  * failed attempt like any other, and waits another two days.
@@ -203,11 +212,18 @@ export async function fetchThroughBreaker(
   now: Date,
 ): Promise<Response> {
   const tripped = await readBreaker(store, source);
+  // The attempt is written down before it goes out, not after it comes back.
+  // A run can be killed while the request is in flight - the systemd unit
+  // stops it at 180 seconds - and an attempt that left no record would let
+  // the next run, two hours later, send another.
+  let waiting: BreakerState | null = null;
   if (tripped === null) {
     await noticeResetByHand(store, alerting, source);
   } else if (holds(tripped, now)) {
     throw new BreakerTrippedError(tripped);
   } else {
+    waiting = { ...tripped, attempted_at: now.toISOString() };
+    await record(store, waiting);
     await notifyMaintainer(alerting, {
       title: `Gloaming: ${source} breaker trying again`,
       body:
@@ -221,11 +237,12 @@ export async function fetchThroughBreaker(
     response = await fetchOrExplain(alerting.fetch, query.url, {
       headers: { "User-Agent": query.userAgent },
       redirect: "manual",
+      // Running out of time is no answer, exactly as a connection that never
+      // opened: a closed breaker stays closed and a retry waits two days.
+      signal: upstreamSignal(),
     });
   } catch (error) {
-    if (tripped !== null) {
-      const waiting: BreakerState = { ...tripped, attempted_at: now.toISOString() };
-      await record(store, waiting);
+    if (waiting !== null) {
       await notifyMaintainer(alerting, {
         title: `Gloaming: ${source} breaker got no answer`,
         body: `${explainFailure(error)}.\n\nThe trip stands. ${waitsUntil(waiting)}`,
@@ -236,7 +253,14 @@ export async function fetchThroughBreaker(
 
   if (!response.ok) {
     throw new BreakerTrippedError(
-      await trip(store, alerting, source, { status: response.status, url: query.url }, now),
+      await trip(
+        store,
+        alerting,
+        source,
+        { status: response.status, url: query.url },
+        now,
+        tripped,
+      ),
     );
   }
   if (tripped !== null) {

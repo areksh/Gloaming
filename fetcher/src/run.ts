@@ -14,6 +14,7 @@ import {
   type CobsObservation,
 } from "./comets";
 import { fetchThroughBreaker } from "./breaker";
+import { upstreamSignal } from "./budget";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
 import { recordOutcome, reportFailure, type Alerting } from "./health";
 import type { ObjectStore } from "./store";
@@ -383,6 +384,7 @@ async function fetchText(
   const response = await fetchOrExplain(alerting.fetch, url, {
     headers: { "User-Agent": userAgent },
     redirect: "manual",
+    signal: upstreamSignal(),
   });
   if (!response.ok) {
     throw new Error(`HTTP ${response.status} from ${url}`);

@@ -1,4 +1,5 @@
 import { explainFailure } from "../../worker/src/network";
+import { startRunBudget } from "./budget";
 import { ensureRuntime } from "./runtime";
 import { run, runComets } from "./run";
 import { R2Store } from "./store";
@@ -44,6 +45,9 @@ function optional(name: string, fallback: string): string {
 
 async function main(): Promise<number> {
   ensureRuntime();
+  // Every request is cut off in time for the run to end on its own, well
+  // inside the unit's TimeoutStartSec. See budget.ts.
+  startRunBudget();
 
   const store = new R2Store({
     accountId: accountId(),

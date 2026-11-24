@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { breakerKey, readBreaker } from "../src/breaker";
+import { clearRunBudget, startRunBudget, UPSTREAM_BUDGET_MILLIS } from "../src/budget";
 import type { SourceHealth } from "../src/health";
 import { CELESTRAK_SOURCE, run } from "../src/run";
 import type { ObjectStore, PutOptions } from "../src/store";
@@ -525,6 +526,88 @@ describe("run", () => {
       await run(store, next.alerting, config, now);
 
       expect(next.pushes.map((p) => p.title)).toEqual(["Gloaming: celestrak recovered"]);
+    });
+  });
+
+  /**
+   * The systemd unit kills a run after 180 seconds, and Node waits five
+   * minutes for response headers. A slow CelesTrak on the two-day retry used
+   * to get the run killed before the attempt was written down, so the next run
+   * two hours later sent another request - two in two days' allowance of one.
+   */
+  describe("a request that does not finish", () => {
+    it("records the retry attempt before the request goes out", async () => {
+      await run(store, network(503).alerting, config, () => new Date("2026-08-20T18:00:00Z"));
+      const hanging = (async (url: RequestInfo | URL) =>
+        String(url).includes("ntfy")
+          ? new Response("ok")
+          : new Promise<Response>(() => {})) as unknown as typeof fetch;
+
+      void run(store, { ...network(200).alerting, fetch: hanging }, config, now);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toMatchObject({
+        tripped_at: "2026-08-20T18:00:00.000Z",
+        attempted_at: "2026-08-22T18:00:00.000Z",
+      });
+    });
+
+    afterEach(() => clearRunBudget());
+
+    /** CelesTrak never answering, giving up only when the request is aborted. */
+    const silent = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      if (String(url).includes("ntfy")) return new Response("ok");
+      return new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+      });
+    }) as unknown as typeof fetch;
+
+    /** A run whose upstream allowance has 30 milliseconds left. */
+    const almostOutOfTime = () => startRunBudget(Date.now() - UPSTREAM_BUDGET_MILLIS + 30);
+
+    // ADR-0015 and architecture Sec. 3: no response is not the signal the
+    // policy is about, so a closed breaker stays closed.
+    it("treats running out of time as no answer, leaving a closed breaker closed", async () => {
+      almostOutOfTime();
+
+      const result = await run(store, { ...network(200).alerting, fetch: silent }, config, now);
+
+      expect(result.error).toContain(`could not reach ${config.stationsUrl}`);
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+      expect((await health(store)).state).toBe("failing");
+    });
+
+    it("holds a tripped breaker two more days when the retry runs out of time", async () => {
+      await run(store, network(503).alerting, config, () => new Date("2026-08-20T18:00:00Z"));
+      almostOutOfTime();
+      const pushes: string[] = [];
+      const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (String(url).includes("ntfy")) pushes.push(new Headers(init?.headers).get("Title") ?? "");
+        return silent(url, init);
+      }) as unknown as typeof fetch;
+
+      await run(store, { ...network(200).alerting, fetch: fetcher }, config, now);
+
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toMatchObject({
+        tripped_at: "2026-08-20T18:00:00.000Z",
+        attempted_at: "2026-08-22T18:00:00.000Z",
+      });
+      expect(pushes).toEqual([
+        "Gloaming: celestrak breaker trying again",
+        "Gloaming: celestrak breaker got no answer",
+      ]);
+    });
+
+    it("puts a time limit on every request", async () => {
+      const unlimited: string[] = [];
+      const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        if (!(init?.signal instanceof AbortSignal)) unlimited.push(String(url));
+        return String(url).includes("ntfy") ? new Response("ok") : new Response("", { status: 503 });
+      }) as unknown as typeof fetch;
+
+      await run(store, { ...network(200).alerting, fetch: fetcher }, config, now);
+
+      expect(unlimited).toEqual([]);
     });
   });
 

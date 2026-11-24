@@ -1,5 +1,6 @@
 import { AwsClient } from "aws4fetch";
 import { explainFailure } from "../../worker/src/network";
+import { r2Signal } from "./budget";
 
 /**
  * The handful of R2 operations this needs, over the S3-compatible API.
@@ -79,7 +80,9 @@ export class R2Store implements ObjectStore {
    */
   private async send(key: string, init: RequestInit): Promise<Response> {
     try {
-      return await this.client.fetch(this.url(key), init);
+      // One signal for the whole call, retries included: the client spreads
+      // it into every attempt. See budget.ts for how the limits add up.
+      return await this.client.fetch(this.url(key), { ...init, signal: r2Signal() });
     } catch (error) {
       throw new Error(
         `R2 ${init.method ?? "GET"} ${key} could not be sent: ${explainFailure(error)}`,
