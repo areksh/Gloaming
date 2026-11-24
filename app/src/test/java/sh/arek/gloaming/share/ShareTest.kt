@@ -75,6 +75,14 @@ class ShareTest {
         assertTrue(text, text.contains("Thursday 14 December 2028 06:00"))
     }
 
+    /** A new moon or a greatest elongation is a moment, not "21:00 to 21:00". */
+    @Test
+    fun `gives one time for an event that is a moment`() {
+        val text = shareText(event(title = "New moon", from = "2028-12-17T21:00:00Z", until = "2028-12-17T21:00:00Z"))
+
+        assertEquals("Sunday 17 December 2028, 21:00", text.lines()[1])
+    }
+
     /**
      * The caveat travels with the event. "It only reaches 4 degrees" is the
      * difference between a wasted evening and a good one, and sending the

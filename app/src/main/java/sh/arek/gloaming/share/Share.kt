@@ -25,6 +25,11 @@ import sh.arek.gloaming.astronomy.Visibility
 fun shareText(event: SkyEvent): String = buildString {
     appendLine(event.title)
     appendLine(when {
+        // A new moon or a greatest elongation is a moment, which [ics] gives
+        // no end either.
+        event.until <= event.from ->
+            "${DATE.format(Date(event.from))}, ${TIME.format(Date(event.from))}"
+
         sameDay(event.from, event.until) ->
             "${DATE.format(Date(event.from))}, ${TIME.format(Date(event.from))} to " +
                 TIME.format(Date(event.until))
