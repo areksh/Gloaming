@@ -1,13 +1,11 @@
 package sh.arek.gloaming.ui
 
 import java.time.Instant
-import java.util.Locale
-import java.util.TimeZone
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import sh.arek.gloaming.PinnedClock
 import sh.arek.gloaming.astronomy.Compass
 import sh.arek.gloaming.astronomy.EventKind
 import sh.arek.gloaming.astronomy.PlanetTonight
@@ -34,22 +32,8 @@ import sh.arek.gloaming.satellites.SatellitePass
  */
 class OutlookWordsTest {
 
-    private lateinit var zone: TimeZone
-    private lateinit var locale: Locale
-
-    @Before
-    fun fixZone() {
-        zone = TimeZone.getDefault()
-        locale = Locale.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
-        Locale.setDefault(Locale.UK)
-    }
-
-    @After
-    fun restoreZone() {
-        TimeZone.setDefault(zone)
-        Locale.setDefault(locale)
-    }
+    @get:Rule
+    val clock = PinnedClock("Europe/London")
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 

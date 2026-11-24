@@ -1,16 +1,15 @@
 package sh.arek.gloaming.ui
 
 import java.time.Instant
-import java.util.TimeZone
 import kotlinx.serialization.json.Json
-import org.junit.After
 import kotlin.math.roundToInt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import sh.arek.gloaming.PinnedClock
 import sh.arek.gloaming.astronomy.Compass
 import sh.arek.gloaming.astronomy.EventKind
 import sh.arek.gloaming.astronomy.PlanetTonight
@@ -36,16 +35,8 @@ import sh.arek.gloaming.satellites.SatellitePass
 /** The model behind the vertical timeline: what is listed, in what order, with what weight. */
 class NightTimelineTest {
 
-    private lateinit var zone: TimeZone
-
-    @Before
-    fun fixZone() {
-        zone = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
-    }
-
-    @After
-    fun restoreZone() = TimeZone.setDefault(zone)
+    @get:Rule
+    val clock = PinnedClock("Europe/London")
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 

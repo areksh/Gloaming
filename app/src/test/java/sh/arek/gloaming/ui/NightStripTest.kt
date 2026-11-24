@@ -2,12 +2,12 @@ package sh.arek.gloaming.ui
 
 import java.time.Instant
 import java.util.TimeZone
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import sh.arek.gloaming.PinnedClock
 import sh.arek.gloaming.astronomy.EventKind
 import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
@@ -17,16 +17,8 @@ import sh.arek.gloaming.satellites.SatellitePass
 /** The one horizontal strip that draws the whole night. */
 class NightStripTest {
 
-    private lateinit var zone: TimeZone
-
-    @Before
-    fun fixZone() {
-        zone = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("Europe/London"))
-    }
-
-    @After
-    fun restoreZone() = TimeZone.setDefault(zone)
+    @get:Rule
+    val clock = PinnedClock("Europe/London")
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 

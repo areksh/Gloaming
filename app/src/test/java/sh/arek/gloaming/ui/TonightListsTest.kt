@@ -1,12 +1,11 @@
 package sh.arek.gloaming.ui
 
-import java.util.TimeZone
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import sh.arek.gloaming.PinnedClock
 import sh.arek.gloaming.astronomy.Compass
 import sh.arek.gloaming.astronomy.ConstellationTonight
 import sh.arek.gloaming.astronomy.Constellations
@@ -28,16 +27,8 @@ import sh.arek.gloaming.satellites.SatellitePass
 /** What goes under the timeline: what else is up, and what was left out and why. */
 class TonightListsTest {
 
-    private lateinit var zone: TimeZone
-
-    @Before
-    fun fixZone() {
-        zone = TimeZone.getDefault()
-        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
-    }
-
-    @After
-    fun restoreZone() = TimeZone.setDefault(zone)
+    @get:Rule
+    val clock = PinnedClock("UTC")
 
     private val hour = 3_600_000L
 

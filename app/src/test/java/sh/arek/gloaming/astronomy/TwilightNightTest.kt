@@ -1,5 +1,6 @@
 package sh.arek.gloaming.astronomy
 
+import java.util.Locale
 import java.time.Instant
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -101,7 +102,7 @@ class TwilightNightTest {
     @Test
     fun `never returns a window that has closed`() {
         for (hour in 0..23) {
-            val moment = at("2026-09-13T%02d:00:00Z".format(hour))
+            val moment = at("2026-09-13T%02d:00:00Z".format(Locale.ROOT, hour))
             val ahead = Twilight.nightAhead(edinburgh.first, edinburgh.second, moment)
 
             assertNotNull("no window at ${hour}:00", ahead)
