@@ -10,17 +10,33 @@
 import {
   notifyMaintainer,
   publishHealth,
+  readHealth,
   recordOutcome,
   reportFailure,
   reportStaleness,
   type Outcome,
 } from "./health";
+import { AURORAWATCH_CRON, SWPC_CRON } from "./crons";
 import { explainFailure } from "./network";
 import { ensureManifest, refreshSpaceWeather, refreshUk, type Deps } from "./pipeline";
 
-/** Which cron expression drives which source. Matches `triggers.crons`. */
-const AURORAWATCH_CRON = "*/3 * * * *";
-const SWPC_CRON = "*/5 * * * *";
+/**
+ * The source an unrecognised schedule is recorded against. Not an upstream:
+ * it is the agreement between `triggers.crons` and the switch below.
+ */
+const SCHEDULE_SOURCE = "schedule";
+
+/**
+ * How long without an unrecognised schedule before `schedule` counts as fixed.
+ *
+ * A recognised cron cannot clear it at once. The likeliest drift is a trigger
+ * added without a handler while the others go on firing, and clearing it on
+ * every recognised run would alternate "failing" and "recovered" with each
+ * firing of the unknown one, a push each time. A day covers any schedule that
+ * fires at least daily; a rarer one alerts again each time it fires, which is
+ * a reminder rather than noise.
+ */
+const SCHEDULE_CLEARS_AFTER_MILLIS = 24 * 60 * 60 * 1000;
 
 /**
  * Every source that appears in `health.json`.
@@ -34,8 +50,10 @@ const SWPC_CRON = "*/5 * * * *";
  * from outside Cloudflare entirely (ADR-0008) and write their own records into
  * the same bucket, which this composes without needing to know where either
  * came from.
+ *
+ * `schedule` appears only once a cron has fired that nothing here handles.
  */
-const SOURCES = ["manifest", "swpc", "aurorawatch", "celestrak", "comets"];
+const SOURCES = ["manifest", "swpc", "aurorawatch", "celestrak", "comets", SCHEDULE_SOURCE];
 
 /**
  * How often a failure to record is pushed, at most, between the two crons.
@@ -122,6 +140,17 @@ async function runSource(
   return { source, outcome, failure, recording: undefined };
 }
 
+/**
+ * Marks `schedule` recovered once a recognised cron runs a day after the last
+ * unrecognised one. See [SCHEDULE_CLEARS_AFTER_MILLIS].
+ */
+async function clearSchedule(env: Env, deps: Deps, scheduledTime: number): Promise<void> {
+  const record = await readHealth(env, SCHEDULE_SOURCE).catch(() => null);
+  if (record?.state !== "failing" || record.last_error_at === null) return;
+  if (scheduledTime - Date.parse(record.last_error_at) < SCHEDULE_CLEARS_AFTER_MILLIS) return;
+  await runSource(env, deps, SCHEDULE_SOURCE, async () => {});
+}
+
 export default {
   async scheduled(controller, env, _ctx) {
     // fetch must stay bound to the global scope. Passing the bare reference
@@ -129,7 +158,9 @@ export default {
     const deps: Deps = { fetch: globalThis.fetch.bind(globalThis), now: () => new Date() };
 
     // An unrecognised schedule means the config and this switch have drifted
-    // apart. Say so before doing any work rather than silently doing nothing.
+    // apart. Say so before doing any work rather than silently doing nothing -
+    // and say it where it will be seen: it used to throw before anything was
+    // recorded, which looked exactly like a schedule that never fired.
     const source =
       controller.cron === AURORAWATCH_CRON
         ? { name: "aurorawatch", reportsAt: 0, refresh: () => refreshUk(env, deps) }
@@ -141,8 +172,16 @@ export default {
             }
           : null;
     if (source === null) {
-      throw new Error(`No handler for cron schedule "${controller.cron}"`);
+      const unknown = new Error(
+        `No handler for cron schedule "${controller.cron}": triggers.crons in ` +
+          `wrangler.jsonc and the switch in index.ts have drifted apart`,
+      );
+      await runSource(env, deps, SCHEDULE_SOURCE, async () => {
+        throw unknown;
+      });
+      throw unknown;
     }
+    await clearSchedule(env, deps, controller.scheduledTime);
 
     // Cheap no-op once published, and it means the manifest repairs itself
     // within one cycle rather than needing a deploy. Tracked like a source and

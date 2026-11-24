@@ -1,7 +1,9 @@
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Health } from "../src/health";
+import { AURORAWATCH_CRON, SWPC_CRON } from "../src/crons";
 import worker from "../src/index";
+import wranglerConfig from "../wrangler.jsonc?raw";
 import { toPem } from "../src/manifest";
 
 /**
@@ -135,6 +137,51 @@ describe("cron routing", () => {
     passThroughOnException: () => {},
   } as unknown as ExecutionContext;
 
+  /**
+   * JSON with comments, made plain JSON. Comments are dropped only outside
+   * strings, because the configuration's URLs contain `//`.
+   */
+  function stripComments(jsonc: string): string {
+    let out = "";
+    let inString = false;
+    for (let i = 0; i < jsonc.length; i += 1) {
+      const c = jsonc[i]!;
+      if (inString) {
+        out += c;
+        if (c === "\\") {
+          out += jsonc[i + 1] ?? "";
+          i += 1;
+        } else if (c === '"') {
+          inString = false;
+        }
+      } else if (c === '"') {
+        inString = true;
+        out += c;
+      } else if (c === "/" && jsonc[i + 1] === "/") {
+        while (i < jsonc.length && jsonc[i] !== "\n") i += 1;
+        out += "\n";
+      } else if (c === "/" && jsonc[i + 1] === "*") {
+        i = jsonc.indexOf("*/", i + 2) + 1;
+      } else {
+        out += c;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The handler looks the schedule up before doing anything, so the two lists
+   * must agree to the byte. A difference fires on time and does nothing, which
+   * is how issue 10 looked from outside.
+   */
+  it("handles exactly the schedules wrangler.jsonc registers", () => {
+    const config = JSON.parse(stripComments(wranglerConfig)) as {
+      triggers: { crons: string[] };
+    };
+
+    expect([...config.triggers.crons].sort()).toEqual([AURORAWATCH_CRON, SWPC_CRON].sort());
+  });
+
   it("refuses a schedule it has no handler for", async () => {
     const controller = {
       cron: "* * * * *",
@@ -143,6 +190,63 @@ describe("cron routing", () => {
     } as ScheduledController;
 
     await expect(worker.scheduled(controller, env, context)).rejects.toThrow(/No handler/);
+  });
+
+  /**
+   * The throw used to come before anything was recorded, so a schedule the
+   * handler did not know looked exactly like a schedule that never fired:
+   * nothing in `health.json`, nothing on the maintainer's phone.
+   */
+  it("records and reports a schedule it has no handler for", async () => {
+    await env.DATA.delete(["internal/health/schedule.json", "internal/alerted/schedule.json"]);
+    const titles: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      titles.push(new Headers(init?.headers).get("Title") ?? "");
+      return new Response("ok");
+    });
+    const alerting = {
+      ...env,
+      NTFY_BASE_URL: "https://ntfy.example",
+      NTFY_TOPIC: "topic",
+    } as unknown as Env;
+
+    await expect(
+      worker.scheduled(
+        { cron: "*/7 * * * *", scheduledTime: Date.now(), noRetry: () => {} } as ScheduledController,
+        alerting,
+        context,
+      ),
+    ).rejects.toThrow(/No handler/);
+    vi.restoreAllMocks();
+
+    const stored = await env.DATA.get("v1/health.json");
+    const health = JSON.parse(await stored!.text()) as Health;
+    expect(health.sources.schedule?.state).toBe("failing");
+    expect(health.sources.schedule?.last_error).toContain("*/7 * * * *");
+    expect(titles).toContain("Gloaming: schedule is failing");
+  });
+
+  /**
+   * A recognised cron does not clear it at once: the likeliest drift is one
+   * trigger without a handler while the others go on firing, and clearing on
+   * each of theirs would push "failing" and "recovered" in turn for ever.
+   */
+  it("calls the schedule fixed a day after the last unrecognised one", async () => {
+    await env.DATA.delete(["internal/health/schedule.json", "internal/alerted/schedule.json"]);
+    const quiet = { ...env, NTFY_TOPIC: "", SWPC_OVATION_URL: "http://127.0.0.1:1/o" } as unknown as Env;
+    const at = (cron: string, offsetMillis: number) =>
+      ({ cron, scheduledTime: Date.now() + offsetMillis, noRetry: () => {} }) as ScheduledController;
+    const state = async () =>
+      (JSON.parse(await (await env.DATA.get("internal/health/schedule.json"))!.text()) as {
+        state: string;
+      }).state;
+
+    await worker.scheduled(at("*/7 * * * *", 0), quiet, context).catch(() => {});
+    await worker.scheduled(at(SWPC_CRON, 60 * 60 * 1000), quiet, context).catch(() => {});
+    expect(await state()).toBe("failing");
+
+    await worker.scheduled(at(SWPC_CRON, 25 * 60 * 60 * 1000), quiet, context).catch(() => {});
+    expect(await state()).toBe("ok");
   });
 });
 
