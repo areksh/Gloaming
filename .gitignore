@@ -26,6 +26,13 @@ local.properties
 /secrets/
 *.keystore
 *.jks
+# The same things under the names they are usually exported with, wherever in
+# the tree a copy of one lands
+*.p12
+*.pfx
+*.pem
+.env
+.env.*
 # Where app/build.gradle.kts reads the release keystore and its passphrase from
 keystore.properties
 
