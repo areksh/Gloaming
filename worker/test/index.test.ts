@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Health } from "../src/health";
 import worker from "../src/index";
 import { toPem } from "../src/manifest";
@@ -143,5 +143,114 @@ describe("cron routing", () => {
     } as ScheduledController;
 
     await expect(worker.scheduled(controller, env, context)).rejects.toThrow(/No handler/);
+  });
+});
+
+/**
+ * The bucket itself failing. ntfy does not depend on R2, so a Worker that
+ * cannot record anything can still say so - but recording ran outside every
+ * guard, so the first failed read threw out of the invocation before any push
+ * was made, and the one channel left was never used.
+ */
+describe("when the health record cannot be written", () => {
+  const AURORAWATCH_CRON = "*/3 * * * *";
+  const SWPC_CRON = "*/5 * * * *";
+
+  const context = {
+    waitUntil: () => {},
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The bucket, refusing every read and write of a health record. */
+  function failingHealth(bucket: R2Bucket): R2Bucket {
+    return new Proxy(bucket, {
+      get(target, property) {
+        const value = Reflect.get(target, property, target) as unknown;
+        if (typeof value !== "function") return value;
+        return (key: unknown, ...rest: unknown[]) => {
+          if (typeof key === "string" && key.startsWith("internal/health/")) {
+            throw new Error(`R2 refused ${String(property)} ${key}`);
+          }
+          return (value as (...a: unknown[]) => unknown).call(target, key, ...rest);
+        };
+      },
+    });
+  }
+
+  /** ntfy answering, every upstream unreachable, and a record of every push. */
+  function network() {
+    const pushes: { title: string; body: string }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith("https://ntfy.example/")) {
+        pushes.push({
+          title: new Headers(init?.headers).get("Title") ?? "",
+          body: String(init?.body ?? ""),
+        });
+        return new Response("ok");
+      }
+      throw new Error(`unreachable: ${url}`);
+    });
+    return pushes;
+  }
+
+  const broken = () =>
+    ({
+      ...env,
+      AURORAWATCH_STATUS_URL: "http://127.0.0.1:1/status.xml",
+      SWPC_OVATION_URL: "http://127.0.0.1:1/ovation",
+      NTFY_BASE_URL: "https://ntfy.example",
+      NTFY_TOPIC: "topic",
+      DATA: failingHealth(env.DATA),
+    }) as unknown as Env;
+
+  const at = (cron: string, iso: string) =>
+    ({ cron, scheduledTime: Date.parse(iso), noRetry: () => {} }) as ScheduledController;
+
+  it("tells the maintainer", async () => {
+    const pushes = network();
+
+    await expect(
+      worker.scheduled(at(AURORAWATCH_CRON, "2026-08-22T09:00:00Z"), broken(), context),
+    ).rejects.toThrow();
+
+    expect(pushes).toHaveLength(1);
+    expect(pushes[0]!.title).toBe("Gloaming: health could not be recorded");
+    expect(pushes[0]!.body).toContain("R2 refused get internal/health/");
+    expect(pushes[0]!.body).toContain("aurorawatch");
+  });
+
+  /**
+   * Nothing can be stored while the bucket is down, so the limit is read off
+   * the schedule: each cron speaks at one minute of the hour, half an hour
+   * apart, so there is one push every thirty minutes between them, and still
+   * one an hour if either cron stops firing.
+   */
+  it("says so once each half hour across both crons, not on every run", async () => {
+    const pushes = network();
+    const runs: [string, string][] = [
+      [AURORAWATCH_CRON, "2026-08-22T09:00:00Z"],
+      [SWPC_CRON, "2026-08-22T09:00:00Z"],
+      [AURORAWATCH_CRON, "2026-08-22T09:03:00Z"],
+      [SWPC_CRON, "2026-08-22T09:05:00Z"],
+      [AURORAWATCH_CRON, "2026-08-22T09:30:00Z"],
+      [SWPC_CRON, "2026-08-22T09:30:00Z"],
+      [AURORAWATCH_CRON, "2026-08-22T09:57:00Z"],
+    ];
+
+    for (const [cron, iso] of runs) {
+      await worker.scheduled(at(cron, iso), broken(), context).catch(() => {});
+    }
+
+    // One at 09:00 from the UK cron and one at 09:30 from SWPC; each names the
+    // manifest step and its own source.
+    expect(pushes.map((push) => push.body)).toEqual([
+      expect.stringContaining("aurorawatch: failed"),
+      expect.stringContaining("swpc: failed"),
+    ]);
   });
 });

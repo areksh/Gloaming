@@ -37,6 +37,36 @@ const SWPC_CRON = "*/5 * * * *";
 const SOURCES = ["manifest", "swpc", "aurorawatch", "celestrak", "comets"];
 
 /**
+ * How often a failure to record is pushed, at most, between the two crons.
+ * Nothing can be stored while the bucket is failing - that is the failure - so
+ * the limit cannot be a latch and is read off the schedule instead.
+ */
+const RECORDING_ALERT_EVERY_MINUTES = 30;
+
+/**
+ * Whether this invocation is the one that reports a failure to record.
+ *
+ * Each cron speaks at its own minute of the hour, half an hour apart: the UK
+ * cron on the hour and the SWPC cron at half past, both minutes on which both
+ * crons fire. So a long R2 outage costs one push every half hour rather than
+ * one every three minutes, and if one cron has also stopped firing the other
+ * still reports hourly.
+ */
+function reportsRecordingFailure(offsetMinutes: number, scheduledTime: number): boolean {
+  const minuteOfHour = Math.floor(scheduledTime / 60_000) % 60;
+  return minuteOfHour === offsetMinutes;
+}
+
+interface SourceRun {
+  source: string;
+  outcome: Outcome;
+  /** What the refresh threw, rethrown by the caller once everything has run. */
+  failure: unknown;
+  /** What recording the outcome threw, if it could not be recorded at all. */
+  recording: unknown;
+}
+
+/**
  * Runs one source's refresh, records the outcome, and alerts on a change of
  * state.
  *
@@ -48,13 +78,18 @@ const SOURCES = ["manifest", "swpc", "aurorawatch", "celestrak", "comets"];
  * the others from running. The caller rethrows at the end, which keeps a failed
  * run showing as a failed invocation in Cloudflare's own metrics rather than
  * being quietly absorbed.
+ *
+ * Recording is guarded too. Every step of it reads or writes the bucket, and
+ * when the bucket is what has failed it used to throw out of the invocation
+ * before anybody was told; ntfy does not depend on R2, so the caller can still
+ * say so.
  */
 async function runSource(
   env: Env,
   deps: Deps,
   source: string,
   refresh: () => Promise<void>,
-): Promise<unknown | undefined> {
+): Promise<SourceRun> {
   let outcome: Outcome;
   let failure: unknown;
 
@@ -69,26 +104,30 @@ async function runSource(
     outcome = { ok: false, error: explainFailure(error) };
   }
 
-  const transition = await recordOutcome(env, source, outcome, deps.now());
+  try {
+    const transition = await recordOutcome(env, source, outcome, deps.now());
 
-  if (transition === "failed" && !outcome.ok) {
-    await notifyMaintainer(env, deps, {
-      title: `Gloaming: ${source} is failing`,
-      body: outcome.error,
-    });
-  } else if (transition === "recovered") {
-    await notifyMaintainer(env, deps, {
-      title: `Gloaming: ${source} recovered`,
-      body: `${source} is publishing again.`,
-    });
+    if (transition === "failed" && !outcome.ok) {
+      await notifyMaintainer(env, deps, {
+        title: `Gloaming: ${source} is failing`,
+        body: outcome.error,
+      });
+    } else if (transition === "recovered") {
+      await notifyMaintainer(env, deps, {
+        title: `Gloaming: ${source} recovered`,
+        body: `${source} is publishing again.`,
+      });
+    }
+
+    // Composed first, then judged: a source that has simply stopped being
+    // attempted is invisible to the outcome above, because there is no outcome.
+    const health = await publishHealth(env, SOURCES, deps.now());
+    await reportStaleness(env, deps, health);
+  } catch (recording) {
+    return { source, outcome, failure, recording };
   }
 
-  // Composed first, then judged: a source that has simply stopped being
-  // attempted is invisible to the outcome above, because there is no outcome.
-  const health = await publishHealth(env, SOURCES, deps.now());
-  await reportStaleness(env, deps, health);
-
-  return failure;
+  return { source, outcome, failure, recording: undefined };
 }
 
 export default {
@@ -101,9 +140,13 @@ export default {
     // apart. Say so before doing any work rather than silently doing nothing.
     const source =
       controller.cron === AURORAWATCH_CRON
-        ? { name: "aurorawatch", refresh: () => refreshUk(env, deps) }
+        ? { name: "aurorawatch", reportsAt: 0, refresh: () => refreshUk(env, deps) }
         : controller.cron === SWPC_CRON
-          ? { name: "swpc", refresh: () => refreshSpaceWeather(env, deps) }
+          ? {
+              name: "swpc",
+              reportsAt: RECORDING_ALERT_EVERY_MINUTES,
+              refresh: () => refreshSpaceWeather(env, deps),
+            }
           : null;
     if (source === null) {
       throw new Error(`No handler for cron schedule "${controller.cron}"`);
@@ -119,11 +162,31 @@ export default {
     // in the same minute, and that is the one time they share, so two that
     // both republish a changed manifest write the same bytes.
     const scheduled = () => new Date(controller.scheduledTime);
-    const failures = [
+    const runs = [
       await runSource(env, deps, "manifest", () => ensureManifest(env, scheduled)),
       await runSource(env, deps, source.name, source.refresh),
-    ].filter((failure) => failure !== undefined);
+    ];
 
+    const unrecorded = runs.filter((run) => run.recording !== undefined);
+    if (
+      unrecorded.length > 0 &&
+      reportsRecordingFailure(source.reportsAt, controller.scheduledTime)
+    ) {
+      await notifyMaintainer(env, deps, {
+        title: "Gloaming: health could not be recorded",
+        body: unrecorded
+          .map(
+            (run) =>
+              `${run.source}: ${run.outcome.ok ? "ran" : `failed (${run.outcome.error})`}, ` +
+              `and recording it failed: ${explainFailure(run.recording)}`,
+          )
+          .join("\n"),
+      });
+    }
+
+    const failures = runs
+      .flatMap((run) => [run.failure, run.recording])
+      .filter((failure) => failure !== undefined);
     if (failures.length > 0) {
       throw failures[0];
     }
