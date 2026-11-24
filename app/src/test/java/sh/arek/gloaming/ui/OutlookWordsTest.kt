@@ -489,12 +489,15 @@ class OutlookWordsTest {
     }
 
     @Test
-    fun `next clear spell tonight, and none to name`() {
-        val tonight = Outlook.Overcast(
-            ClearSpell(at("2026-12-13T22:00:00Z"), at("2026-12-14T01:00:00Z"), underway = false, allNight = false),
+    fun `next clear spell after midnight is named by its day, and none to name`() {
+        // The next clear spell is the night after the one under way, so at one
+        // in the morning under "Overcast all night" it is not "tonight".
+        val small = at("2026-12-14T01:00:00Z")
+        val next = Outlook.Overcast(
+            ClearSpell(at("2026-12-14T21:00:00Z"), at("2026-12-15T01:00:00Z"), underway = false, allNight = false),
             null,
         )
-        assertEquals("Tonight from 22:00 until 01:00", OutlookWords.nextClear(tonight, now))
+        assertEquals("Monday from 21:00 until 01:00", OutlookWords.nextClear(next, small))
         assertNull(OutlookWords.nextClear(Outlook.Overcast(null, null), now))
         assertEquals("The forecast has no clear spell yet.", OutlookWords.follow(report(Outlook.Overcast(null, null)), now))
     }

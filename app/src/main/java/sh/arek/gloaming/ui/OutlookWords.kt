@@ -397,11 +397,16 @@ object OutlookWords {
         return "$day from ${clock(spell.from)}$until"
     }
 
+    /**
+     * Which day the next clear spell is on. It is always the night after the
+     * one under way, so on the same calendar day it is after midnight, where
+     * "tonight" would be the night now overcast: it is named by its weekday,
+     * which is true whenever it is said.
+     */
     private fun day(spell: ClearSpell, nowMillis: Long): String {
         val days = dayNumber(spell.from) - dayNumber(nowMillis)
-        return when {
-            days <= 0 -> "tonight"
-            days == 1L -> "tomorrow"
+        return when (days) {
+            1L -> "tomorrow"
             else -> "on " + SimpleDateFormat("EEEE", Locale.getDefault()).format(Date(spell.from))
         }
     }
