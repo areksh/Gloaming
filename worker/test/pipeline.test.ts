@@ -267,7 +267,7 @@ describe("ensureManifest", () => {
    * back. That only works if this stamps each publication.
    */
   it("stamps the manifest with the time its contents last changed", async () => {
-    const { env: e } = await envWithKey();
+    const { env: e } = await cleanEnvWithKey();
     const at = new Date("2026-08-22T09:00:00Z");
 
     await ensureManifest(e, () => at);
@@ -277,7 +277,7 @@ describe("ensureManifest", () => {
   });
 
   it("advances the stamp when the contents change", async () => {
-    const { env: e } = await envWithKey();
+    const { env: e } = await cleanEnvWithKey();
 
     await ensureManifest(e, () => new Date("2026-08-22T09:00:00Z"));
     await ensureManifest(
@@ -304,6 +304,152 @@ describe("ensureManifest", () => {
 
     const parsed = JSON.parse(await (await e.DATA.get("v1/index.json"))!.text());
     expect(parsed.issued_at).toBe(Math.floor(new Date("2026-08-22T11:00:00Z").getTime() / 1000));
+  });
+
+  /**
+   * A key of its own and nothing yet published. Storage is shared within a
+   * file, so without the clearing a test would start from whatever manifest
+   * the one before it left behind.
+   */
+  async function cleanEnvWithKey() {
+    const made = await envWithKey();
+    await made.env.DATA.delete(["v1/index.json", "v1/index.json.sig"]);
+    return made;
+  }
+
+  /** Whether the published signature verifies over the published body. */
+  async function publishedVerifies(e: Env, publicKey: CryptoKey): Promise<boolean> {
+    const body = await (await e.DATA.get("v1/index.json"))!.arrayBuffer();
+    const signature = await (await e.DATA.get("v1/index.json.sig"))!.arrayBuffer();
+    return crypto.subtle.verify({ name: "Ed25519" }, publicKey, signature, body);
+  }
+
+  /** The same bucket, with something run either side of every PUT. */
+  function wrapPuts(
+    bucket: R2Bucket,
+    before: (key: string) => Promise<void>,
+    after: (key: string) => void,
+  ): R2Bucket {
+    return new Proxy(bucket, {
+      get(target, property) {
+        if (property === "put") {
+          return async (key: string, ...rest: unknown[]) => {
+            await before(key);
+            const written = await (target.put as (...a: unknown[]) => Promise<unknown>).call(
+              target,
+              key,
+              ...rest,
+            );
+            after(key);
+            return written;
+          };
+        }
+        const value = Reflect.get(target, property, target) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  }
+
+  /**
+   * Both crons fire in the same minute and both run this first, so after a
+   * deploy that changes the contents they can both republish. Their PUTs can
+   * interleave - signature A, signature B, body B, body A - which leaves one
+   * run's body beside the other's signature. If the two bodies differ, every
+   * install's verification fails from then on.
+   */
+  it("leaves a body and signature that agree when two crons publish at once", async () => {
+    const { env: e, publicKey } = await cleanEnvWithKey();
+    const SIG = "v1/index.json.sig";
+    const BODY = "v1/index.json";
+
+    let aSigned!: () => void;
+    const aSignedGate = new Promise<void>((resolve) => (aSigned = resolve));
+    let bPublished!: () => void;
+    const bPublishedGate = new Promise<void>((resolve) => (bPublished = resolve));
+
+    const a = {
+      ...e,
+      DATA: wrapPuts(
+        e.DATA,
+        async (key) => (key === BODY ? bPublishedGate : undefined),
+        (key) => key === SIG && aSigned(),
+      ),
+    } as unknown as Env;
+    const b = {
+      ...e,
+      DATA: wrapPuts(
+        e.DATA,
+        async (key) => (key === SIG ? aSignedGate : undefined),
+        (key) => key === BODY && bPublished(),
+      ),
+    } as unknown as Env;
+
+    await Promise.all([
+      ensureManifest(a, () => new Date("2026-08-22T09:00:00.200Z")),
+      ensureManifest(b, () => new Date("2026-08-22T09:00:01.400Z")),
+    ]);
+
+    expect(await publishedVerifies(e, publicKey)).toBe(true);
+  });
+
+  /**
+   * However a mismatch arose, the no-change path is the only thing that runs
+   * afterwards, and it used to compare the body alone - so the mismatch stood,
+   * health said ok, and no install could verify the manifest again.
+   */
+  it("repairs a published signature that does not match the published body", async () => {
+    const { env: e, publicKey } = await cleanEnvWithKey();
+    await ensureManifest(e, () => new Date("2026-08-22T09:00:00Z"));
+    await e.DATA.put("v1/index.json.sig", new Uint8Array(64).fill(7));
+    const body = await (await e.DATA.get("v1/index.json"))!.text();
+
+    await ensureManifest(e, () => new Date("2026-08-22T09:05:00Z"));
+
+    expect(await publishedVerifies(e, publicKey)).toBe(true);
+    // The body is the one already published: only the signature is replaced,
+    // so the stamp does not move and nothing looks like a new manifest.
+    expect(await (await e.DATA.get("v1/index.json"))!.text()).toBe(body);
+  });
+
+  it("restores a missing signature without touching the body", async () => {
+    const { env: e, publicKey } = await cleanEnvWithKey();
+    await ensureManifest(e, () => new Date("2026-08-22T09:00:00Z"));
+    await e.DATA.delete("v1/index.json.sig");
+
+    await ensureManifest(e, () => new Date("2026-08-22T09:05:00Z"));
+
+    expect(await publishedVerifies(e, publicKey)).toBe(true);
+  });
+
+  /** Seconds would let two crons in the same minute stamp differently. */
+  it("stamps to the minute", async () => {
+    const { env: e } = await cleanEnvWithKey();
+
+    await ensureManifest(e, () => new Date("2026-08-22T09:00:59.900Z"));
+
+    const parsed = JSON.parse(await (await e.DATA.get("v1/index.json"))!.text());
+    expect(parsed.issued_at).toBe(Math.floor(new Date("2026-08-22T09:00:00Z").getTime() / 1000));
+  });
+
+  /**
+   * The app refuses a manifest older than the one it holds, so a stamp must
+   * never fall below the one published - not even when contents change twice
+   * inside a minute, or the clock that stamped the last one ran ahead.
+   */
+  it("never stamps a change below the published stamp", async () => {
+    const { env: e } = await cleanEnvWithKey();
+    await ensureManifest(e, () => new Date("2026-08-22T10:00:00Z"));
+
+    await ensureManifest(
+      { ...e, MANIFEST_MESSAGE: "Maintenance tonight" } as unknown as Env,
+      () => new Date("2026-08-22T09:00:00Z"),
+    );
+
+    const parsed = JSON.parse(await (await e.DATA.get("v1/index.json"))!.text());
+    expect(parsed.message).toBe("Maintenance tonight");
+    expect(parsed.issued_at).toBeGreaterThan(
+      Math.floor(new Date("2026-08-22T10:00:00Z").getTime() / 1000),
+    );
   });
 
   it("restores the manifest if it is deleted", async () => {

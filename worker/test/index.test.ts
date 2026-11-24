@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import type { Health } from "../src/health";
 import worker from "../src/index";
+import { toPem } from "../src/manifest";
 
 /**
  * The scheduled handler, as the runtime actually calls it.
@@ -83,6 +84,35 @@ describe("scheduled", () => {
    * survivable for a cycle, because the app keeps polling the endpoints it
    * already has.
    */
+  /**
+   * Both crons fire in the same minute and both may republish a changed
+   * manifest. Stamping from each invocation's own clock let their bodies
+   * differ by a second; the scheduled time is the one thing they share.
+   */
+  it("stamps the manifest from the scheduled time, not the clock", async () => {
+    const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, [
+      "sign",
+      "verify",
+    ])) as CryptoKeyPair;
+    const pkcs8 = new Uint8Array(
+      (await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer,
+    );
+    const keyed = { ...env, ...offline, MANIFEST_SIGNING_KEY: toPem(pkcs8) } as unknown as Env;
+    await keyed.DATA.delete(["v1/index.json", "v1/index.json.sig"]);
+    const scheduledTime = Date.parse("2026-08-22T09:15:00Z");
+
+    await expect(
+      worker.scheduled(
+        { cron: SWPC_CRON, scheduledTime, noRetry: () => {} } as ScheduledController,
+        keyed,
+        context,
+      ),
+    ).rejects.toThrow();
+
+    const manifest = JSON.parse(await (await keyed.DATA.get("v1/index.json"))!.text());
+    expect(manifest.issued_at).toBe(scheduledTime / 1000);
+  });
+
   it("still refreshes the data when the manifest cannot be signed", async () => {
     const broken = { ...env, ...offline, MANIFEST_SIGNING_KEY: "not a pem" } as unknown as Env;
 

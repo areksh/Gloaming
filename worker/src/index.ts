@@ -114,8 +114,13 @@ export default {
     // allowed to fail on its own: the app keeps polling the endpoints it
     // already holds, so an unsigned manifest is survivable for a cycle while a
     // grid nobody refreshed is not.
+    //
+    // Stamped from the scheduled time rather than the clock: both crons fire
+    // in the same minute, and that is the one time they share, so two that
+    // both republish a changed manifest write the same bytes.
+    const scheduled = () => new Date(controller.scheduledTime);
     const failures = [
-      await runSource(env, deps, "manifest", () => ensureManifest(env, deps.now)),
+      await runSource(env, deps, "manifest", () => ensureManifest(env, scheduled)),
       await runSource(env, deps, source.name, source.refresh),
     ].filter((failure) => failure !== undefined);
 

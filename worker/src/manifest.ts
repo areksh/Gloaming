@@ -19,7 +19,8 @@ export interface Manifest {
   schema: number;
   min_supported_version: number;
   /**
-   * Unix seconds at which these contents were first published.
+   * Unix seconds at which these contents were first published, to the minute
+   * of the cron that published them, and always above the stamp before.
    *
    * The app refuses a manifest older than the one it already holds, so an
    * attacker who can answer for the domain cannot replay a correctly signed

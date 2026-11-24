@@ -87,13 +87,38 @@ async function republishStatus(env: Env, now: Date): Promise<void> {
   });
 }
 
+/** Whether two byte sequences are identical. */
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((byte, i) => byte === b[i]);
+}
+
+async function publishSignature(env: Env, signature: Uint8Array): Promise<void> {
+  await publish(env.DATA, MANIFEST_SIG_KEY, signature, {
+    cacheControl: CACHE_CONTROL["index.json"],
+    contentType: "application/octet-stream",
+  });
+}
+
 /**
  * Publishes `index.json` and its detached signature, but only when the contents
- * have actually changed.
+ * have actually changed - and repairs the signature when it no longer matches
+ * the body beside it.
  *
  * Called on every cron rather than on deploy, so a manifest that is deleted or
  * never written comes back within one cycle without anyone intervening.
  * Rewriting it unchanged would reset the object's cache age for no reason.
+ *
+ * **Both crons run this, in the same minute**, every fifteen minutes. After a
+ * deploy that changes the contents both can republish, and their PUTs can
+ * interleave so that one run's body sits beside the other's signature. Two
+ * things make that harmless. The stamp is taken from [now] floored to the
+ * minute, and the crons pass their shared scheduled time, so two writers that
+ * race produce byte-identical bodies - and Ed25519 is deterministic, so
+ * identical signatures too. And the no-change path checks the stored signature
+ * against the stored body rather than trusting it, re-signing when they
+ * disagree, so a mismatch from any cause lasts one cycle rather than for good.
+ * Without that check it lasted for good, `health.json` said ok, and no install
+ * could verify the manifest at all.
  */
 export async function ensureManifest(env: Env, now: () => Date = () => new Date()): Promise<void> {
   const build = (issuedAt: number) =>
@@ -114,28 +139,43 @@ export async function ensureManifest(env: Env, now: () => Date = () => new Date(
   // through JSON.stringify, so the result comes out byte-identical to the
   // unstamped document and the guard would never arm itself.
   const current = await env.DATA.get(MANIFEST_KEY);
-  const published = current === null ? null : (JSON.parse(await current.text()) as Manifest);
+  const publishedBody = current === null ? null : await current.text();
+  const published = publishedBody === null ? null : (JSON.parse(publishedBody) as Manifest);
   const publishedAt = typeof published?.issued_at === "number" ? published.issued_at : null;
+
+  const key = await importSigningKey(env.MANIFEST_SIGNING_KEY);
+
   if (
-    published !== null &&
+    publishedBody !== null &&
     publishedAt !== null &&
-    serialiseManifest(build(publishedAt)) === serialiseManifest(published)
+    serialiseManifest(build(publishedAt)) === publishedBody
   ) {
+    // Unchanged, so the body stays exactly as it is. Re-signing it gives the
+    // one signature that can be right, since Ed25519 is deterministic, and
+    // comparing against that needs no public key here.
+    const expected = await signManifest(key, publishedBody);
+    const stored = await env.DATA.get(MANIFEST_SIG_KEY);
+    const storedSignature = stored === null ? null : new Uint8Array(await stored.arrayBuffer());
+    if (storedSignature === null || !sameBytes(storedSignature, expected)) {
+      await publishSignature(env, expected);
+    }
     return;
   }
 
-  const body = serialiseManifest(build(Math.floor(now().getTime() / 1000)));
-
-  const key = await importSigningKey(env.MANIFEST_SIGNING_KEY);
+  // To the minute, so two crons that both reach here in the same scheduled
+  // minute stamp the same second. Never below what is published: the app
+  // refuses anything older than the copy it holds, and treats an equal stamp
+  // as the same manifest, so a change always moves the stamp forward - even a
+  // second change within one minute, or one after a clock that ran ahead.
+  const minute = Math.floor(now().getTime() / 60_000) * 60;
+  const issuedAt = publishedAt === null ? minute : Math.max(minute, publishedAt + 1);
+  const body = serialiseManifest(build(issuedAt));
   const signature = await signManifest(key, body);
 
   // Signature first: a manifest briefly present without its signature would be
   // rejected by every app that fetched in between, whereas a stale signature
   // simply fails closed against the old body.
-  await publish(env.DATA, MANIFEST_SIG_KEY, signature, {
-    cacheControl: CACHE_CONTROL["index.json"],
-    contentType: "application/octet-stream",
-  });
+  await publishSignature(env, signature);
   await publish(env.DATA, MANIFEST_KEY, body, {
     cacheControl: CACHE_CONTROL["index.json"],
     contentType: "application/json",
