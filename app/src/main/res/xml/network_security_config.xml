@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  No cleartext, from anywhere. Android 9 refuses it by default, but 7.0 to 8.1
+  still allow it, and every endpoint after the manifest's own is named by the
+  manifest. The fetcher refuses anything but https as well; this is the same
+  rule held by the platform, so a request that does not go through the fetcher
+  is held to it too.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

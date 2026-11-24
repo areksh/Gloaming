@@ -4,6 +4,7 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -53,13 +54,25 @@ suspend fun HttpFetcher.getBytes(url: String): ByteArray =
  *
  * The User-Agent names the app, which AuroraWatch UK's terms require and which
  * is good manners towards every other source.
+ *
+ * Only https is fetched. [cleartextAllowed] exists for the tests, whose local
+ * server speaks plain http; nothing in the app sets it, and it is a constructor
+ * argument rather than an exception for loopback so that no address at all is
+ * fetched in the clear in a build that ships.
  */
 class OkHttpFetcher(
     private val client: OkHttpClient = defaultClient(),
     private val userAgent: String = DEFAULT_USER_AGENT,
+    private val cleartextAllowed: Boolean = false,
 ) : HttpFetcher {
 
     override suspend fun get(url: String, etag: String?): HttpResult = withContext(Dispatchers.IO) {
+        // Every endpoint but the manifest's own comes from the manifest, and
+        // Android before 9 allows cleartext, so the scheme is checked here,
+        // where every fetch passes, rather than trusted.
+        if (!cleartextAllowed && url.toHttpUrlOrNull()?.isHttps != true) {
+            throw IOException("GET $url refused: not https")
+        }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", userAgent)
@@ -131,10 +144,15 @@ class OkHttpFetcher(
          * The poll that would hang is a background one holding a wake lock with
          * a timeout of its own, and losing that wake outright is worse than
          * failing and retrying at the next.
+         *
+         * Redirects from https to http are not followed: OkHttp does follow
+         * them by default, which would undo the scheme check in [get] one hop
+         * later.
          */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .callTimeout(CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .followSslRedirects(false)
             .build()
 
         /** Comfortably inside the receiver's own poll timeout. */

@@ -7,6 +7,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -26,7 +27,13 @@ import org.junit.Test
 class OkHttpFetcherTest {
 
     private lateinit var server: MockWebServer
-    private val fetcher = OkHttpFetcher()
+
+    /**
+     * MockWebServer speaks plain http, which the app refuses; this one fetcher
+     * is given leave to use it so the rest of the contract can be tested. The
+     * default, which is what the app builds, is checked on its own below.
+     */
+    private val fetcher = OkHttpFetcher(cleartextAllowed = true)
 
     @Before
     fun startServer() {
@@ -221,5 +228,27 @@ class OkHttpFetcherTest {
             "no call timeout is set",
             OkHttpFetcher.defaultClient().callTimeoutMillis > 0,
         )
+    }
+
+    /**
+     * Every endpoint after the manifest's own comes from the manifest, and
+     * Android 7.0 to 8.1 still allow cleartext. An http URL would carry the
+     * position to Open-Meteo, or a document the app decides on, past anyone
+     * on the path.
+     */
+    @Test
+    fun `refuses a URL that is not https, before anything is sent`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("x"))
+
+        val error = runCatching { OkHttpFetcher().get(url()) }.exceptionOrNull()
+
+        assertTrue("expected an IOException, got $error", error is IOException)
+        assertEquals(0, server.requestCount)
+    }
+
+    /** An https endpoint answering with a redirect to http is not followed down. */
+    @Test
+    fun `does not follow a redirect from https to http`() {
+        assertFalse(OkHttpFetcher.defaultClient().followSslRedirects)
     }
 }
