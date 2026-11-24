@@ -174,6 +174,31 @@ class TonightSectionsTest {
         assertTrue(first.note!!, first.note!!.contains("Dark from 18:35 until 05:25."))
     }
 
+    /**
+     * With no forecast for tonight there is no gap to speak of either way:
+     * "no gap in the cloud forecast" under "cannot say, no recent forecast"
+     * is a forecast the app does not have.
+     */
+    @Test
+    fun `the night says nothing of a gap in the cloud with no forecast held`() {
+        val noForecast = OutlookReport(Outlook.CannotTell(forecastHeld = false, elementsStale = false), emptyList(), null, 50, Compass.North)
+        val bare = list().copy(cloud = null, clearSpell = null)
+
+        val note = TonightSections.everything(bare, timeline(listOf(sunsetRow)), noForecast, sunset, tolerance = 50).first().note!!
+
+        assertTrue(note, "cloud" !in note)
+    }
+
+    @Test
+    fun `the night says there is no gap where a forecast is held and has none`() {
+        val bare = list().copy(cloud = null, clearSpell = null)
+        val held = report.copy(outlook = Outlook.Overcast(null, null))
+
+        val note = TonightSections.everything(bare, timeline(listOf(sunsetRow)), held, sunset, tolerance = 50).first().note!!
+
+        assertTrue(note, note.endsWith("No gap in the cloud forecast tonight, at 50% or under."))
+    }
+
     @Test
     fun `a midsummer night says it never gets fully dark`() {
         val bright = list().copy(darkestFrom = null, darkestUntil = null)

@@ -720,6 +720,18 @@ class OutlookTest {
         )
     }
 
+    /** So nothing under the headline speaks of a forecast it is conditional for want of. */
+    @Test
+    fun `the report says whether a forecast for tonight is held`() {
+        val offline = Outlooks.of(
+            tonight(clearSpell = null),
+            input(hourly = emptyList(), auroraProbability = 10, auroraAgeMillis = 20 * HOUR),
+        )
+        val ignored = Outlooks.of(tonight(), input(settings = settings.copy(cloudGateEnabled = false)))
+
+        assertEquals(false to true, offline.forecastHeld to ignored.forecastHeld)
+    }
+
     @Test
     fun `clear and quiet suggests a constellation to learn`() {
         val report = Outlooks.of(

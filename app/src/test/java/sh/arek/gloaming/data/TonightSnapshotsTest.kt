@@ -9,6 +9,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import sh.arek.gloaming.domain.Outlook
+import sh.arek.gloaming.domain.OutlookReport
 import sh.arek.gloaming.scenarios.Scenarios
 import sh.arek.gloaming.ui.NightTimeline
 
@@ -49,6 +51,27 @@ class TonightSnapshotsTest {
         store().write(written)
 
         assertEquals(written, store().read())
+    }
+
+    /**
+     * A night saved before the outlook said whether a forecast was held still
+     * opens: as held, unless its outlook was that there was none.
+     */
+    @Test
+    fun `an outlook written without whether a forecast was held still decodes`() {
+        val written = snapshot()
+        fun old(outlook: Outlook): OutlookReport? {
+            store().write(written.copy(outlook = written.outlook!!.copy(outlook = outlook, forecastHeld = false)))
+            // Left out by the encoder already where it is the default.
+            file().writeText(file().readText().replace(",\"forecastHeld\":false}", "}"))
+            return store().read()?.outlook
+        }
+
+        assertEquals(
+            true to false,
+            old(Outlook.Quiet(0L, null, conditional = true))?.forecastHeld to
+                old(Outlook.CannotTell(forecastHeld = false, elementsStale = false))?.forecastHeld,
+        )
     }
 
     @Test

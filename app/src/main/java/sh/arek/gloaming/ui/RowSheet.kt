@@ -22,6 +22,7 @@ import kotlin.math.roundToInt
 import sh.arek.gloaming.astronomy.EventKind
 import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
+import sh.arek.gloaming.domain.OutlookReport
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.ui.theme.LocalPalette
 
@@ -132,7 +133,7 @@ fun SubjectSheet(
             val tonight = state.tonight
             when (subject) {
                 RowSubject.Twilight -> tonight?.let { DarknessLines(it) }
-                RowSubject.Clear -> tonight?.let { Cloud(it, state.settings.cloudTolerance) }
+                RowSubject.Clear -> tonight?.let { Cloud(it, state.settings.cloudTolerance, state.outlook) }
                 RowSubject.Moon -> tonight?.moon?.let { moon ->
                     Said(
                         "${describeMoonPhase(moon.phaseDegrees, moon.illumination)}, " +
@@ -201,10 +202,15 @@ internal fun describeDarkness(list: TonightList): List<String> = listOf(
     },
 )
 
-/** The cloud now and the gap in it, in words, for a sheet and for "The night" alike. */
-internal fun describeCloudTonight(list: TonightList, tolerance: Int): List<String> = listOfNotNull(
+/**
+ * The cloud now and the gap in it, in words, for a sheet and for "The night"
+ * alike. The gap only where [report] holds a forecast for tonight: without
+ * one, no clear spell is not knowing rather than there being none, and the
+ * headline above is already saying it cannot tell.
+ */
+internal fun describeCloudTonight(list: TonightList, tolerance: Int, report: OutlookReport?): List<String> = listOfNotNull(
     list.cloud?.let { describeCloud(it, overhead = true).replaceFirstChar { c -> c.uppercase() } + "." },
-    list.darkFrom?.let { describeClearSpell(list.clearSpell, tolerance) },
+    list.darkFrom?.takeIf { report?.forecastHeld == true }?.let { describeClearSpell(list.clearSpell, tolerance) },
 )
 
 /**
@@ -212,8 +218,8 @@ internal fun describeCloudTonight(list: TonightList, tolerance: Int): List<Strin
  * a night that is overcast until midnight and then clear for three hours.
  */
 @Composable
-private fun Cloud(list: TonightList, tolerance: Int) {
-    describeCloudTonight(list, tolerance).forEach { Said(it) }
+private fun Cloud(list: TonightList, tolerance: Int, report: OutlookReport?) {
+    describeCloudTonight(list, tolerance, report).forEach { Said(it) }
 }
 
 @Composable

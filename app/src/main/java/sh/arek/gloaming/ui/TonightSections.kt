@@ -72,7 +72,7 @@ object TonightSections {
         // every comet to be without one; a picked one is the short list's.
         val picked = shown?.rows.orEmpty().mapNotNull { (it.subject as? RowSubject.Event)?.event }.toSet()
         val rest = list.copy(comets = list.comets.filter { it !in picked })
-        return listOfNotNull(timeline?.let { theNight(list, it, tolerance) }) +
+        return listOfNotNull(timeline?.let { theNight(list, it, tolerance, report) }) +
             TonightLists.alsoUp(rest, shown, report, nowMillis)
     }
 
@@ -83,7 +83,7 @@ object TonightSections {
      * the twilight and clear rows' sheets used to say. Picked rows are the
      * short list's; the moon's rising and setting are said by "The moon" entry.
      */
-    private fun theNight(list: TonightList, timeline: Timeline, tolerance: Int): ListEntry {
+    private fun theNight(list: TonightList, timeline: Timeline, tolerance: Int, report: OutlookReport?): ListEntry {
         val moments = timeline.rows.filter { row ->
             row.pick == null && when (row.subject) {
                 RowSubject.Twilight, RowSubject.Clear -> true
@@ -91,7 +91,7 @@ object TonightSections {
                 else -> false
             }
         }
-        val said = (describeDarkness(list) + describeCloudTonight(list, tolerance)).joinToString(" ")
+        val said = (describeDarkness(list) + describeCloudTonight(list, tolerance, report)).joinToString(" ")
         if (moments.isEmpty()) return ListEntry(NIGHT_TITLE, said)
         return ListEntry(NIGHT_TITLE, moments.sortedBy { it.atMillis }.joinToString(" · ") { "${it.time} ${it.title}" }, note = said)
     }

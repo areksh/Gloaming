@@ -176,6 +176,11 @@ sealed interface Outlook {
  * so the wording never quotes a figure from hours ago as if it were now.
  * [poleward] is the way to the observer's nearer pole, where the aurora and
  * noctilucent clouds are looked for; north where there is no position.
+ *
+ * [forecastHeld] is whether a forecast says anything about what is left of
+ * tonight's darkness, whatever the cloud setting: without one, a missing gap
+ * in the cloud is not known, and is not to be said as "no gap". A report
+ * saved before it was kept takes it from a [Outlook.CannotTell], else as held.
  */
 @Serializable
 data class OutlookReport(
@@ -184,6 +189,7 @@ data class OutlookReport(
     val auroraProbability: Int?,
     val threshold: Int,
     val poleward: Compass,
+    val forecastHeld: Boolean = (outlook as? Outlook.CannotTell)?.forecastHeld ?: true,
 )
 
 /**
@@ -293,12 +299,18 @@ object Outlooks {
         val auroraFresh = input.auroraProbability != null &&
             readingAge != null && readingAge < AURORA_READING_MAX_AGE_MILLIS
 
+        // A forecast that ends before dusk, or starts tomorrow, is not one
+        // held for tonight: judged by it, every hour of tonight is missing and
+        // the night would read as overcast.
+        val forecastHeld = coversTonight(list, input)
+
         fun report(outlook: Outlook, excluded: List<Excluded>) = OutlookReport(
             outlook = outlook,
             excluded = excluded,
             auroraProbability = input.auroraProbability.takeIf { auroraFresh },
             threshold = settings.threshold,
             poleward = settings.latitude?.let(Compass::polewardOf) ?: Compass.North,
+            forecastHeld = forecastHeld,
         )
 
         if (settings.latitude == null || settings.longitude == null) {
@@ -309,10 +321,6 @@ object Outlooks {
         // something about tonight. Missing either, nothing can be called clear
         // and every sentence is conditional - including the clear spell Tonight
         // may have found in a forecast the user has asked not to be judged by.
-        // A forecast that ends before dusk, or starts tomorrow, is not one:
-        // judged by it, every hour of tonight is missing and the night would
-        // read as overcast.
-        val forecastHeld = coversTonight(list, input)
         val cloudGate = settings.cloudGateEnabled && forecastHeld
         // Unknown age is treated as old: a pass time is only as good as the
         // elements it came from, and nothing says these are recent.

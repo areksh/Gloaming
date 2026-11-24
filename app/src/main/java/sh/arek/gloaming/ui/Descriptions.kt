@@ -313,9 +313,9 @@ private const val THIN_PERCENT = 25
 /**
  * The gap in the cloud, as something to plan around.
  *
- * Null when there is no forecast to speak from, which is a different thing from
- * a forecast with no gap in it - the caller says nothing in the first case and
- * "no clear spell tonight" in the second.
+ * [spell] is null both where the forecast has no gap and where there is no
+ * forecast to speak from, which are different things: this says "no gap" for
+ * the first, and the caller must not call it at all for the second.
  */
 internal fun describeClearSpell(spell: ClearSpell?, tolerance: Int): String = when {
     spell == null -> "No gap in the cloud forecast tonight, at $tolerance% or under."
