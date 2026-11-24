@@ -153,7 +153,18 @@ class EventPoller(
         val events = calendar.events(latitude, longitude, at) { now() >= buildBy } +
             listOfNotNull(Noctilucent.event(latitude, longitude, at)) +
             byComet.values
-        val pending = EventPlanner.due(events, at, user, held)
+
+        // What has been said, less anything said about a comet that has since
+        // had its goodbye - which is this check's own goodbyes too, further
+        // down. Let go before deciding, so a comet that is back in the
+        // calendar is one this check can speak about.
+        val known = held.copy(
+            announcedEvents = EventPlanner.releaseComets(
+                held.announcedEvents,
+                followed = byComet.filterKeys { it in held.announcedComets }.values,
+            ),
+        )
+        val pending = EventPlanner.due(events, at, user, known)
 
         // The forecast is only worth a radio wake when something is about to be
         // announced for tonight, which is the same reason the other two pollers
@@ -169,7 +180,7 @@ class EventPoller(
             events = events,
             now = at,
             settings = user,
-            state = held,
+            state = known,
             localMinuteOfDay = localMinuteOfDay(at),
             cloud = cloud,
         )
@@ -178,8 +189,8 @@ class EventPoller(
         announced?.let { notifier.notifyEvent(it.event, it.phase) }
 
         val told = announced
-            ?.let { held.announcedEvents + EventPlanner.key(it.event, it.phase) }
-            ?: held.announcedEvents
+            ?.let { known.announcedEvents + EventPlanner.key(it.event, it.phase) }
+            ?: known.announcedEvents
 
         val remembered = EventPlanner.prune(told, at)
         val comets = closeOffFadedComets(held, byComet, announced)
@@ -225,7 +236,9 @@ class EventPoller(
      * dropping out of the published document, and both mean the same thing to
      * somebody who was told to look for it. Exactly one notice each way: the
      * name is forgotten as the notice goes out, so a comet cannot say goodbye
-     * twice, and a comet that brightens again is announced again from scratch.
+     * twice, and a comet that brightens again is announced again from scratch -
+     * which needs what was said about it forgotten too, and that is
+     * [EventPlanner.releaseComets], applied before this check decided anything.
      */
     private fun closeOffFadedComets(
         held: sh.arek.gloaming.data.AlertState,

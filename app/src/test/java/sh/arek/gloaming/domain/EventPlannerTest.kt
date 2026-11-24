@@ -670,6 +670,31 @@ class EventPlannerTest {
     )
 
     /**
+     * What was said about a comet is remembered while the comet is followed and
+     * let go with it, so that one which fades and comes back is new again.
+     * Nothing else in the record is touched, and nor is a comet still followed.
+     */
+    @Test
+    fun `lets go of what was said about a comet no longer followed`() {
+        val followed = cometEvent(1_700_000_000_000, title = "Comet 12P/Pons-Brooks")
+        val faded = cometEvent(1_700_000_000_000)
+        val eclipseKey = EventPlanner.key(eclipse(), EventPlanner.Phase.HeadsUp)
+        val keys = setOf(
+            EventPlanner.key(followed, EventPlanner.Phase.HeadsUp),
+            EventPlanner.key(faded, EventPlanner.Phase.HeadsUp),
+            EventPlanner.key(faded, EventPlanner.Phase.Tonight),
+            eclipseKey,
+        )
+
+        val kept = EventPlanner.releaseComets(keys, followed = listOf(followed))
+
+        assertEquals(
+            setOf(EventPlanner.key(followed, EventPlanner.Phase.HeadsUp), eclipseKey),
+            kept,
+        )
+    }
+
+    /**
      * Every other event has a moment fixed by orbital mechanics; a comet's is
      * invented by the calendar - the best night from now - and so moves every
      * time the calendar is recomputed. Keyed on time, a star would be lost

@@ -437,12 +437,35 @@ object EventPlanner {
         // A comet's key carries its name where everything else carries a time,
         // so there is no age to compare and dropping it would be wrong twice
         // over: the star would vanish, and the comet would be announced again
-        // on the very next wake. Comets are kept until they fade, which the
-        // poller handles separately through the announced-comets record.
+        // on the very next wake. Comets are kept until they fade, which is
+        // [releaseComets] and not a matter of age at all.
         if (key.startsWith(COMET_PREFIX)) return@filterTo true
 
         val at = key.split("|").getOrNull(1)?.toLongOrNull() ?: return@filterTo false
         now - at <= REMEMBER_FOR_MILLIS
+    }
+
+    /**
+     * The announced record, without what was said about any comet the app is
+     * no longer following.
+     *
+     * A comet's notices are remembered for exactly as long as the comet is
+     * followed - from the first announcement until the notice that it has
+     * faded - and no longer. That notice ends "unless it brightens again", and
+     * a record kept past it made the promise false: a comet fades the moment
+     * its last measurement grows old, comes back with the next one, and was
+     * then passed over as already told for good.
+     *
+     * A record with nobody following it is also what a phone was left holding
+     * by every fade before this existed, so the first check after an update
+     * lets those go as well.
+     *
+     * @param followed the calendar entries of the comets still followed: spoken
+     *   about, not since said to have faded, and still in the calendar.
+     */
+    fun releaseComets(keys: Set<String>, followed: Collection<SkyEvent>): Set<String> {
+        val kept = followed.flatMapTo(mutableSetOf()) { event -> Phase.entries.map { key(event, it) } }
+        return keys.filterTo(mutableSetOf()) { !it.startsWith(COMET_PREFIX) || it in kept }
     }
 
     private val COMET_PREFIX = "${EventKind.Comet}|"

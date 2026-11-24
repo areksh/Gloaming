@@ -388,6 +388,83 @@ class EventPollerTest {
         assertEquals(setOf("C/1995 O1 (Hale-Bopp)"), state.value.announcedComets)
     }
 
+    private val haleBopp = "C/1995 O1 (Hale-Bopp)"
+    private val haleBoppKeys = EventPlanner.Phase.entries.map { "Comet|Comet $haleBopp|$it" }.toSet()
+
+    /** Starred, so that an unmeasured comet - marginal - is one the app speaks about. */
+    private val watchingHaleBopp = located.copy(
+        cloudGateEnabled = false,
+        starredEvents = setOf("Comet|Comet $haleBopp"),
+    )
+
+    /**
+     * The fade notice says "this is the last you will hear of it unless it
+     * brightens again", and the second half was not true. What had been said
+     * about a comet was remembered for ever, so one that came back - a fade is
+     * no more than its last measurement growing old, and the next measurement
+     * undoes it - was passed over as already told, permanently.
+     *
+     * This is the state a phone is left in by that: the comet's notices on
+     * record, and the comet itself no longer followed because its goodbye has
+     * been said.
+     */
+    @Test
+    fun `announces a comet again once it comes back from having faded`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val state = State(AlertState(announcedEvents = haleBoppKeys))
+        val notifier = Notifier()
+
+        val result = poller(
+            settings, state, notifier, at("1997-03-20T20:00:00Z"),
+            events = emptyList(),
+            cometBody = cometBody(),
+        ).poll()
+
+        assertTrue(result.decision.toString(), result.decision is EventPlanner.Decision.Announce)
+        assertEquals(1, notifier.told.size)
+        assertEquals(setOf(haleBopp), state.value.announcedComets)
+    }
+
+    /** The other half of the same thing: while it is followed, once is enough. */
+    @Test
+    fun `does not announce a comet again while it is still being followed`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val state = State(
+            AlertState(announcedEvents = haleBoppKeys, announcedComets = setOf(haleBopp)),
+        )
+        val notifier = Notifier()
+
+        val result = poller(
+            settings, state, notifier, at("1997-03-20T20:00:00Z"),
+            events = emptyList(),
+            cometBody = cometBody(),
+        ).poll()
+
+        assertTrue(result.decision.toString(), result.decision !is EventPlanner.Decision.Announce)
+        assertTrue(notifier.told.isEmpty())
+        assertEquals(haleBoppKeys, state.value.announcedEvents)
+    }
+
+    /** Saying goodbye is what lets go of the record, there and then. */
+    @Test
+    fun `forgets what it said about a comet as it says the comet has faded`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val eclipseKey = "SolarEclipse|${eclipse.at}|HeadsUp"
+        val state = State(
+            AlertState(
+                announcedEvents = haleBoppKeys + eclipseKey,
+                announcedComets = setOf(haleBopp),
+            ),
+        )
+        val notifier = Notifier()
+
+        // Two days before the eclipse, so its own record is recent enough to keep.
+        poller(settings, state, notifier, at("2027-07-31T09:00:00Z"), events = emptyList()).poll()
+
+        assertEquals(listOf(haleBopp), notifier.faded)
+        assertEquals(setOf(eclipseKey), state.value.announcedEvents)
+    }
+
     /**
      * A comet that was never announced is never eulogised either. Otherwise
      * every install would be told of the passing of comets it had never heard
