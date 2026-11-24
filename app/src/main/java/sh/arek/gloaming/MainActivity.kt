@@ -193,8 +193,9 @@ class MainActivity : ComponentActivity() {
      * [takeFindTarget] does for Find, so a rotation does not reopen it.
      */
     private fun takeShowSubject(intent: Intent) {
-        val extra = intent.getStringExtra(ShowIt.EXTRA_SHOW_SUBJECT) ?: return
-        intent.removeExtra(ShowIt.EXTRA_SHOW_SUBJECT)
+        val extra = extraOrNull {
+            intent.getStringExtra(ShowIt.EXTRA_SHOW_SUBJECT)?.also { intent.removeExtra(ShowIt.EXTRA_SHOW_SUBJECT) }
+        } ?: return
         pendingShow = showSubjectFrom(
             extra,
             setupDone = Graph.settings(this).read().setupDone,
@@ -208,8 +209,9 @@ class MainActivity : ComponentActivity() {
      * which hands the same intent back, does not aim Find a second time.
      */
     private fun takeFindTarget(intent: Intent) {
-        val extra = intent.getStringExtra(FindIt.EXTRA_FIND_TARGET) ?: return
-        intent.removeExtra(FindIt.EXTRA_FIND_TARGET)
+        val extra = extraOrNull {
+            intent.getStringExtra(FindIt.EXTRA_FIND_TARGET)?.also { intent.removeExtra(FindIt.EXTRA_FIND_TARGET) }
+        } ?: return
         pendingFind = findTargetFrom(
             extra,
             setupDone = Graph.settings(this).read().setupDone,
