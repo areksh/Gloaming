@@ -66,6 +66,7 @@ import sh.arek.gloaming.data.QuietHours
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.Verdict
 import sh.arek.gloaming.data.isDue
+import sh.arek.gloaming.domain.AlertStateChange
 import sh.arek.gloaming.domain.CadenceAnswer
 import sh.arek.gloaming.domain.CadencePick
 import sh.arek.gloaming.domain.CadenceRequest
@@ -701,11 +702,7 @@ private fun GloamingApp(
                 if (record.rows != held.syncedEvents || record.destination != held.syncedDestination) {
                     // Through the state the screen holds, so the next sync in
                     // this composition sees what this one wrote.
-                    alertState = store.read().copy(
-                        syncedEvents = record.rows,
-                        syncedDestination = record.destination,
-                    )
-                    store.write(alertState)
+                    alertState = store.update(AlertStateChange.synced(held.syncedEvents, record))
                 }
                 calendarName = writer.destinationName(user.calendarSync)
             }
@@ -1470,8 +1467,8 @@ private fun GloamingApp(
                             // Cleared here as well as in the receiver, so the card
                             // and the notification cannot both collect an answer
                             // about the same night.
-                            alertState = store.read().copy(pendingVerdict = null)
-                            store.write(alertState)
+                            alertState =
+                                store.update(AlertStateChange.verdictGiven(conditions.atMillis))
                             scope.launch {
                                 snackbar.showSnackbar(
                                     "Noted. Gloaming uses this to work out where your alert " +

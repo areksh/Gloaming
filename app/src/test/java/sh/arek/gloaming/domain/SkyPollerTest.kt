@@ -92,7 +92,8 @@ class SkyPollerTest {
 
     private class State(var value: AlertState = AlertState()) : AlertStateStore {
         override fun read() = value
-        override fun write(state: AlertState) { value = state }
+        override fun update(change: (AlertState) -> AlertState): AlertState =
+            change(value).also { value = it }
     }
 
     private class Notifier : AuroraNotifier {
@@ -186,6 +187,7 @@ class SkyPollerTest {
         statusBody: String = this.statusBody,
         gridCell: Pair<Int, Int> = 56 to 357,
         cache: Cache = Cache(),
+        now: () -> Long = { nowMillis },
     ): SkyPoller {
         val http = Fetcher(
             mapOf(
@@ -203,7 +205,7 @@ class SkyPollerTest {
             settings = settings,
             state = state,
             notifier = notifier,
-            now = { nowMillis },
+            now = now,
             // The ephemeris and the device's time zone are boundaries, and both
             // are exercised for real elsewhere. Pinning them here keeps every
             // assertion about the decision rather than about the date the suite
@@ -331,6 +333,34 @@ class SkyPollerTest {
 
         assertEquals(PollOutcome.Quiet(70, AlertDecision.NotReArmed), second)
         assertEquals(1, notifier.notified.size)
+    }
+
+    /**
+     * The poll reads the state when it starts and records what it found when
+     * it ends, with every fetch in between - and the pass and calendar checks,
+     * the live trackers and the notification buttons all write to the same
+     * state meanwhile. Recording a changed copy of what was read at the start
+     * put all of their fields back as they were: a pass forgotten as soon as
+     * it was announced, and announced again.
+     *
+     * The clock stands in for the other writer here, because it is read after
+     * the state is and before anything is recorded.
+     */
+    @Test
+    fun `leaves alone what another writer changed while it was polling`() = runTest {
+        val state = State()
+        val elsewhere = {
+            state.value = state.value.copy(lastPassPeakAt = 42L, nextPassCheckAt = 43L)
+            nowMillis
+        }
+
+        poller(70, settingsAt(), state, Notifier(), now = elsewhere).poll()
+
+        assertEquals(42L, state.value.lastPassPeakAt)
+        assertEquals(43L, state.value.nextPassCheckAt)
+        // And its own fields are still recorded.
+        assertFalse(state.value.armed)
+        assertEquals(nowMillis, state.value.lastAlertAt)
     }
 
     @Test

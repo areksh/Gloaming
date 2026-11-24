@@ -28,6 +28,7 @@ import sh.arek.gloaming.notify.ShowIt
 import sh.arek.gloaming.domain.SubjectRef
 import sh.arek.gloaming.R
 import sh.arek.gloaming.data.UserSettings
+import sh.arek.gloaming.domain.AlertStateChange
 import sh.arek.gloaming.domain.PassPlanner
 import sh.arek.gloaming.satellites.LivePass
 import sh.arek.gloaming.satellites.LiveTracker
@@ -281,17 +282,7 @@ class PassService : Service() {
      */
     private fun clearRequest() {
         runCatching {
-            val store = Graph.alertState(applicationContext)
-            val held = store.read()
-            if (held.followingCatalogue != null || held.followingPeakAt != null) {
-                store.write(
-                    held.copy(
-                        followingCatalogue = null,
-                        followingPeakAt = null,
-                        followingRisesAt = null,
-                    ),
-                )
-            }
+            Graph.alertState(applicationContext).update(AlertStateChange.notFollowing)
         }
     }
 

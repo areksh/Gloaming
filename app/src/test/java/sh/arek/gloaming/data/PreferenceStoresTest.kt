@@ -345,7 +345,7 @@ class PreferenceStoresTest {
         val store = PreferencesAlertStateStore(FakeSharedPreferences())
         val state = everyAlertFieldChanged()
 
-        store.write(state)
+        store.update { state }
 
         assertEquals(state, store.read())
     }
@@ -367,6 +367,64 @@ class PreferenceStoresTest {
             emptyList<String>(),
             untouched,
         )
+    }
+
+    // --- one state, many writers ---
+
+    /**
+     * The change is made to what is stored at that moment, whoever stored it
+     * and through whichever instance - every caller builds a store of its own
+     * over the same preferences.
+     */
+    @Test
+    fun `an update builds on what another store instance has just written`() {
+        val prefs = FakeSharedPreferences()
+        val poller = PreferencesAlertStateStore(prefs)
+        val receiver = PreferencesAlertStateStore(prefs)
+        poller.update { everyAlertFieldChanged() }
+
+        val stored = receiver.update { it.copy(followingCatalogue = 20580) }
+
+        assertEquals(everyAlertFieldChanged().copy(followingCatalogue = 20580), stored)
+        assertEquals(stored, poller.read())
+    }
+
+    /**
+     * Two writers at once, each changing a field of its own a thousand times.
+     * Read-then-write without a lock loses one side's change whenever the two
+     * interleave, which is what left a pass announced twice; under the lock
+     * every one of the two thousand lands.
+     */
+    @Test
+    fun `updates from two threads at once lose nothing`() {
+        val prefs = FakeSharedPreferences()
+        val rounds = 1_000
+        val start = java.util.concurrent.CountDownLatch(1)
+        val aurora = Thread {
+            start.await()
+            repeat(rounds) {
+                PreferencesAlertStateStore(prefs).update {
+                    it.copy(lastAlertProbability = (it.lastAlertProbability ?: 0) + 1)
+                }
+            }
+        }
+        val passes = Thread {
+            start.await()
+            repeat(rounds) {
+                PreferencesAlertStateStore(prefs).update {
+                    it.copy(lastPassCatalogue = (it.lastPassCatalogue ?: 0) + 1)
+                }
+            }
+        }
+        aurora.start()
+        passes.start()
+        start.countDown()
+        aurora.join()
+        passes.join()
+
+        val state = PreferencesAlertStateStore(prefs).read()
+        assertEquals(rounds, state.lastAlertProbability)
+        assertEquals(rounds, state.lastPassCatalogue)
     }
 
     @Test
@@ -412,7 +470,7 @@ class PreferenceStoresTest {
         val state = PreferencesAlertStateStore(prefs)
 
         settings.write(everySettingChanged())
-        state.write(everyAlertFieldChanged())
+        state.update { everyAlertFieldChanged() }
 
         settings.clear()
 

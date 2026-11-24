@@ -188,49 +188,65 @@ class EventPoller(
         val announced = decision as? EventPlanner.Decision.Announce
         announced?.let { notifier.notifyEvent(it.event, it.phase) }
 
-        val told = announced
-            ?.let { known.announcedEvents + EventPlanner.key(it.event, it.phase) }
-            ?: known.announcedEvents
+        val said = announced?.let { EventPlanner.key(it.event, it.phase) }
+        val spokenAbout = announced
+            ?.let { decision -> byComet.entries.firstOrNull { it.value === decision.event }?.key }
 
-        val remembered = EventPlanner.prune(told, at)
-        val comets = closeOffFadedComets(held, byComet, announced)
+        sayGoodbyeToFadedComets(held, byComet)
         val wake = EventPlanner.nextWake(
             decision,
             events,
             at,
             user,
-            held.copy(announcedEvents = remembered),
+            known.copy(
+                announcedEvents = EventPlanner.prune(known.announcedEvents + listOfNotNull(said), at),
+            ),
             cloud,
         )
 
         // After the announcement rather than before it: the calendar is a
         // convenience and the notification is the thing the app is for, so a
         // provider that hangs must not be able to delay one.
-        val synced = CalendarSyncer.sync(
+        //
+        // From the record as it stands now rather than as it was read before
+        // the calendar was built, which is long enough ago for the screen to
+        // have synced a star of its own in between.
+        val recorded = state.read()
+        val syncedBefore = recorded.syncedEvents
+        val syncedTo = recorded.syncedDestination
+        val syncedAfter = CalendarSyncer.sync(
             writer = calendarWriter,
             destination = user.calendarSync,
             starred = user.starredEvents,
             events = events,
-            synced = held.syncedEvents,
-            syncedTo = held.syncedDestination,
+            synced = syncedBefore,
+            syncedTo = syncedTo,
         )
 
-        state.write(
-            held.copy(
-                announcedEvents = remembered,
-                announcedComets = comets,
-                nextEventCheckAt = wake,
-                eventCheckFingerprint = inputs,
-                syncedEvents = synced.rows,
-                syncedDestination = synced.destination,
-            ),
-        )
+        // On the state as it stands now, not on the copy read before the year
+        // was worked out: everything else that writes here has had those
+        // seconds to do it in, and only the fields below are this poller's.
+        // See AlertStateStore.update.
+        state.update { current ->
+            // A comet's notices are kept while it is followed, and no longer:
+            // the same rule as above, applied to what is on record now.
+            val followed = byComet.filterKeys { it in current.announcedComets }.values
+            val stillSaid = EventPlanner.releaseComets(current.announcedEvents, followed)
+            AlertStateChange.synced(syncedBefore, syncedAfter)(
+                current.copy(
+                    announcedEvents = EventPlanner.prune(stillSaid + listOfNotNull(said), at),
+                    announcedComets = (current.announcedComets intersect byComet.keys) +
+                        listOfNotNull(spokenAbout),
+                    nextEventCheckAt = wake,
+                    eventCheckFingerprint = inputs,
+                ),
+            )
+        }
         return EventPollResult(decision, wake)
     }
 
     /**
-     * Says goodbye to any comet that has stopped being worth going out for, and
-     * remembers any newly spoken about.
+     * Says goodbye to any comet that has stopped being worth going out for.
      *
      * A comet leaves the list either by fading below the threshold or by
      * dropping out of the published document, and both mean the same thing to
@@ -238,22 +254,15 @@ class EventPoller(
      * name is forgotten as the notice goes out, so a comet cannot say goodbye
      * twice, and a comet that brightens again is announced again from scratch -
      * which needs what was said about it forgotten too, and that is
-     * [EventPlanner.releaseComets], applied before this check decided anything.
+     * [EventPlanner.releaseComets].
      */
-    private fun closeOffFadedComets(
+    private fun sayGoodbyeToFadedComets(
         held: sh.arek.gloaming.data.AlertState,
         byComet: Map<String, SkyEvent>,
-        announced: EventPlanner.Decision.Announce?,
-    ): Set<String> {
+    ) {
         for (name in held.announcedComets - byComet.keys) {
             notifier.notifyCometFaded(name)
         }
-
-        val surviving = held.announcedComets intersect byComet.keys
-        val spokenAbout = announced
-            ?.let { decision -> byComet.entries.firstOrNull { it.value === decision.event }?.key }
-
-        return surviving + listOfNotNull(spokenAbout)
     }
 
     private suspend fun cloudCover(

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.util.Log
 import sh.arek.gloaming.Graph
 import sh.arek.gloaming.data.BootAware
+import sh.arek.gloaming.domain.AlertStateChange
 import sh.arek.gloaming.satellites.LivePass
 
 /**
@@ -107,13 +108,7 @@ class BootReceiver : BroadcastReceiver() {
 
             if (!LivePass.stillPending(peaksAt, System.currentTimeMillis())) {
                 Notes.i(context, TAG, "the followed pass of $catalogue is over; dropping it")
-                store.write(
-                    held.copy(
-                        followingCatalogue = null,
-                        followingPeakAt = null,
-                        followingRisesAt = null,
-                    ),
-                )
+                store.update(AlertStateChange.notFollowing)
                 return@runCatching
             }
 

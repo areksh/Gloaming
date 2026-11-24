@@ -136,7 +136,7 @@ class SkyPoller(
         val attempt = runCatching { pollOnce(user, previous, at) }
             .getOrElse { Attempt(PollOutcome.Failed(it.describe())) }
 
-        record(attempt, previous)
+        record(attempt)
         return PollResult(
             outcome = attempt.outcome,
             next = nextPoll(user, at, attempt.status),
@@ -348,14 +348,19 @@ class SkyPoller(
      *
      * Re-arming is evaluated on every poll that produced a reading, not only on
      * quiet ones, so activity falling away between wakes still clears the latch.
+     *
+     * Applied to the state as it stands when it is stored, not to the copy the
+     * poll read when it began: the pass and calendar checks and the live
+     * trackers write to the same state in between, and their fields must come
+     * through this untouched. See [AlertStateStore.update].
      */
-    private fun record(attempt: Attempt, previous: AlertState) {
+    private fun record(attempt: Attempt) {
         val outcome = attempt.outcome
         val timestamp = now()
         val threshold = settings.read().threshold
         val fromAuroraWatch = attempt.source == Likelihood.Source.AURORAWATCH
 
-        val next = when (outcome) {
+        fun next(previous: AlertState) = when (outcome) {
             is PollOutcome.Notified -> previous.copy(
                 lastAlertAt = timestamp,
                 lastAlertProbability = outcome.probability,
@@ -399,7 +404,7 @@ class SkyPoller(
             else -> previous.copy(lastPollAt = timestamp, lastError = null)
         }
 
-        state.write(next)
+        state.update(::next)
     }
 
     companion object {

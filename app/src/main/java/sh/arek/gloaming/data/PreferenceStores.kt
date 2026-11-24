@@ -590,7 +590,28 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
         )
     }
 
-    override fun write(state: AlertState) {
+    /**
+     * Read, change and write under one lock for the whole process.
+     *
+     * The lock is shared by every instance, because there are many: each
+     * caller asks `Graph` for a store of its own, all over the one
+     * preferences object. That is enough to make the step indivisible, since
+     * `apply` puts its values in memory before it returns - the next read
+     * sees them whether or not they have reached the disk - and nothing in
+     * this app runs in a second process to hold a copy of its own.
+     */
+    override fun update(change: (AlertState) -> AlertState): AlertState = synchronized(LOCK) {
+        val current = read()
+        val next = change(current)
+        if (next != current) write(next)
+        next
+    }
+
+    private companion object {
+        val LOCK = Any()
+    }
+
+    private fun write(state: AlertState) {
         prefs.edit().apply {
             state.lastAlertAt?.let { putLong(KEY_LAST_ALERT_AT, it) } ?: remove(KEY_LAST_ALERT_AT)
             state.lastAlertProbability?.let { putInt(KEY_LAST_ALERT_PROBABILITY, it) }

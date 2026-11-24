@@ -9,6 +9,7 @@ import sh.arek.gloaming.Graph
 import sh.arek.gloaming.data.Answer
 import sh.arek.gloaming.data.Conditions
 import sh.arek.gloaming.data.Verdict
+import sh.arek.gloaming.domain.AlertStateChange
 
 /**
  * Takes the "was it worth it?" answer off a notification.
@@ -66,11 +67,7 @@ class WorthItReceiver : BroadcastReceiver() {
 
             // Cleared whichever surface answered it, so the Tonight card and
             // the notification cannot both collect an answer about one night.
-            val store = Graph.alertState(context)
-            val held = store.read()
-            if (Conditions.decode(held.pendingVerdict)?.atMillis == conditions.atMillis) {
-                store.write(held.copy(pendingVerdict = null))
-            }
+            Graph.alertState(context).update(AlertStateChange.verdictGiven(conditions.atMillis))
         }.onFailure { Log.w(TAG, "could not record the verdict", it) }
     }
 

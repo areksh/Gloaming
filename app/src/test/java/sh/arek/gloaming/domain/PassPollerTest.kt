@@ -2,6 +2,7 @@ package sh.arek.gloaming.domain
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sh.arek.gloaming.data.AlertState
@@ -103,7 +104,8 @@ class PassPollerTest {
 
     private class State(var value: AlertState = AlertState()) : AlertStateStore {
         override fun read() = value
-        override fun write(state: AlertState) { value = state }
+        override fun update(change: (AlertState) -> AlertState): AlertState =
+            change(value).also { value = it }
     }
 
     private class Cache(body: String?, private val age: Long) : SatelliteCache {
@@ -423,6 +425,48 @@ class PassPollerTest {
 
         assertEquals(PassPlanner.Decision.Resting, result.decision)
         assertEquals(earlier.nextWakeAtMillis, result.nextWakeAtMillis)
+    }
+
+    /**
+     * The sweep takes seven seconds awake and far longer throttled, between
+     * this poller reading the state and recording what it did. An aurora poll
+     * from the live watch lands inside that every two minutes, and what it
+     * recorded - the alert it sent, the latch it switched off - must still be
+     * there afterwards. It was not: the whole state went back as it was read,
+     * and the same aurora alert went out again on the next poll.
+     *
+     * The darkness check stands in for the other writer, because it is asked
+     * during the sweep.
+     */
+    @Test
+    fun `leaves alone what another writer changed during the sweep`() = runTest {
+        val from = 1637712000000L
+        val pass = firstVisiblePass(from)
+        val now = pass.peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val state = State()
+        val elsewhere = { _: Double, _: Double, _: Long ->
+            state.value = state.value.copy(
+                armed = false,
+                lastAlertAt = 42L,
+                announcedEvents = setOf("SolarEclipse|1817197223000|Tonight"),
+                nextEventCheckAt = 43L,
+                pendingVerdict = "{}",
+            )
+            true
+        }
+
+        poller(settings(), state, notifier, Cache(document, 600_000L), { now }, elsewhere).poll()
+
+        assertFalse(state.value.armed)
+        assertEquals(42L, state.value.lastAlertAt)
+        assertEquals(setOf("SolarEclipse|1817197223000|Tonight"), state.value.announcedEvents)
+        assertEquals(43L, state.value.nextEventCheckAt)
+        assertEquals("{}", state.value.pendingVerdict)
+        // And its own are still recorded.
+        assertEquals(1, notifier.announced.size)
+        assertEquals(25544, state.value.lastPassCatalogue)
+        assertEquals(now, state.value.lastIssAlertAt)
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import sh.arek.gloaming.Graph
+import sh.arek.gloaming.domain.AlertStateChange
 import sh.arek.gloaming.satellites.LivePass
 
 /**
@@ -58,14 +59,8 @@ class FollowPassReceiver : BroadcastReceiver() {
      */
     private fun remember(context: Context, catalogue: Int, peaksAt: Long, risesAt: Long) {
         runCatching {
-            val store = Graph.alertState(context)
-            store.write(
-                store.read().copy(
-                    followingCatalogue = catalogue,
-                    followingPeakAt = peaksAt,
-                    followingRisesAt = risesAt,
-                ),
-            )
+            Graph.alertState(context)
+                .update(AlertStateChange.following(catalogue, peaksAt, risesAt))
         }.onFailure { Log.w(TAG, "could not record the follow request", it) }
     }
 

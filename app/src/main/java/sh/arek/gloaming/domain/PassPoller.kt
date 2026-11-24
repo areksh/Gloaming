@@ -206,28 +206,32 @@ class PassPoller(
             ?.also { runCatching { follower.follow(it) } }
 
         val wake = PassPlanner.nextWake(decision, at, upcoming, user, held)
-        state.write(
-            held.copy(
-                lastPassPeakAt = announced?.pass?.peaksAt ?: held.lastPassPeakAt,
-                lastPassCatalogue = announced?.pass?.catalogue ?: held.lastPassCatalogue,
+        // On the state as it stands now, not on the copy read before the
+        // sweep: the aurora poll, the calendar check and the notification
+        // buttons have all had seconds in which to write, and only the fields
+        // below are this poller's to set. See AlertStateStore.update.
+        state.update { current ->
+            current.copy(
+                lastPassPeakAt = announced?.pass?.peaksAt ?: current.lastPassPeakAt,
+                lastPassCatalogue = announced?.pass?.catalogue ?: current.lastPassCatalogue,
                 // Only the channel that spoke starts its clock again; the other
                 // keeps whatever budget it had.
                 lastIssAlertAt =
-                    if (channel == PassChannel.Iss) at else held.lastIssAlertAt,
+                    if (channel == PassChannel.Iss) at else current.lastIssAlertAt,
                 lastBrightAlertAt =
-                    if (channel == PassChannel.Bright) at else held.lastBrightAlertAt,
+                    if (channel == PassChannel.Bright) at else current.lastBrightAlertAt,
                 lastTrainAlertAt =
-                    if (channel == PassChannel.Trains) at else held.lastTrainAlertAt,
+                    if (channel == PassChannel.Trains) at else current.lastTrainAlertAt,
                 nextPassCheckAt = wake,
                 passCheckFingerprint = inputs,
                 // Written as well as scheduled: an alarm does not survive a
                 // reboot, and losing a follow the user has already acted on is
                 // worst at exactly the moment it matters.
-                followingCatalogue = followed?.catalogue ?: held.followingCatalogue,
-                followingPeakAt = followed?.peaksAt ?: held.followingPeakAt,
-                followingRisesAt = followed?.risesAt ?: held.followingRisesAt,
-            ),
-        )
+                followingCatalogue = followed?.catalogue ?: current.followingCatalogue,
+                followingPeakAt = followed?.peaksAt ?: current.followingPeakAt,
+                followingRisesAt = followed?.risesAt ?: current.followingRisesAt,
+            )
+        }
         return PassPollResult(decision, wake)
     }
 

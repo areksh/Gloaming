@@ -3,6 +3,7 @@ package sh.arek.gloaming.domain
 import java.time.Instant
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sh.arek.gloaming.astronomy.EventKind
@@ -51,7 +52,8 @@ class EventPollerTest {
 
     private class State(var value: AlertState = AlertState()) : AlertStateStore {
         override fun read() = value
-        override fun write(state: AlertState) { value = state }
+        override fun update(change: (AlertState) -> AlertState): AlertState =
+            change(value).also { value = it }
     }
 
     private class Notifier : EventNotifier {
@@ -91,8 +93,9 @@ class EventPollerTest {
         events: List<SkyEvent> = listOf(eclipse),
         calls: MutableList<Long> = mutableListOf(),
         cometBody: String? = null,
+        duringBuild: () -> Unit = {},
     ) = EventPoller(
-        calendar = { _, _, from, _ -> calls += from; events },
+        calendar = { _, _, from, _ -> calls += from; duringBuild(); events },
         comets = CometRepository(
             Offline,
             object : CometCache {
@@ -259,6 +262,42 @@ class EventPollerTest {
             "slept the dormant interval on a failure",
             result.nextWakeAtMillis < now + EventPlanner.DORMANT_INTERVAL_MILLIS / 4,
         )
+    }
+
+    /**
+     * A year of calendar takes twelve seconds to build, between this poller
+     * reading the state and recording what it did. Whatever else wrote to the
+     * state in that time - an aurora alert going out from the live watch, a
+     * pass announced, a follow asked for from a notification - must still be
+     * there afterwards, and was not: the whole state went back as it was read.
+     */
+    @Test
+    fun `leaves alone what another writer changed while the calendar was built`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val state = State()
+        val notifier = Notifier()
+        val now = at("2027-07-31T08:11:11Z")
+        val elsewhere = {
+            state.value = state.value.copy(
+                armed = false,
+                lastAlertAt = 42L,
+                lastPassPeakAt = 43L,
+                followingCatalogue = 25544,
+                syncedEvents = setOf("LunarEclipse|1861855200000|7"),
+            )
+        }
+
+        poller(settings, state, notifier, now, duringBuild = elsewhere).poll()
+
+        assertFalse(state.value.armed)
+        assertEquals(42L, state.value.lastAlertAt)
+        assertEquals(43L, state.value.lastPassPeakAt)
+        assertEquals(25544, state.value.followingCatalogue)
+        assertEquals(setOf("LunarEclipse|1861855200000|7"), state.value.syncedEvents)
+        // And its own are still recorded.
+        assertEquals(1, notifier.told.size)
+        assertTrue(state.value.announcedEvents.isNotEmpty())
+        assertTrue(state.value.nextEventCheckAt != null)
     }
 
     /** What was announced long ago is forgotten, so the record stays small. */

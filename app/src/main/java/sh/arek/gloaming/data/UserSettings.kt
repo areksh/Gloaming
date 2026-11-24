@@ -900,7 +900,30 @@ data class AlertState(
     val readingAt: Long? get() = lastReadingAt ?: lastPollAt
 }
 
+/**
+ * Where the alert state is kept.
+ *
+ * There is deliberately no way to write a whole state. The state is one record
+ * with many writers - three pollers, the live trackers, the notification
+ * buttons, the screen - and they overlap: the pass and calendar pollers hold
+ * what they read for ten or twenty seconds of arithmetic, and the live aurora
+ * watch polls every two minutes beside them. A writer that stored a changed
+ * copy of what it had read put every other writer's fields back as they were
+ * when it read them, so a pass was forgotten the moment it was announced, or an
+ * aurora alert's latch came back on, and the same thing was said twice.
+ */
 interface AlertStateStore {
     fun read(): AlertState
-    fun write(state: AlertState)
+
+    /**
+     * Changes the state as it stands at this moment, as one step no other
+     * writer can come between, and returns what was stored.
+     *
+     * [change] is given the current state and must build on that, never on a
+     * copy read earlier, and should set only the fields its caller owns. It
+     * runs while every other writer waits, so anything slow - a fetch, a
+     * computation, a clock a test might be using to play another writer - is
+     * done before the call and only its result carried in.
+     */
+    fun update(change: (AlertState) -> AlertState): AlertState
 }

@@ -68,14 +68,13 @@ class BeforeUnlockFixture {
         // provisional floor), but a harness should not be handing the app a
         // state no real phone would ever be in.
         val alertState = PreferencesAlertStateStore(devicePreferences(context))
-        val held = alertState.read()
         // `-e clearBookmarks true` puts the app back in the state a fresh
         // install is in, where no poll can skip the catalogue sweep. That is
         // the expensive path and the one worth measuring under Doze, so it is
         // offered deliberately - it used to happen by accident on every seed,
         // which is how a phone spent a night at 95% CPU.
         val coldStart = arguments.getString("clearBookmarks")?.toBoolean() ?: false
-        alertState.write(
+        alertState.update { held ->
             held.copy(
                 armed = true,
                 lastAlertAt = null,
@@ -84,13 +83,13 @@ class BeforeUnlockFixture {
                 lastTrainAlertAt = null,
                 nextPassCheckAt = if (coldStart) null else held.nextPassCheckAt,
                 nextEventCheckAt = if (coldStart) null else held.nextEventCheckAt,
-            ),
-        )
+            )
+        }
 
-        // `write` uses `apply`, which reaches disk on a background thread. The
-        // harness reboots the device seconds later, so force the map out
-        // synchronously rather than race it. An empty commit flushes everything
-        // already applied.
+        // The stores write with `apply`, which reaches disk on a background
+        // thread. The harness reboots the device seconds later, so force the
+        // map out synchronously rather than race it. An empty commit flushes
+        // everything already applied.
         assertTrue("could not flush the mirror to disk", devicePreferences(context).edit().commit())
 
         // Assert against what a locked wake will actually read, not against what
