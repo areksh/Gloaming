@@ -747,6 +747,25 @@ class OutlookWordsTest {
         assertEquals("Only 4 degrees up by then.", excluded(Gate.Height, "4", kind = PickKind.Planet))
     }
 
+    /** The figure is floored, so a planet just risen or set reads 0 or less, which is not "up". */
+    @Test
+    fun `height says one degree, and nothing is up at the horizon or under it`() {
+        assertEquals(
+            listOf(
+                "Only 1 degree up by then.",
+                "Only 1 degree up at best.",
+                "On the horizon by then.",
+                "Below the horizon by then.",
+            ),
+            listOf(
+                excluded(Gate.Height, "1", kind = PickKind.Planet),
+                excluded(Gate.Height, "1", kind = PickKind.Pass),
+                excluded(Gate.Height, "0", kind = PickKind.Planet),
+                excluded(Gate.Height, "-3", kind = PickKind.Planet),
+            ),
+        )
+    }
+
     @Test
     fun `a weak aurora gives its figure`() {
         val e = Excluded(Outlooks.AURORA_SUBJECT, null, Gate.Aurora, "12")

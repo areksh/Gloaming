@@ -125,12 +125,7 @@ object OutlookWords {
         Gate.Cloud -> e.note?.let { "Forecast $it% cloud when it crosses." }
             ?: "No forecast for that hour, so it cannot be counted on."
         Gate.Moon -> "The moon is up and ${e.note}% lit, which washes it out."
-        Gate.Height ->
-            if (e.kind == PickKind.Planet) {
-                "Only ${e.note} degrees up by then."
-            } else {
-                "Only ${e.note} degrees up at best."
-            }
+        Gate.Height -> height(e)
         Gate.Sunlit -> "In the earth's shadow, so it will not show."
         // Held back at or above the threshold can only mean the reading is old.
         Gate.Aurora ->
@@ -139,6 +134,23 @@ object OutlookWords {
             } else {
                 "${e.note}%, too weak to see from here."
             }
+    }
+
+    /**
+     * Too low, by a figure that is floored: so a planet judged just as it
+     * rises or after it has set reads 0 or less, and is on the horizon or
+     * under it rather than "up".
+     */
+    private fun height(e: Excluded): String {
+        val moment = if (e.kind == PickKind.Planet) "by then" else "at best"
+        val degrees = e.note?.toIntOrNull()
+        return when {
+            degrees == null -> "Only ${e.note} degrees up $moment."
+            degrees < 0 -> "Below the horizon $moment."
+            degrees == 0 -> "On the horizon $moment."
+            degrees == 1 -> "Only 1 degree up $moment."
+            else -> "Only $degrees degrees up $moment."
+        }
     }
 
     /**
