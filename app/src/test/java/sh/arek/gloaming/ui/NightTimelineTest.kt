@@ -277,6 +277,26 @@ class NightTimelineTest {
         assertEquals(Triple(moment, "22:00", PickTag.Go), Triple(row.atMillis, row.time, row.pick))
     }
 
+    /** The short list is what the headline picked, so a comet it sends you out for has a row. */
+    @Test
+    fun `a picked comet gets a row, and one not picked does not`() {
+        fun comet(title: String, at: String) = SkyEvent(
+            EventKind.Comet, at(at), at("2026-12-14T16:20:00Z"), at("2026-12-15T07:55:00Z"),
+            title, "A smudge in the west.", Visibility.Good,
+        )
+        val picked = comet("Comet C/2026 A1", "2026-12-14T19:00:00Z")
+        val other = comet("Comet C/2026 B2", "2026-12-14T20:00:00Z")
+        val report = report(goOut(listOf(Pick(PickKind.Event, picked.title, picked.at, event = picked))))
+
+        val rows = build(list().copy(comets = listOf(picked, other)), report)!!
+            .rows.filter { it.subject is RowSubject.Event }
+
+        assertEquals(
+            listOf(TimelineRow(picked.at, "19:00", picked.title, null, RowTone.Strong, RowSubject.Event(picked), PickTag.Go)),
+            rows,
+        )
+    }
+
     /**
      * An event under way says so on its row; the noctilucent prompt is
      * worked out for tonight rather than dated, so its window being open is

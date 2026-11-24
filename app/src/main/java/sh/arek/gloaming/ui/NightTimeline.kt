@@ -148,9 +148,9 @@ object NightTimeline {
      * no civil darkness but a sunset and sunrise still has a timeline.
      *
      * The rows are the night's moments: twilight, every gap in the cloud, the
-     * moon, events, passes, and what the outlook recommends. The planets are
-     * not among them - the chart draws when each is up - except one the
-     * outlook picks, which gets a row at the moment it was picked for.
+     * moon, events, passes, and what the outlook recommends. The planets and
+     * comets are not among them - the chart draws when each is up - except
+     * one the outlook picks, which gets a row at the moment it was picked for.
      *
      * Every moment the night has is here. Tonight draws the picked ones as
      * rows and puts the rest in words under the strip.
@@ -251,8 +251,14 @@ object NightTimeline {
             )
         }
 
-        for (event in list.events) {
-            val matches = { it: Pick -> it.kind == PickKind.Event && it.subject == event.title && it.event?.at == event.at }
+        fun matches(event: SkyEvent) =
+            { it: Pick -> it.kind == PickKind.Event && it.subject == event.title && it.event?.at == event.at }
+
+        // Comets are drawn on the chart rather than given rows, except one the
+        // headline sends you out for, which is in the short list like any pick.
+        val pickedComets = list.comets.filter { comet -> (trip + also).any(matches(comet)) }
+        for (event in list.events + pickedComets) {
+            val matches = matches(event)
             val pick = tagOf(matches)
             val dimmed = unseen.any { it.subject == event.title && it.atMillis == event.at }
             // A picked event sits where the headline sends you out for it, which

@@ -140,6 +140,20 @@ class TonightSectionsTest {
         assertTrue("Jupiter" in titles)
     }
 
+    /** A comet the headline picked is in the short list, so it is not said again below it. */
+    @Test
+    fun `everything leaves out a comet the short list already has`() {
+        val comet = SkyEvent(
+            EventKind.Comet, at("2026-11-03T20:00:00Z"), sunset, sunrise,
+            "Comet C/2026 A1", "A smudge in the west.", Visibility.Good,
+        )
+        val row = TimelineRow(comet.at, clock(comet.at), comet.title, null, RowTone.Strong, RowSubject.Event(comet), PickTag.Go)
+        val titles = TonightSections.everything(
+            list().copy(comets = listOf(comet)), timeline(listOf(sunsetRow, row)), report, sunset, tolerance = 50,
+        ).map { it.title }
+        assertTrue(titles.toString(), comet.title !in titles)
+    }
+
     @Test
     fun `everything opens with the night's own moments, which the strip draws but no list names`() {
         val clear = TimelineRow(at("2026-11-03T18:30:00Z"), "18:30", "Clear until 23:00", null, RowTone.Strong, RowSubject.Clear)

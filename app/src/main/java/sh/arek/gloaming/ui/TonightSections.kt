@@ -68,8 +68,12 @@ object TonightSections {
         tolerance: Int,
     ): List<ListEntry> {
         val shown = timeline?.let { t -> worth(t).let { t.copy(rows = it.upcoming + it.earlier) } }
+        // A comet has a row only when it is picked, and the lists below take
+        // every comet to be without one; a picked one is the short list's.
+        val picked = shown?.rows.orEmpty().mapNotNull { (it.subject as? RowSubject.Event)?.event }.toSet()
+        val rest = list.copy(comets = list.comets.filter { it !in picked })
         return listOfNotNull(timeline?.let { theNight(list, it, tolerance) }) +
-            TonightLists.alsoUp(list, shown, report, nowMillis)
+            TonightLists.alsoUp(rest, shown, report, nowMillis)
     }
 
     /**
