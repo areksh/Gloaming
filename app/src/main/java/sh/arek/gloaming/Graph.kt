@@ -191,9 +191,14 @@ object Graph {
 
     fun weather(context: Context): WeatherSource {
         val application = context.applicationContext
-        return OpenMeteoWeather(
-            fetcher(),
-            FileWeatherCache(weatherDirectory(application)),
+        // Wrapped for every caller, so the screen cannot put a finer position
+        // into device-encrypted storage than the pollers do.
+        return BootAware.weatherFor(
+            OpenMeteoWeather(
+                fetcher(),
+                FileWeatherCache(weatherDirectory(application)),
+            ),
+            BootAware.weatherMirror(application),
         )
     }
 

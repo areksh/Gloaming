@@ -156,7 +156,9 @@ object BootAware {
      * credential-encrypted storage; a locked poll does not run in that
      * configuration anyway. With it on, the poll reads the whole-degree mirror,
      * the request carries no more than that, and the reading is no more
-     * revealing than the mirror already beside it.
+     * revealing than the mirror already beside it. The screen holds the
+     * precise position, so [weatherFor] reduces whatever it asks with to the
+     * mirror's too.
      */
     fun weatherCacheContext(context: Context): Context =
         if (beforeUnlockEnabled(context)) {
@@ -164,6 +166,39 @@ object BootAware {
         } else {
             context.applicationContext
         }
+
+    /**
+     * The cloud source every caller uses, the screen included.
+     *
+     * Where the reading is kept in device-encrypted storage, every position
+     * that reaches it - to fetch, to keep, or to read back - is first reduced
+     * by [mirrorOf], the same rule the settings mirror beside it is reduced by.
+     * The pollers already ask at the mirror's position; the screen asks at the
+     * precise one, and without this it put a reading taken at about a
+     * kilometre into the weaker store, and flipped the cache between the two
+     * keys so each fetched again.
+     *
+     * @param mirror the device-encrypted settings where the reading is kept
+     *   there (see [weatherCacheContext]), or null where it is kept in
+     *   credential-encrypted storage and the precise position is allowed.
+     */
+    fun weatherFor(source: WeatherSource, mirror: UserSettings?): WeatherSource =
+        if (mirror == null) {
+            source
+        } else {
+            PlacedWeather(source) { latitude, longitude ->
+                // Null only where the mirror says before-unlock alerting is
+                // off, which contradicts the cache being here: ask nothing.
+                val kept = mirrorOf(mirror.copy(latitude = latitude, longitude = longitude))
+                val keptLatitude = kept?.latitude
+                val keptLongitude = kept?.longitude
+                if (keptLatitude == null || keptLongitude == null) null else keptLatitude to keptLongitude
+            }
+        }
+
+    /** The settings mirror, where the cloud reading is kept beside it; see [weatherFor]. */
+    fun weatherMirror(context: Context): UserSettings? =
+        if (beforeUnlockEnabled(context)) PreferencesSettingsStore(devicePreferences(context)).read() else null
 
     /** Settings for the polling path, from whichever store is authoritative. */
     fun pollSettings(context: Context): SettingsStore =

@@ -1009,8 +1009,9 @@ private fun GloamingApp(
      * Not a new cost. `OpenMeteoWeather` serves anything under an hour old from
      * the cache and will not refresh faster than Open-Meteo's terms allow, so
      * opening this tab twenty times an evening is one request. The position is
-     * rounded to about a kilometre and carries no identifier, exactly as from
-     * the poller.
+     * the one the poller asks at, by `BootAware.weatherFor`: rounded to about a
+     * kilometre, or to the mirror's whole degree while the reading is kept in
+     * device-encrypted storage, and it carries no identifier.
      *
      * Skipped entirely with the cloud gate off: turning that off is also
      * turning off the one request that leaves the device, and making it anyway
