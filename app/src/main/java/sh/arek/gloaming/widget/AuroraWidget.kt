@@ -38,9 +38,16 @@ class AuroraWidget : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
-        for (id in appWidgetIds) {
-            appWidgetManager.updateAppWidget(id, render(context))
-        }
+        // Guarded as refresh() below is. The system can deliver this before
+        // the phone has been unlocked since boot, when the settings may sit
+        // in storage that cannot be opened yet, and an exception out of a
+        // receiver takes the process with it. A widget left as it was drawn
+        // is the right result then; the next poll redraws it.
+        runCatching {
+            for (id in appWidgetIds) {
+                appWidgetManager.updateAppWidget(id, render(context))
+            }
+        }.onFailure { Log.w(TAG, "could not draw the widget", it) }
     }
 
     companion object {
@@ -73,7 +80,9 @@ class AuroraWidget : AppWidgetProvider() {
         internal fun render(context: Context): RemoteViews {
             // The same store the poll reads, so the widget and the alerting
             // never disagree about where the user is or what was last seen.
-            val settings = BootAware.pollSettings(context).read()
+            // As in force, too: with automatic settings on, "worth a look"
+            // is judged against the threshold the alert was.
+            val settings = Graph.effectiveSettings(context, BootAware.pollSettings(context)).read()
             val state = Graph.alertState(context).read()
             val content = WidgetContent.of(
                 settings,

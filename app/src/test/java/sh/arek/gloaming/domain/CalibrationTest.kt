@@ -301,4 +301,39 @@ class CalibrationTest {
         assertEquals(applied.issPassAlertIntervalMinutes, applied.brightPassAlertIntervalMinutes)
         assertEquals(applied.issPassAlertIntervalMinutes, applied.trainPassAlertIntervalMinutes)
     }
+
+    /**
+     * One rule for what is in force, for everything that decides or displays.
+     *
+     * The pollers had it and nothing else did: with automatic mode on, alerts
+     * went out on the calibrated threshold while the settings page, Tonight
+     * and the widget all went on reading the stored one, so an alert could
+     * arrive for a reading the screen then called nothing.
+     */
+    @Test
+    fun `automatic mode puts the calibrated values in force over the stored ones`() {
+        val stored = UserSettings(automaticSettings = true, threshold = 30, cloudTolerance = 80)
+        val worked = Calibration.of(emptyList())
+
+        val inForce = Calibration.inForce(stored, worked)
+
+        assertEquals(worked.threshold.value, inForce.threshold)
+        assertEquals(worked.cloudTolerance.value, inForce.cloudTolerance)
+        assertEquals(worked.minimumPassElevation.value, inForce.minimumPassElevationDegrees)
+        assertEquals(worked.applyTo(stored), inForce)
+    }
+
+    @Test
+    fun `with automatic mode off the stored values stand, whatever was worked out`() {
+        val stored = UserSettings(automaticSettings = false, threshold = 30)
+
+        assertEquals(stored, Calibration.inForce(stored, Calibration.of(emptyList())))
+    }
+
+    @Test
+    fun `with nothing worked out yet the stored values stand`() {
+        val stored = UserSettings(automaticSettings = true, threshold = 30)
+
+        assertEquals(stored, Calibration.inForce(stored, null))
+    }
 }

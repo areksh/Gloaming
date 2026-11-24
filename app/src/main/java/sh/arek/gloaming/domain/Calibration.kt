@@ -97,6 +97,20 @@ object Calibration {
     const val MINIMUM_SAMPLE: Int = 5
 
     /**
+     * The settings in force: what was stored, with what was [worked] out over
+     * it while automatic mode is on.
+     *
+     * The one rule for it, used by everything that decides or displays. The
+     * pollers had it, through `Graph.effectiveSettings`, and nothing else did:
+     * the settings page, Tonight and the widget read the stored values, so
+     * with automatic mode on an alert went out at the calibrated threshold and
+     * the screen then judged the same reading by another. Null [worked] is the
+     * moment before the record has been read, and the stored values stand.
+     */
+    fun inForce(stored: UserSettings, worked: Recommendations?): UserSettings =
+        if (stored.automaticSettings && worked != null) worked.applyTo(stored) else stored
+
+    /**
      * More than half of them worth it, and strictly more.
      *
      * An even split is not evidence that a setting is worth having - it is

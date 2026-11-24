@@ -464,6 +464,16 @@ private fun GloamingApp(
     var darkness by remember { mutableStateOf(darknessHere()) }
     var logSize by remember { mutableStateOf(Graph.journal(context).sizeBytes()) }
     var recommendations by remember { mutableStateOf<Recommendations?>(null) }
+    // Whether the record has been read at all. Until it has, automatic mode's
+    // values are not known, and working tonight out from the stored ones would
+    // only be thrown away a moment later.
+    var recommendationsRead by remember { mutableStateOf(false) }
+    // The settings in force: the stored ones, with the calibrated values over
+    // them while automatic mode is on. What the screen shows and what tonight
+    // is decided from, by the rule the pollers alert by (Calibration.inForce),
+    // so the three cannot disagree. `settings` stays what was stored and is
+    // the only thing ever written.
+    val inForce = remember(settings, recommendations) { Calibration.inForce(settings, recommendations) }
     var verdicts by remember { mutableStateOf<List<Verdict>>(emptyList()) }
     // Bumped when the record is cleared, which is the one change to it that
     // does not go through a pending verdict and so would otherwise leave the
@@ -970,6 +980,7 @@ private fun GloamingApp(
         recommendations = runCatching { Calibration.of(recorded) }
             .onFailure { Log.w("Gloaming", "could not work the recommendations out", it) }
             .getOrNull()
+        recommendationsRead = true
     }
 
     // Whenever the year ahead is recomputed, so a comet whose dates have moved
@@ -1043,15 +1054,17 @@ private fun GloamingApp(
     // held forecast, so the sentence at the top cannot disagree with the night
     // beneath it.
     val tonightKey = TonightKey.of(
-        settings,
+        inForce,
         forecastVersion = results.forecastVersion,
         lastPollAt = alertState.lastPollAt,
         staleSlot = shownAt / TONIGHT_STALE_MILLIS,
         recalculation = results.recalculation,
         announced = AnnouncedPass.from(alertState),
     )
-    LaunchedEffect(tonightKey) {
-        val user = settings
+    val calibrationKnown = !settings.automaticSettings || recommendationsRead
+    LaunchedEffect(tonightKey, calibrationKnown) {
+        if (!calibrationKnown) return@LaunchedEffect
+        val user = inForce
         // One snapshot of the alert state for the whole run. Read again later,
         // a check landing mid-run would stamp a sentence decided from the old
         // reading with the new check's time, and the widget would quote it
@@ -1159,7 +1172,10 @@ private fun GloamingApp(
         ) { padding ->
             GloamingRoot(
                 state = MainUiState(
-                    settings = settings,
+                    // In force, not as stored: under automatic mode a row
+                    // says "set for you", and the value beside it has to be
+                    // the one that was.
+                    settings = inForce,
                     alertState = alertState,
                     latitudeInput = latitudeInput,
                     longitudeInput = longitudeInput,

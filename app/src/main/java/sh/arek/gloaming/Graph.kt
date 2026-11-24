@@ -142,7 +142,7 @@ object Graph {
             override fun read(): UserSettings {
                 val stored = source.read()
                 if (!stored.automaticSettings) return stored
-                return runCatching { Calibration.of(verdicts(application).read()).applyTo(stored) }
+                return runCatching { Calibration.inForce(stored, Calibration.of(verdicts(application).read())) }
                     .getOrDefault(stored)
             }
 
