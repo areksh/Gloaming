@@ -120,6 +120,79 @@ class AlertDecisionTest {
         assertEquals(AlertDecision.Notify, decision)
     }
 
+    /**
+     * The same climb as it actually arrives. Every alert leaves the latch off,
+     * and it comes back on only when activity falls clearly away - so a storm
+     * that goes from 35 to 80 without dipping first is met with the latch off,
+     * which is the only state such a climb can be in. Answering "not re-armed"
+     * there hid exactly the bigger event the margin exists to let through.
+     */
+    @Test
+    fun `alerts for a substantial climb with no dip since the last alert`() {
+        val decision = decide(
+            probability = 80,
+            lastAlertAt = now - 1 * hour,
+            lastAlertProbability = 35,
+            armed = false,
+        )
+
+        assertEquals(AlertDecision.Notify, decision)
+    }
+
+    /** And long after the last alert as much as soon after it. */
+    @Test
+    fun `alerts for a substantial climb with no dip, outside the interval too`() {
+        val decision = decide(
+            probability = 60,
+            lastAlertAt = now - 7 * hour,
+            lastAlertProbability = 35,
+            armed = false,
+        )
+
+        assertEquals(AlertDecision.Notify, decision)
+    }
+
+    /** Hovering is still hovering: short of the margin the latch holds. */
+    @Test
+    fun `stays disarmed for a climb short of the margin`() {
+        val decision = decide(
+            probability = 35 + AlertDecision.ESCALATION_MARGIN - 1,
+            lastAlertAt = now - 1 * hour,
+            lastAlertProbability = 35,
+            armed = false,
+        )
+
+        assertEquals(AlertDecision.NotReArmed, decision)
+    }
+
+    /** The climb gets past the latch and the interval, and nothing else. */
+    @Test
+    fun `a substantial climb with no dip still keeps quiet hours`() {
+        val decision = decide(
+            probability = 70,
+            lastAlertAt = now - 1 * hour,
+            lastAlertProbability = 35,
+            armed = false,
+            localMinuteOfDay = 2 * 60,
+            quietHours = QuietHours(23 * 60, 7 * 60),
+        )
+
+        assertEquals(AlertDecision.InQuietHours, decision)
+    }
+
+    @Test
+    fun `a substantial climb with no dip still waits for the dark`() {
+        val decision = decide(
+            probability = 80,
+            lastAlertAt = now - 1 * hour,
+            lastAlertProbability = 35,
+            armed = false,
+            isDark = false,
+        )
+
+        assertEquals(AlertDecision.TooLight, decision)
+    }
+
     @Test
     fun `does not alert inside the interval for a marginal increase`() {
         val decision = decide(

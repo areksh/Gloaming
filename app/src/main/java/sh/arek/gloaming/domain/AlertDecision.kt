@@ -43,7 +43,10 @@ object AlertDecision {
     /** Above threshold, but too soon after the last alert. */
     data object RateLimited : Result
 
-    /** Above threshold, but not re-armed since the last alert. */
+    /**
+     * Above threshold, but not re-armed since the last alert and not far
+     * enough above it to count as a new event. See [ESCALATION_MARGIN].
+     */
     data object NotReArmed : Result
 
     /**
@@ -59,6 +62,11 @@ object AlertDecision {
      * A jump this far above the previous alert is treated as a new, larger
      * event and escapes the quiet window. Rate limiting should keep a storm to
      * one notification, not hide it turning into a much bigger one.
+     *
+     * It escapes the re-arm latch as well, and has to: the latch is what a
+     * climb with no dip before it meets. Each such alert becomes the figure
+     * the next is measured against, so on a scale that ends at a hundred there
+     * is room for three such steps above a first alert and no more.
      */
     const val ESCALATION_MARGIN = 25
 
@@ -98,7 +106,17 @@ object AlertDecision {
         if (probability < settings.threshold) return BelowThreshold
 
         if (!isDark) return TooLight
-        if (!state.armed) return NotReArmed
+
+        // Worked out before the latch is consulted, because the latch is off
+        // after every alert and stays off until activity falls clearly away.
+        // A storm that climbs without dipping first is therefore always met
+        // with it off, and asking the latch first answered every such climb
+        // before the margin was ever looked at.
+        val lastProbability = state.lastAlertProbability
+        val escalated = lastProbability != null &&
+            probability >= lastProbability + ESCALATION_MARGIN
+
+        if (!state.armed && !escalated) return NotReArmed
 
         val quietHours = settings.quietHours
         if (quietHours != null && quietHours.contains(localMinuteOfDay)) {
@@ -108,11 +126,8 @@ object AlertDecision {
         }
 
         val lastAlertAt = state.lastAlertAt
-        if (lastAlertAt != null && now - lastAlertAt < minimumIntervalMillis) {
-            val lastProbability = state.lastAlertProbability
-            val escalated = lastProbability != null &&
-                probability >= lastProbability + ESCALATION_MARGIN
-            if (!escalated) return RateLimited
+        if (lastAlertAt != null && now - lastAlertAt < minimumIntervalMillis && !escalated) {
+            return RateLimited
         }
 
         return Notify
