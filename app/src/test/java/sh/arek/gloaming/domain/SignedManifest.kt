@@ -47,4 +47,33 @@ object SignedManifest {
     }
 
     fun repository() = ManifestRepository(Served, Held(), publicKey, URL)
+
+    /**
+     * A manifest that names [endpoints], for a test that needs one the pair
+     * above does not carry - the elements, say.
+     *
+     * Signed here, with a key made for the one repository: the repository
+     * checks a real Ed25519 signature, and the JDK can make one.
+     */
+    fun naming(endpoints: Map<String, String>): ManifestRepository {
+        val keys = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val named = endpoints.entries.joinToString(",") { (key, url) -> "\"$key\":\"$url\"" }
+        val body = """{"schema":1,"min_supported_version":1,"message":null,"endpoints":{$named}}"""
+            .toByteArray()
+        val signature = java.security.Signature.getInstance("Ed25519").run {
+            initSign(keys.private)
+            update(body)
+            sign()
+        }
+        // The X.509 encoding of an Ed25519 key ends in the 32 raw bytes.
+        val publicKey = keys.public.encoded.takeLast(32).toByteArray()
+        val served = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult = when (url) {
+                URL -> HttpResult.Ok(body, "etag")
+                "$URL.sig" -> HttpResult.Ok(signature, "etag")
+                else -> throw java.io.IOException("no network in this test")
+            }
+        }
+        return ManifestRepository(served, Held(), publicKey, URL)
+    }
 }

@@ -404,6 +404,101 @@ class PassPollerTest {
         )
     }
 
+    // --- fresh elements at the alert wake ---
+
+    /** The same station two degrees further back round its orbit: the pass half a minute later. */
+    private val republished = document.replace("\"mean_anomaly\":299.8876", "\"mean_anomaly\":297.8876")
+
+    /** Elements held since [writtenAt], by the check's own clock. */
+    private class HeldSince(body: String, private var writtenAt: Long) : SatelliteCache {
+        var stored = body
+            private set
+
+        override fun read() = stored to "held"
+        override fun write(body: String, etag: String?) { stored = body; writtenAt = Long.MAX_VALUE }
+        override fun writtenAt() = writtenAt
+    }
+
+    /** Serves [body] as the elements, newer than whatever is held. */
+    private class Upstream(private val body: String) : HttpFetcher {
+        override suspend fun get(url: String, etag: String?): HttpResult =
+            HttpResult.Ok(body.toByteArray(), "fresh")
+    }
+
+    private fun freshening(cache: HeldSince, clock: () -> Long, state: State, notifier: Notifier) = PassPoller(
+        manifests = SignedManifest.naming(mapOf("sats" to "https://sky.arek.sh/v1/sats.json")),
+        satellites = SatelliteRepository(Upstream(republished), cache, clock),
+        weather = NoWeather,
+        settings = settings(),
+        state = state,
+        notifier = notifier,
+        now = clock,
+        darkness = DarknessAt { _, _, _ -> true },
+        localMinuteOfDay = { 2 * 60 },
+    )
+
+    private fun peakFrom(elements: String, from: Long): Long = PassPlanner.visible(
+        PassFinder.passes(Elements.parse(elements).satellites.single(), latitude, longitude, from, from + PassPlanner.HORIZON_MILLIS),
+    ) { true }.first().peaksAt
+
+    /**
+     * At the alert wake the elements are usually more than an hour old, so
+     * fresh ones are fetched, and when they differ the pass was swept again
+     * with them - under the deadline the first sweep had already spent most
+     * of. On a phone in Doze that is two near sweeps against fourteen
+     * seconds: the check ran out of time, the retry came after the peak, and
+     * the pass was never announced. Found by review: elements ten minutes old
+     * announced; two and a half hours old, with new ones upstream, did not.
+     *
+     * Four seconds a reading makes one near sweep eight.
+     */
+    @Test
+    fun `fresh elements at the alert wake do not cost the alert on a slow phone`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince(document, writtenAt = start - 150 * 60_000L)
+        val notifier = Notifier()
+
+        val result = freshening(cache, Charging(start, perReadingMillis = 4_000L), State(), notifier).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+        assertEquals(1, notifier.announced.size)
+        // From the elements that found it, and the fresh ones kept for the next check.
+        assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(document, start)) < 1_000L)
+        assertEquals(republished, cache.stored)
+    }
+
+    /** Where there is the time for it, the pass is still worked out again from the fresh elements. */
+    @Test
+    fun `fresh elements are still swept when there is the time`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince(document, writtenAt = start - 150 * 60_000L)
+        val notifier = Notifier()
+        val freshPeak = peakFrom(republished, start)
+        assertTrue("the fresh elements have to move the pass", kotlin.math.abs(freshPeak - peakFrom(document, start)) > 10_000L)
+
+        val result = freshening(cache, Charging(start, perReadingMillis = 100L), State(), notifier).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+        assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - freshPeak) < 1_000L)
+    }
+
+    /**
+     * Elements a day old are fetched again whatever is coming, which is
+     * known before anything is swept: so they are fetched first and only the
+     * fresh ones swept, once, rather than the old ones and then the new.
+     */
+    @Test
+    fun `elements too old to keep are replaced before the sweep rather than after it`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince(document, writtenAt = start - PassPlanner.STALE_AFTER_MILLIS - 60 * 60_000L)
+        val notifier = Notifier()
+
+        val result = freshening(cache, Charging(start, perReadingMillis = 4_000L), State(), notifier).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+        assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(republished, start)) < 1_000L)
+    }
+
     /**
      * The same distinction the calendar draws. A pass check that threw does not
      * know the sky is empty; it knows it failed to look. Six hours of silence

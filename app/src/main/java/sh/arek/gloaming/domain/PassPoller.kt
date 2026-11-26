@@ -311,14 +311,6 @@ class PassPoller(
     }
 
     /**
-     * The passes ahead, from elements freshened only when one is close.
-     *
-     * The held copy answers "how soon is the next pass", which is what decides
-     * whether a fetch is worth making at all - so a dormant device with nothing
-     * coming makes no request. The prediction is redone only if the fetch
-     * actually brought back something different.
-     */
-    /**
      * What one sweep of the catalogue found, and whether it got to the end.
      *
      * Incomplete is not an error and not an empty sky. It means the answer is
@@ -343,6 +335,32 @@ class PassPoller(
         val endedAt: Long = 0L,
     )
 
+    /**
+     * The passes ahead, from elements freshened only when one is close.
+     *
+     * The held copy answers "how soon is the next pass", which is what decides
+     * whether a fetch is worth making at all - so a dormant device with nothing
+     * coming makes no request. The prediction is redone only if the fetch
+     * actually brought back something different.
+     *
+     * Swept once wherever that can be settled beforehand. Elements that are
+     * missing, or older than [PassPlanner.STALE_AFTER_MILLIS], are fetched
+     * whatever is coming, so they are fetched first and only what comes back
+     * is swept. Whether elements young enough to keep want freshening depends
+     * on how soon the next pass is, which only the sweep can say; there the
+     * fresh ones are swept a second time only if a second sweep, going by what
+     * the first took, fits in what is left before [deadline].
+     *
+     * When it does not - a phone in Doze at the alert wake, where one near
+     * sweep is eleven of the fourteen seconds - the pass is decided from the
+     * elements that found it, as it was before elements were freshened at
+     * all, and the fresh ones wait in the cache for the next check. Swept
+     * again regardless, the second sweep ran out of time, the check decided
+     * nothing, and the retry fifteen minutes on came after the pass had
+     * peaked: an alert from elements an hour or two older is better than
+     * none. A second sweep that is started and cut off all the same falls
+     * back to the first, for the same reason.
+     */
     private suspend fun predictions(
         at: Long,
         latitude: Double,
@@ -353,16 +371,24 @@ class PassPoller(
         held: AlertState,
         deadline: Long,
     ): Scan {
-        val document = satellites.cached()
-        val fromHeld = document
-            ?.let { staged(it, latitude, longitude, at, bar, isDarkAt, user, held, deadline) }
-            ?: Scan(emptyList(), complete = true)
+        val sweep = { elements: SatellitesDocument ->
+            staged(elements, latitude, longitude, at, bar, isDarkAt, user, held, deadline)
+        }
+        val age = satellites.cachedAgeMillis()
+        if (PassPlanner.shouldFreshen(age, millisToNextPass = null)) {
+            val fetched = runCatchingUnlessCancelled { satellites.refresh(manifests.refresh()) }
+                .getOrNull()
+            return (fetched ?: satellites.cached())?.let(sweep) ?: Scan(emptyList(), complete = true)
+        }
+
+        val document = satellites.cached() ?: return Scan(emptyList(), complete = true)
+        val fromHeld = sweep(document)
         if (!fromHeld.complete) return fromHeld
 
         val soonest = PassPlanner.next(PassPlanner.visible(fromHeld.passes, isDarkAt), at)
             ?.let { it.risesAt - at }
 
-        if (!PassPlanner.shouldFreshen(satellites.cachedAgeMillis(), soonest)) return fromHeld
+        if (!PassPlanner.shouldFreshen(age, soonest)) return fromHeld
 
         // With the check's budget already spent there is no fetch to be had:
         // one started now is refused before it begins. That is the same as a
@@ -375,8 +401,12 @@ class PassPoller(
 
         val fresh = runCatchingUnlessCancelled { satellites.refresh(manifests.refresh()) }
             .getOrNull()
-        return if (fresh == null || fresh == document) fromHeld
-        else staged(fresh, latitude, longitude, at, bar, isDarkAt, user, held, deadline)
+        if (fresh == null || fresh == document) return fromHeld
+
+        // The same windows again, at about the cost of the first time.
+        if (now() + fromHeld.tookMillis > deadline) return fromHeld
+        val fromFresh = sweep(fresh)
+        return if (fromFresh.complete) fromFresh else fromHeld
     }
 
     /**
