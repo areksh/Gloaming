@@ -8,6 +8,7 @@
  */
 
 import {
+  forgetFailureAlert,
   notifyMaintainer,
   publishHealth,
   readHealth,
@@ -142,11 +143,26 @@ async function runSource(
 
 /**
  * Marks `schedule` recovered once a recognised cron runs a day after the last
- * unrecognised one. See [SCHEDULE_CLEARS_AFTER_MILLIS].
+ * unrecognised one, and goes on saying so until ntfy accepts it. See
+ * [SCHEDULE_CLEARS_AFTER_MILLIS].
+ *
+ * Every other source says it has recovered on its next successful run, and
+ * says it again on each later one until the push is accepted. This one has no
+ * runs of its own: once its record is ok, nothing would ever run for it again,
+ * so a recovery ntfy refused would never be repeated and the latch saying the
+ * maintainer had been told of a failure would stay for good. So while the
+ * record is ok, each recognised cron offers the recovery again; [reportFailure]
+ * sends it only while that latch is there, and clears it once it is accepted.
  */
 async function clearSchedule(env: Env, deps: Deps, scheduledTime: number): Promise<void> {
   const record = await readHealth(env, SCHEDULE_SOURCE).catch(() => null);
-  if (record?.state !== "failing" || record.last_error_at === null) return;
+  if (record === null) return;
+  if (record.state !== "failing") {
+    // Never thrown: a push or a read that fails here is tried again next run.
+    await reportFailure(env, deps, SCHEDULE_SOURCE, { ok: true }).catch(() => {});
+    return;
+  }
+  if (record.last_error_at === null) return;
   if (scheduledTime - Date.parse(record.last_error_at) < SCHEDULE_CLEARS_AFTER_MILLIS) return;
   await runSource(env, deps, SCHEDULE_SOURCE, async () => {});
 }
@@ -176,6 +192,14 @@ export default {
         `No handler for cron schedule "${controller.cron}": triggers.crons in ` +
           `wrangler.jsonc and the switch in index.ts have drifted apart`,
       );
+      // A schedule recorded as recovered that fails again is a new failure.
+      // If ntfy never accepted the recovery, the latch from the last one is
+      // still there and would say the maintainer already knows; it does not
+      // know about this one.
+      const before = await readHealth(env, SCHEDULE_SOURCE).catch(() => null);
+      if (before?.state === "ok") {
+        await forgetFailureAlert(env, SCHEDULE_SOURCE).catch(() => {});
+      }
       await runSource(env, deps, SCHEDULE_SOURCE, async () => {
         throw unknown;
       });

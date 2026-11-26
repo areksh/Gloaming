@@ -304,6 +304,18 @@ export async function reportFailure(
   }
 }
 
+/**
+ * Forgets that the maintainer was told [source] is failing, so the next
+ * failure is announced as a new one.
+ *
+ * For a latch left behind by an episode that has ended, whose recovery ntfy
+ * never accepted: kept, it would say the maintainer already knew about a
+ * failure that began after it.
+ */
+export async function forgetFailureAlert(env: Env, source: string): Promise<void> {
+  await env.DATA.delete(failingLatchKey(source));
+}
+
 /** Publishes the composed health document for anyone debugging from outside. */
 export async function publishHealth(env: Env, sources: string[], now: Date): Promise<Health> {
   const health = await composeHealth(env, sources, now);

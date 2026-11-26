@@ -434,3 +434,94 @@ describe("a failing alert ntfy did not accept", () => {
     ]);
   });
 });
+
+/**
+ * `schedule` recovers only through the check a recognised cron makes while its
+ * record is failing, and that record is ok from the moment the recovery is
+ * recorded. So a "recovered" push ntfy refused was never made again, and the
+ * latch it would have cleared stayed for good - saying the maintainer had
+ * already been told, and silencing the next unrecognised schedule.
+ */
+describe("a schedule recovery ntfy did not accept", () => {
+  const context = {
+    waitUntil: () => {},
+    passThroughOnException: () => {},
+  } as unknown as ExecutionContext;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const alerting = {
+    ...env,
+    SWPC_OVATION_URL: "http://127.0.0.1:1/ovation",
+    NTFY_BASE_URL: "https://ntfy.example",
+    NTFY_TOPIC: "topic",
+  } as unknown as Env;
+
+  // From the clock, because the record's times are taken from it and the day
+  // is counted from them.
+  const start = Date.now();
+  const hours = (n: number) => n * 60 * 60 * 1000;
+  const at = (cron: string, offsetMillis: number) =>
+    ({ cron, scheduledTime: start + offsetMillis, noRetry: () => {} }) as ScheduledController;
+
+  /** ntfy, refusing the pushes [refuse] picks, and a record of every schedule push. */
+  function ntfy(refuse: (title: string, offeredBefore: number) => boolean) {
+    const offered: { title: string; accepted: boolean }[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (!url.startsWith("https://ntfy.example/")) throw new Error(`unreachable: ${url}`);
+      const title = new Headers(init?.headers).get("Title") ?? "";
+      if (!title.includes("schedule")) return new Response("ok");
+      const before = offered.filter((push) => push.title === title).length;
+      const accepted = !refuse(title, before);
+      offered.push({ title, accepted });
+      return accepted ? new Response("ok") : new Response("rate limited", { status: 429 });
+    });
+    return offered;
+  }
+
+  async function run(controller: ScheduledController) {
+    await worker.scheduled(controller, alerting, context).catch(() => {});
+  }
+
+  it("is made again until accepted, and the next unknown schedule is pushed", async () => {
+    await env.DATA.delete(["internal/health/schedule.json", "internal/alerted/schedule.json"]);
+    const offered = ntfy(
+      (title, before) => title === "Gloaming: schedule recovered" && before === 0,
+    );
+
+    await run(at("*/7 * * * *", 0));
+    await run(at(SWPC_CRON, hours(25)));
+    await run(at(SWPC_CRON, hours(25) + 5 * 60 * 1000));
+    await run(at(SWPC_CRON, hours(25) + 10 * 60 * 1000));
+    await run(at("*/7 * * * *", hours(49)));
+
+    expect(offered).toEqual([
+      { title: "Gloaming: schedule is failing", accepted: true },
+      { title: "Gloaming: schedule recovered", accepted: false },
+      { title: "Gloaming: schedule recovered", accepted: true },
+      { title: "Gloaming: schedule is failing", accepted: true },
+    ]);
+  });
+
+  // However long ntfy goes on refusing the recovery, a schedule that fails
+  // again is a new failure, and it is pushed.
+  it("does not silence the next unknown schedule when it is never accepted", async () => {
+    await env.DATA.delete(["internal/health/schedule.json", "internal/alerted/schedule.json"]);
+    const offered = ntfy((title) => title === "Gloaming: schedule recovered");
+
+    await run(at("*/7 * * * *", 0));
+    await run(at(SWPC_CRON, hours(25)));
+    await run(at(SWPC_CRON, hours(25) + 5 * 60 * 1000));
+    await run(at("*/7 * * * *", hours(49)));
+
+    expect(offered.map((push) => push.title)).toEqual([
+      "Gloaming: schedule is failing",
+      "Gloaming: schedule recovered",
+      "Gloaming: schedule recovered",
+      "Gloaming: schedule is failing",
+    ]);
+  });
+});
