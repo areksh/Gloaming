@@ -14,10 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import sh.arek.gloaming.Graph
@@ -28,7 +25,6 @@ import sh.arek.gloaming.MainActivity
 import sh.arek.gloaming.R
 import sh.arek.gloaming.domain.PollOutcome
 import sh.arek.gloaming.domain.StormMode
-import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Watches the sky minute by minute.
@@ -57,7 +53,16 @@ import sh.arek.gloaming.runCatchingUnlessCancelled
  */
 class StormService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Where the watch runs. If anything in it throws past the guards in
+     * [StormWatch.pollOnce], the watch says so and stops, and the ordinary
+     * schedule carries on; unhandled, it took the whole process down, as the
+     * pass and eclipse trackers did. See [LiveFollow.scope].
+     */
+    private val scope = LiveFollow.scope { failure ->
+        Notes.w(applicationContext, TAG, "could not go on watching the sky", failure)
+        stopSelf()
+    }
     private var watching: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -187,15 +192,19 @@ class StormService : Service() {
                 // apart would pile up behind a slow one. A poll skipped is a
                 // poll that came back with nothing; the next is two minutes
                 // off.
+                //
+                // Neither half can throw out of here: a forecast that fails
+                // costs only the forecast, and a poll that fails comes back
+                // as no reading. A watch that is stopped while its poll is in
+                // flight is cancelled, not failed: the cancellation goes on up
+                // and ends the loop, where caught it would have gone round
+                // again in a destroyed service.
                 CheckLock.CHECKS.ifFree {
-                    if (!manual) cloud.refresh()
-                    // A watch that is stopped while its poll is in flight is
-                    // cancelled, not failed: the cancellation goes on up and
-                    // ends the loop, where caught it would have gone round
-                    // again in a destroyed service.
-                    runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
-                        .onFailure { Log.w(TAG, "storm poll failed", it) }
-                        .getOrNull()
+                    StormWatch.pollOnce(
+                        refreshCloud = if (manual) null else cloud::refresh,
+                        poll = { Graph.poller(applicationContext).poll() },
+                        onFailure = { what, failure -> Log.w(TAG, what, failure) },
+                    )
                 }
             },
             manual = { manual },

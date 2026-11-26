@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import sh.arek.gloaming.domain.PollResult
 import sh.arek.gloaming.domain.StormMode
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * The loop [StormService] runs, apart from the service that runs it.
@@ -68,5 +69,35 @@ internal object StormWatch {
 
             if (now() - startedAt > capMillis) return Ended.TimeLimit
         }
+    }
+
+    /**
+     * One of the watch's polls: the forecast first, when there is one to ask
+     * for, then the aurora poll.
+     *
+     * Never throws, but for a cancellation. Either half can - the settings
+     * unreadable, the poller failing to be built - and a throw here ends the
+     * loop in a coroutine with nothing to catch it, which on Android ends the
+     * process: the app taken down, with whatever check was running, over a
+     * live display. A forecast that cannot be had costs only the forecast,
+     * and the poll goes ahead on the reading already held.
+     *
+     * @param refreshCloud null for a watch the user started, which no reading
+     *   can end, so there is nothing to ask the forecast for.
+     * @param onFailure told what failed, for the log.
+     * @return the poll's reading, or null when it failed.
+     */
+    suspend fun pollOnce(
+        refreshCloud: (suspend () -> Unit)?,
+        poll: suspend () -> PollResult,
+        onFailure: (String, Throwable) -> Unit,
+    ): PollResult? {
+        if (refreshCloud != null) {
+            runCatchingUnlessCancelled { refreshCloud() }
+                .onFailure { onFailure("storm forecast failed", it) }
+        }
+        return runCatchingUnlessCancelled { poll() }
+            .onFailure { onFailure("storm poll failed", it) }
+            .getOrNull()
     }
 }

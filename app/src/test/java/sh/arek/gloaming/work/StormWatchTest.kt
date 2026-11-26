@@ -141,4 +141,37 @@ class StormWatchTest {
         assertTrue(watch.isActive)
         watch.cancel()
     }
+
+    // --- a poll that throws ---
+
+    /**
+     * The forecast the watch asks for before each poll was outside anything
+     * that caught, and the watch runs in a scope with nothing to catch it
+     * either: a forecast that threw - the settings unreadable, say - ended
+     * the process. It costs only the forecast now, and the poll goes ahead.
+     */
+    @Test
+    fun `a forecast that throws costs the watch only the forecast`() = runTest {
+        val failures = mutableListOf<String>()
+
+        val result = StormWatch.pollOnce(
+            refreshCloud = { throw IllegalStateException("settings unreadable") },
+            poll = { reading(70, storm = true) },
+            onFailure = { what, _ -> failures += what },
+        )
+
+        assertEquals(reading(70, storm = true), result)
+        assertEquals(listOf("storm forecast failed"), failures)
+    }
+
+    @Test
+    fun `a poll that throws comes back as no reading`() = runTest {
+        val result = StormWatch.pollOnce(
+            refreshCloud = null,
+            poll = { throw IllegalStateException("could not build the poller") },
+            onFailure = { _, _ -> },
+        )
+
+        assertNull(result)
+    }
 }
