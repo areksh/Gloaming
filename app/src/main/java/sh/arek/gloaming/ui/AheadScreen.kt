@@ -614,8 +614,14 @@ internal fun aheadRowTimes(event: SkyEvent): String = "${deviceFormat(TIME).form
 private fun dash(event: SkyEvent): String = when {
     event.kind == EventKind.MoonPhase -> ""
     event.until <= event.from -> ""
+    // A window of days is not a pair of clock times: the end of a week,
+    // printed as a time of day, read "01:47 to 01:47".
+    event.until - event.from > LONGEST_SPAN_SAID_MILLIS -> ""
     else -> " to ${deviceFormat(TIME).format(Date(event.until))}"
 }
+
+/** A day. Anything longer is a stretch of nights, and its end is not a time on this one. */
+private const val LONGEST_SPAN_SAID_MILLIS = 24 * 60 * 60 * 1000L
 
 /**
  * A formatter in the device's locale and zone, made when it is asked for.

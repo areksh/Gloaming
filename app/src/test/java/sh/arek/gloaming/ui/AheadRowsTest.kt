@@ -68,6 +68,29 @@ class AheadRowsTest {
         assertEquals("Mon" to "15", aheadRowDay(shown))
     }
 
+    /**
+     * A window of days is not a pair of clock times. Venus at its brightest
+     * is worth looking for across a week, and the end of that week printed as
+     * a time of day read "01:47 to 01:47": one moment given as a range, with
+     * nothing to say the second was six days after the first.
+     */
+    @Test
+    fun `a window of days has no end time to print`() {
+        val moment = event()
+        val days = 3 * 24 * 3_600_000L
+        val week = moment.copy(from = moment.at - days, until = moment.at + days)
+
+        assertEquals("19:05", aheadRowTimes(week))
+    }
+
+    @Test
+    fun `a span that runs overnight still has its end`() {
+        val moment = event()
+        val night = moment.copy(from = moment.at - 2 * 3_600_000L, until = moment.at + 9 * 3_600_000L)
+
+        assertEquals("19:05 to 04:05", aheadRowTimes(night))
+    }
+
     @Test
     fun `a moon phase is an instant and has no end to print`() {
         assertEquals("19:05", aheadRowTimes(event(kind = EventKind.MoonPhase)))
