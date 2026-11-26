@@ -7,6 +7,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.getBytes
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Cloud cover from Open-Meteo, fetched by the device itself.
@@ -60,7 +61,7 @@ class OpenMeteoWeather(
 
         if (age != null && age < REFRESH_INTERVAL_MS) return cached.cover
 
-        val fetched = runCatching {
+        val fetched = runCatchingUnlessCancelled {
             val body = http.getBytes(url(baseUrl, place.first, place.second))
             parse(String(body, Charsets.UTF_8))
         }.getOrNull()

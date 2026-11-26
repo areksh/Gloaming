@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import sh.arek.gloaming.crypto.Ed25519Verifier
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.getBytes
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Fetches, verifies and caches the signed manifest.
@@ -55,7 +56,7 @@ class ManifestRepository(
         val cached = lastKnownGood()
         if (cached != null && heldRecently()) return cached
 
-        val attempt = runCatching { fetchAndVerify() }
+        val attempt = runCatchingUnlessCancelled { fetchAndVerify() }
         val fetched = attempt.getOrNull()
 
         if (fetched != null && !isRollback(fetched.manifest, cached)) {

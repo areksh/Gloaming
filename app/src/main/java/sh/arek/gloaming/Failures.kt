@@ -1,5 +1,7 @@
 package sh.arek.gloaming
 
+import kotlinx.coroutines.isActive
+
 /**
  * What went wrong, in one line, including the part underneath.
  *
@@ -60,12 +62,21 @@ private const val MAX_CAUSE_DEPTH = 5
  * So anything that guards suspending work uses this instead. A failure still
  * comes back as a [Result] to be dealt with where it happened; a cancellation
  * goes on up to whoever cancelled, which is the only place that knows why.
+ *
+ * Only when it is this coroutine that has been cancelled, though. The same
+ * exception also arrives from a child that was cancelled on its own, or from
+ * a library that throws one for reasons of its own, at a caller that is still
+ * running - and let through, it skipped the fallback and the retry the caller
+ * had for exactly that failure, and took the whole stage down instead. Asked
+ * of the caller's own job rather than of the exception, because the
+ * exception cannot say whose cancellation it is.
  */
-inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> =
+suspend inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> =
     try {
         Result.success(block())
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        throw cancelled
+        if (!kotlinx.coroutines.currentCoroutineContext().isActive) throw cancelled
+        Result.failure(cancelled)
     } catch (failure: Throwable) {
         Result.failure(failure)
     }

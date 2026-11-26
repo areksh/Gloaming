@@ -4,6 +4,7 @@ import sh.arek.gloaming.comets.CometFile
 import sh.arek.gloaming.comets.CometsDocument
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.HttpResult
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /** Persistence for the published comets, and when they were last transferred. */
 interface CometCache {
@@ -38,7 +39,7 @@ class CometRepository(
         val url = manifest.endpoints[ENDPOINT_COMETS] ?: return cached()
         val previous = cache.read()
 
-        val fetched = runCatching {
+        val fetched = runCatchingUnlessCancelled {
             when (val result = http.get(url, previous?.second)) {
                 HttpResult.NotModified -> null
                 is HttpResult.Ok -> {

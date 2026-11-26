@@ -1,5 +1,6 @@
 package sh.arek.gloaming.domain
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -586,34 +587,28 @@ class PassPollerTest {
     }
 
     /**
-     * A check that is cancelled is not a check that failed. Read as a failure,
-     * a cancelled forecast fetch became "no forecast" - which announces - and
-     * the check went on to speak from inside a coroutine that had been told to
-     * stop.
+     * A check that is cancelled while it waits for the forecast is a check
+     * whose arithmetic ran past its budget, or whose screen went away. Read as
+     * a failure, the cancelled fetch became "no forecast" - which announces -
+     * and the check went on to speak without the gate. The forecast is waited
+     * for regardless, for its own allowance, and the gate holds.
      */
     @Test
-    fun `a check cancelled at a fetch stops rather than carrying on without it`() {
+    fun `a check cancelled while it waits for the forecast still judges by it`() = runTest {
         val from = 1637712000000L
         val now = firstVisiblePass(from).peaksAt - 20 * 60_000L
         val notifier = Notifier()
         val state = State()
-        val cancelled = object : WeatherSource {
-            override suspend fun cloudCover(base: String, lat: Double, lon: Double): CloudCover? =
-                throw kotlinx.coroutines.CancellationException("the check was cancelled")
-            override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = null
-            override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
-        }
+        val weather = SlowSky(takesMillis = 1_000L, cover = CloudCover(total = 100, low = 100, mid = 0, high = 0))
 
-        val outcome = runCatching {
-            kotlinx.coroutines.runBlocking { gatedPoller(state, notifier, cancelled, now).poll() }
-        }
+        val check = launch { gatedPoller(state, notifier, weather, now).poll() }
+        kotlinx.coroutines.delay(500)
+        check.cancel()
+        check.join()
 
-        assertTrue(
-            "carried on as though the fetch had merely failed: ${outcome.getOrNull()}",
-            outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException,
-        )
-        assertTrue(notifier.announced.isEmpty())
-        assertEquals(AlertState(), state.value)
+        assertEquals("forecasts asked for", 1, weather.asked)
+        assertTrue("decided nothing", state.value.nextPassCheckAt != null)
+        assertTrue(notifier.announced.toString(), notifier.announced.isEmpty())
     }
 
     @Test

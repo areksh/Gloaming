@@ -336,14 +336,16 @@ object Refresh {
      * whole day. Its own bookmark is no obstacle: a check that was not Resting
      * had none in force, and one that was cut off wrote none.
      *
-     * One that failed outright asks for nothing, as it always has. The pollers
-     * catch their own failures and come back with a wake of their own, so this
-     * is only ever something like the poller failing to be built.
+     * One that failed outright asks for the same, for the same reason: it has
+     * not found out either. The pollers catch their own failures and come back
+     * with a wake of their own, so this is the poller failing to be built, or
+     * a cancellation thrown at a stage nobody cancelled - and asking for
+     * nothing there left the next wake to the aurora schedule alone, which can
+     * be a whole day.
      */
-    fun wakeMinutes(result: StageResult<Int>, retryMinutes: Int): Int? = when (result) {
+    fun wakeMinutes(result: StageResult<Int>, retryMinutes: Int): Int = when (result) {
         is StageResult.Done -> result.value
-        StageResult.TimedOut, StageResult.Skipped -> retryMinutes
-        is StageResult.Failed -> null
+        StageResult.TimedOut, StageResult.Skipped, is StageResult.Failed -> retryMinutes
     }
 
     private fun <T, R> StageResult<T>.map(transform: (T) -> R): StageResult<R> = when (this) {

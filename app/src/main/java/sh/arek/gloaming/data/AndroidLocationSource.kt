@@ -15,6 +15,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import sh.arek.gloaming.domain.LocationGrantSource
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * The device's own idea of where it is, from `LocationManager`.
@@ -56,7 +57,7 @@ class AndroidLocationSource(private val context: Context) : LocationSource {
         if (!hasPermission(context)) return null
 
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
-        val asked = runCatching {
+        val asked = runCatchingUnlessCancelled {
             withTimeoutOrNull(timeoutMillis) { askInOrder(manager) }
         }.onFailure { Log.w(TAG, "could not ask for a fresh position", it) }
             .getOrNull()

@@ -4,6 +4,7 @@ import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.HttpResult
 import sh.arek.gloaming.satellites.Elements
 import sh.arek.gloaming.satellites.SatellitesDocument
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /** Persistence for the published elements, and when they were last transferred. */
 interface SatelliteCache {
@@ -33,7 +34,7 @@ class SatelliteRepository(
         val url = manifest.endpoints[ENDPOINT_SATS] ?: return cached()
         val previous = cache.read()
 
-        val fetched = runCatching {
+        val fetched = runCatchingUnlessCancelled {
             when (val result = http.get(url, previous?.second)) {
                 HttpResult.NotModified -> null
                 is HttpResult.Ok -> {

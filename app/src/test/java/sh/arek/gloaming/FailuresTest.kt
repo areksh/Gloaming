@@ -4,6 +4,11 @@ import java.io.IOException
 import java.net.UnknownHostException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 
 /**
@@ -91,12 +96,12 @@ class FailuresTest {
     // --- failures that are caught, and the one thing that is not a failure ---
 
     @Test
-    fun `hands back what the work returned`() {
+    fun `hands back what the work returned`() = runTest {
         assertEquals(Result.success(7), runCatchingUnlessCancelled { 7 })
     }
 
     @Test
-    fun `catches a failure for the caller to deal with`() {
+    fun `catches a failure for the caller to deal with`() = runTest {
         val failure = IOException("offline")
 
         assertEquals(failure, runCatchingUnlessCancelled { throw failure }.exceptionOrNull())
@@ -108,11 +113,38 @@ class FailuresTest {
      * "cloud unknown", which notifies. It goes on up instead.
      */
     @Test
-    fun `lets a cancellation through rather than reporting it as a failure`() {
-        val cancellation = kotlinx.coroutines.CancellationException("the check was cancelled")
+    fun `lets a cancellation through when the caller has been cancelled`() = runTest {
+        var caught: Result<Unit>? = null
+        var thrown: Throwable? = null
 
-        val thrown = runCatching { runCatchingUnlessCancelled { throw cancellation } }
+        val check = launch {
+            try {
+                caught = runCatchingUnlessCancelled { delay(10_000) }
+            } catch (cancelled: CancellationException) {
+                thrown = cancelled
+                throw cancelled
+            }
+        }
+        delay(1_000)
+        check.cancelAndJoin()
 
-        assertEquals(cancellation, thrown.exceptionOrNull())
+        assertEquals(null, caught)
+        assertTrue(thrown.toString(), thrown is CancellationException)
+    }
+
+    /**
+     * But a cancellation exception is not always this coroutine being
+     * cancelled. A child that was cancelled, or a library that throws one for
+     * its own reasons, delivers the same exception to a caller that is still
+     * running - and let through, it skipped the poller's own fallback and
+     * retry and took the whole stage down with it.
+     */
+    @Test
+    fun `catches a cancellation thrown at a caller that is still running`() = runTest {
+        val stray = CancellationException("a child gave up")
+
+        val result = runCatchingUnlessCancelled { throw stray }
+
+        assertEquals(stray, result.exceptionOrNull())
     }
 }

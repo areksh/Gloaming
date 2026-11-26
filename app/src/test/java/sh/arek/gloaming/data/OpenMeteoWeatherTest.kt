@@ -1,6 +1,7 @@
 package sh.arek.gloaming.data
 
 import java.io.IOException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -62,6 +63,41 @@ class OpenMeteoWeatherTest {
         cache: WeatherCache = FakeCache(),
         now: Long = 1_000_000L,
     ) = OpenMeteoWeather(http, cache, now = { now })
+
+    /**
+     * A check over its budget is cancelled while it waits for the forecast.
+     * Caught as an ordinary failure, the cancellation fell back to the held
+     * reading or to none - and none is "unknown", which announces - so the
+     * check carried on deciding in a coroutine told to stop, where the tests'
+     * fake sources, which throw, stopped it.
+     */
+    @Test
+    fun `a fetch whose caller is cancelled stops rather than answering from the cache`() = runTest {
+        val hanging = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult {
+                kotlinx.coroutines.delay(20_000)
+                return HttpResult.Ok(responseJson(total = 10).toByteArray(), null)
+            }
+        }
+        val now = 10 * 60 * 60 * 1000L
+        val held = CachedCloud(
+            cover = CloudCover(total = 90, low = 90, mid = 0, high = 0),
+            latitude = 55.94,
+            longitude = -3.17,
+            fetchedAt = now - 2 * 60 * 60 * 1000L,
+        )
+        var answered = false
+
+        val check = launch {
+            weather(hanging, FakeCache(held), now).cloudCover(endpoint, latitude = 55.94, longitude = -3.17)
+            answered = true
+        }
+        kotlinx.coroutines.delay(1_000)
+        check.cancel()
+        check.join()
+
+        assertTrue("answered a cancelled check", !answered)
+    }
 
     @Test
     fun `reports the cloud cover the forecast gives`() = runTest {

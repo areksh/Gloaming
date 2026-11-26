@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import sh.arek.gloaming.aurora.OvalGrid
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.HttpResult
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /** Everything the app knows about the sky right now, and how fresh it is. */
 class SkySnapshot(
@@ -104,7 +105,7 @@ class SkyRepository(
 
     /** The status, and when this device received it. See [SkySnapshot.receivedAt]. */
     private suspend fun fetchStatus(url: String, cached: Pair<String, String?>?): Pair<SkyStatus, Long?> {
-        val fetched = runCatching {
+        val fetched = runCatchingUnlessCancelled {
             when (val result = http.get(url, cached?.second)) {
                 HttpResult.NotModified -> null
                 is HttpResult.Ok -> {
@@ -152,7 +153,7 @@ class SkyRepository(
         if (!haveCurrent) {
             val url = manifest.endpoints[ENDPOINT_OVAL]
             if (url != null) {
-                val fetched = runCatching {
+                val fetched = runCatchingUnlessCancelled {
                     when (val result = http.get(url, cached?.etag)) {
                         HttpResult.NotModified -> {
                             confirmed = true

@@ -150,9 +150,15 @@ class RefreshStageTest {
         assertEquals(15, Refresh.wakeMinutes(StageResult.Skipped, retryMinutes = 15))
     }
 
-    /** As it always was: the pollers report their own failures with a wake of their own. */
+    /**
+     * A stage that failed outright has not learned that nothing is coming
+     * either. It used to ask for nothing, on the reasoning that the pollers
+     * catch their own failures - but a cancellation a library throws while
+     * the check is still running reaches here as a failure, and then the next
+     * wake belonged to the aurora schedule alone, which can be a whole day.
+     */
     @Test
-    fun `a stage that failed outright asks for nothing`() {
-        assertNull(Refresh.wakeMinutes(StageResult.Failed(IOException("x")), retryMinutes = 15))
+    fun `a stage that failed outright asks to be woken at the retry interval`() {
+        assertEquals(15, Refresh.wakeMinutes(StageResult.Failed(IOException("x")), retryMinutes = 15))
     }
 }
