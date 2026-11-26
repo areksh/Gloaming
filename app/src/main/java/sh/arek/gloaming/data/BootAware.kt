@@ -23,7 +23,8 @@ import kotlin.math.roundToInt
  * - **Caches** (manifest, status, grid) always live in device-encrypted
  *   storage. They are public data fetched from a public endpoint, so there is
  *   nothing to protect.
- * - **Alert state** (timestamps, a probability, a latch) likewise.
+ * - **Alert state** (timestamps, a probability, a latch, what has been
+ *   announced) likewise, but for the fingerprints below.
  * - **Settings used by the poll** live in device-encrypted storage only when
  *   before-unlock alerting is switched on, and then carry the observer's
  *   *grid cell* rather than the position typed in.
@@ -46,6 +47,22 @@ import kotlin.math.roundToInt
  *   Backups exclude it.
  * - **The precise position** never leaves credential-encrypted storage, and
  *   nor does the cloud reading taken at it - see [weatherCacheContext].
+ * - **One thing derived from it does: the bookmark fingerprints**
+ *   (`passCheckFingerprint` and `eventCheckFingerprint`, in the alert state).
+ *   Each is the first sixteen bytes of a SHA-256 over a salt, then the
+ *   position to a hundredth of a degree - about a kilometre - and the
+ *   settings that poller reads. With before-unlock alerting off the salt is
+ *   sixteen random bytes kept in credential-encrypted storage, beside the
+ *   precise position; with it on, both live in the mirror, which carries the
+ *   grid cell anyway. Without the salt a fingerprint cannot be checked
+ *   against any guess, so it says nothing about where the observer is: the
+ *   bare hash would fall to trying every square kilometre on Earth, which is
+ *   seconds, and the salt puts 2^128 guesses in front of each. What it does
+ *   show, to anyone who reads it on two occasions, is whether it changed -
+ *   that is, that the position moved by about a kilometre or more, or one of
+ *   those settings changed, in between. See
+ *   [sh.arek.gloaming.domain.BookmarkFingerprint] and
+ *   [PreferencesBookmarkSalt].
  */
 object BootAware {
 
