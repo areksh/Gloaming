@@ -19,6 +19,9 @@ class FileSkyCache(directory: File) : SkyCache {
     private val gridFile = File(directory, "oval.bin.gz")
     private val gridEtagFile = File(directory, "oval.etag")
 
+    /** The device time, in milliseconds as text, at which the grid was last seen to be current. */
+    private val gridCurrentFile = File(directory, "oval.current")
+
     init {
         directory.mkdirs()
     }
@@ -26,6 +29,23 @@ class FileSkyCache(directory: File) : SkyCache {
     override fun statusWrittenAt(): Long? = statusFile.takeIf { it.isFile }?.lastModified()
 
     override fun gridWrittenAt(): Long? = gridFile.takeIf { it.isFile }?.lastModified()
+
+    /**
+     * The note, where it is later than the grid's own file. One that is
+     * earlier was written about the grid this one replaced, and a grid is
+     * current when it is fetched whatever a note says.
+     */
+    override fun gridCurrentAt(): Long? {
+        val written = gridWrittenAt() ?: return null
+        val seen = runCatching {
+            gridCurrentFile.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()
+        }.getOrNull()
+        return if (seen != null && seen > written) seen else written
+    }
+
+    override fun gridSeenCurrent(at: Long) {
+        runCatching { gridCurrentFile.writeText(at.toString()) }
+    }
 
     override fun readStatus(): Pair<String, String?>? {
         if (!statusFile.isFile) return null

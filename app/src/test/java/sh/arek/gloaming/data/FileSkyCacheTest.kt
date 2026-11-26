@@ -66,4 +66,43 @@ class FileSkyCacheTest {
         assertEquals("""{"schema":1}""", body)
         assertNull(etag)
     }
+
+    /** A grid is current when it is fetched, so with no note it was current then. */
+    @Test
+    fun `a grid nobody has noted was last current when it was written`() {
+        cache().writeGrid(CachedGrid("\"grid-1\"", byteArrayOf(1)))
+
+        assertEquals(cache().gridWrittenAt(), cache().gridCurrentAt())
+    }
+
+    @Test
+    fun `remembers across instances when the grid was last seen to be current`() {
+        cache().writeGrid(CachedGrid("\"grid-1\"", byteArrayOf(1)))
+        val later = cache().gridWrittenAt()!! + 3 * 3_600_000L
+
+        cache().gridSeenCurrent(later)
+
+        assertEquals(later, cache().gridCurrentAt())
+    }
+
+    /**
+     * A note older than the grid's file was made about the grid before this
+     * one, by a process that died between writing the new grid and noting it.
+     */
+    @Test
+    fun `a note from before the grid was written says nothing about it`() {
+        cache().writeGrid(CachedGrid("\"grid-1\"", byteArrayOf(1)))
+        val written = cache().gridWrittenAt()!!
+
+        cache().gridSeenCurrent(written - 3_600_000L)
+
+        assertEquals(written, cache().gridCurrentAt())
+    }
+
+    @Test
+    fun `no grid was never current, whatever a note left behind says`() {
+        cache().gridSeenCurrent(1_000L)
+
+        assertNull(cache().gridCurrentAt())
+    }
 }

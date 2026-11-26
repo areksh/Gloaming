@@ -19,8 +19,18 @@ class SkySnapshot(
      * because the fetch failed or the server answered 304, it is when that
      * copy arrived: the status is republished with a new body every few
      * minutes, so a copy that has not been replaced in a long while is old
-     * whatever the server says about it. Where the grid was replaced upstream
-     * and the new one could not be had, the older of the two.
+     * whatever the server says about it.
+     *
+     * Where the grid was replaced upstream and the new one could not be had,
+     * it is when the held grid was last the one a status named (see
+     * [SkyCache.gridCurrentAt]): the reading is the sky as of the last check
+     * that found the map current, and no newer. Not when the grid's file was
+     * written. A map goes unchanged for hours on a quiet night, and dated by
+     * its file one failed fetch of its successor made a reading hours old on
+     * a phone that had checked it a quarter of an hour before.
+     *
+     * A status that names no map, and one with no grid held beneath it, are
+     * dated as the status alone: there is no map whose age could matter.
      *
      * Both ends are read from the device clock, so a clock that is simply
      * wrong cancels out. The server's own `generated` stamp is deliberately
@@ -51,6 +61,20 @@ interface SkyCache {
      */
     fun statusWrittenAt(): Long? = null
     fun gridWrittenAt(): Long? = null
+
+    /**
+     * When the held grid was last known to be the server's current one, by
+     * the device clock, or null where no grid is held or it cannot be told.
+     *
+     * Never before [gridWrittenAt], since a grid is current when it is
+     * fetched, and usually long after it: the repository notes it with
+     * [gridSeenCurrent] every time a status names the grid held. Defaulted to
+     * the file's time for a cache that keeps no such note.
+     */
+    fun gridCurrentAt(): Long? = gridWrittenAt()
+
+    /** Notes that the held grid was the server's current one at [at]. */
+    fun gridSeenCurrent(at: Long) = Unit
 }
 
 /**
@@ -87,7 +111,14 @@ class SkyRepository(
         val (status, statusArrived) = fetchStatus(statusUrl, cachedStatus)
         val grid = resolveGrid(manifest, status)
 
+        // As of the status that says so, which is not always now: a status
+        // served from the cache vouches for the grid only as of its own
+        // arrival.
+        if (grid.current && grid.grid != null && statusArrived != null) cache.gridSeenCurrent(statusArrived)
+
         val receivedAt = when {
+            // Nothing beneath the status whose age could differ from its own.
+            status.ovalEtag == null || grid.grid == null -> statusArrived
             grid.current -> statusArrived
             statusArrived == null || grid.arrived == null -> null
             else -> minOf(statusArrived, grid.arrived)
@@ -96,7 +127,8 @@ class SkyRepository(
     }
 
     /**
-     * A grid, whether it is the one the status names, and when it arrived.
+     * A grid, whether it is the one the status names, and for one that is
+     * not, when it last was.
      *
      * A grid the status names is as current as the status, however long ago it
      * was written: the grid often goes unchanged for hours.
@@ -143,7 +175,7 @@ class SkyRepository(
         // being taken as a word on the map.
         if (status.ovalEtag == null) {
             val held = cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
-            return ResolvedGrid(held, current = false, arrived = cache.gridWrittenAt())
+            return ResolvedGrid(held, current = false, arrived = cache.gridCurrentAt())
         }
         val haveCurrent = cached != null && cached.etag != null && cached.etag == status.ovalEtag
 
@@ -173,7 +205,7 @@ class SkyRepository(
         }
 
         val held = cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
-        return ResolvedGrid(held, current = confirmed, arrived = cache.gridWrittenAt())
+        return ResolvedGrid(held, current = confirmed, arrived = cache.gridCurrentAt())
     }
 
     /** How old the held status document is, or null when there is none. */

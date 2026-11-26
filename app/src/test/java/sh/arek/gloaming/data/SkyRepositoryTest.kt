@@ -80,6 +80,84 @@ class SkyRepositoryTest {
 
         override fun statusWrittenAt() = statusAt
         override fun gridWrittenAt() = gridAt
+
+        var currentAt: Long? = null
+        override fun gridCurrentAt() = currentAt ?: gridAt
+        override fun gridSeenCurrent(at: Long) {
+            currentAt = at
+        }
+    }
+
+    /**
+     * The grid often goes unchanged for hours, so the file is hours old on a
+     * phone that has checked it every quarter of an hour and been told each
+     * time it is still the one. Dated by the file, a single failed fetch of
+     * the map that replaces it - which is the moment activity starts - made
+     * the reading hours old, on a phone with nothing wrong with it.
+     */
+    @Test
+    fun `a replaced grid that cannot be fetched is as old as when it was last the current one`() = runTest {
+        var clock = 1_000L
+        val http = FakeFetcher().apply { ok(statusUrl, statusJson("etag-1").toByteArray(), "s1") }
+        val cache = FakeCache(grid = CachedGrid("etag-1", gridBytes(64)), gridAt = 10L)
+        val repository = SkyRepository(http, cache, now = { clock })
+        repository.refresh(manifest)
+
+        clock = 2_000L
+        http.ok(statusUrl, statusJson("etag-2").toByteArray(), "s2")
+        http.fails(ovalUrl)
+
+        assertEquals(1_000L, repository.refresh(manifest).receivedAt)
+    }
+
+    /** Confirmed by a status that was itself only the held copy, the grid is no newer than that copy. */
+    @Test
+    fun `a grid is seen to be current as of the status that says so, not the moment it was read`() = runTest {
+        val http = FakeFetcher().apply { fails(statusUrl) }
+        val cache = FakeCache(
+            status = statusJson("etag-1") to "status-1",
+            grid = CachedGrid("etag-1", gridBytes(64)),
+            statusAt = 400L,
+            gridAt = 10L,
+        )
+
+        repository(http, cache).refresh(manifest)
+
+        assertEquals(400L, cache.currentAt)
+    }
+
+    /**
+     * With no map held there is none whose age could matter, and what is
+     * wrong is that there is no map - which is what the poller then says,
+     * rather than that a reading it never had is too old.
+     */
+    @Test
+    fun `with no grid held and none to be had the reading is dated by the status`() = runTest {
+        val http = FakeFetcher().apply {
+            ok(statusUrl, statusJson("etag-1").toByteArray(), "s1")
+            fails(ovalUrl)
+        }
+
+        assertEquals(1_000L, repository(http, FakeCache()).refresh(manifest).receivedAt)
+    }
+
+    /**
+     * "No map I stand behind" is the status speaking, and is as old as the
+     * status: one held from before the phone went offline is not news.
+     */
+    @Test
+    fun `a status naming no map is dated as a status, whatever grid is held`() = runTest {
+        val fresh = FakeFetcher().apply { ok(statusUrl, statusJson(null).toByteArray(), "s2") }
+        val offline = FakeFetcher().apply { fails(statusUrl) }
+        fun cache() = FakeCache(
+            status = statusJson(null) to "s1",
+            grid = CachedGrid("etag-1", gridBytes(64)),
+            statusAt = 400L,
+            gridAt = 10L,
+        )
+
+        assertEquals(1_000L, repository(fresh, cache()).refresh(manifest).receivedAt)
+        assertEquals(400L, repository(offline, cache()).refresh(manifest).receivedAt)
     }
 
     @Test

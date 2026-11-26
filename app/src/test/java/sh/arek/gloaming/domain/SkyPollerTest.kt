@@ -171,6 +171,10 @@ class SkyPollerTest {
         override fun writeGrid(cached: CachedGrid) { g = cached }
         override fun statusWrittenAt() = statusAt
         override fun gridWrittenAt() = gridAt
+
+        var currentAt: Long? = null
+        override fun gridCurrentAt() = currentAt ?: gridAt
+        override fun gridSeenCurrent(at: Long) { currentAt = at }
     }
 
     private fun poller(
@@ -697,6 +701,83 @@ class SkyPollerTest {
 
         assertTrue(result.outcome.toString(), result.outcome is PollOutcome.TooOld)
         assertEquals(emptyList<Int>(), notifier.notified)
+    }
+
+    /**
+     * The moment activity starts is the moment the map is replaced, and one
+     * failed fetch of the new one then is ordinary. The map held was the
+     * current one at the last check, a quarter of an hour ago: no older than
+     * a held status of that age, which is decided on. Dated by its file it
+     * was hours old, the phone was told its reading was stale and a watch
+     * under way was ended.
+     */
+    @Test
+    fun `one failed fetch of a new map leaves the reading as old as the last check, not as the file`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+        val cache = Cache()
+        val before = nowMillis - 15 * 60_000L
+        poller(20, settingsAt(), state, notifier, cache = cache, now = { before }, arrival = { before }).poll()
+        // The file is from hours back: the map had not changed in that time.
+        cache.gridAt = nowMillis - 5 * 3_600_000L
+
+        val result = poller(
+            20, settingsAt(), state, notifier,
+            failing = setOf(ovalUrl), cache = cache, stormRunning = true,
+        ).poll()
+
+        assertTrue(result.outcome.toString(), result.outcome is PollOutcome.Quiet)
+        assertNull(state.value.lastError)
+        assertEquals(before, state.value.lastReadingAt)
+    }
+
+    /**
+     * And when the new map has been out of reach for long enough that the
+     * held one is too old to go by, the figure on the screen is still the one
+     * taken at the last good check, and is dated there: not moved back to
+     * when the file was written, which made a reading twenty minutes old on
+     * the screen read as hours old.
+     */
+    @Test
+    fun `a reading set aside as too old leaves the figure on the screen dated where it was taken`() = runTest {
+        val state = State()
+        val cache = Cache()
+        val before = nowMillis - 45 * 60_000L
+        poller(20, settingsAt(), state, Notifier(), cache = cache, now = { before }, arrival = { before }).poll()
+        cache.gridAt = nowMillis - 5 * 3_600_000L
+        cache.currentAt = null
+
+        val result = poller(20, settingsAt(), state, Notifier(), failing = setOf(ovalUrl), cache = cache).poll()
+
+        assertTrue(result.outcome.toString(), result.outcome is PollOutcome.TooOld)
+        assertEquals(before, state.value.lastReadingAt)
+    }
+
+    /** With no map at all, what is wrong is that there is no map. */
+    @Test
+    fun `says there is no map, not that a reading is too old, when none is held and none can be had`() = runTest {
+        val result = poller(20, settingsAt(), State(), Notifier(), failing = setOf(ovalUrl)).poll()
+
+        assertEquals(PollOutcome.NoGrid, result.outcome)
+    }
+
+    /**
+     * A phone that went offline holding a status that named no map knows
+     * only what it was told then. Hours on, that is a reading too old to go
+     * by like any other, and not a standing report that the map has stopped.
+     */
+    @Test
+    fun `a held status naming no map is too old in its turn, not a map still withdrawn`() = runTest {
+        val cache = Cache(
+            status = noCurrentMap to "etag",
+            g = CachedGrid("e1", grid(70)),
+            statusAt = nowMillis - 3 * 3_600_000L,
+            gridAt = nowMillis - 4 * 3_600_000L,
+        )
+
+        val result = poller(70, settingsAt(), State(), Notifier(), failing = setOf(statusUrl, ovalUrl), cache = cache).poll()
+
+        assertEquals(PollOutcome.TooOld(180), result.outcome)
     }
 
     // A background wake that crashes is worse than one that records a failure

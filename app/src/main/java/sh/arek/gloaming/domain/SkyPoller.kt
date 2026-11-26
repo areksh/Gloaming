@@ -192,11 +192,6 @@ class SkyPoller(
 
         val manifest = manifests.refresh()
         val snapshot = sky.refresh(manifest)
-        // Before the reading's age, which cannot see this: the status that
-        // says so is as fresh as any. No status is handed on, for the reason
-        // below - a watch should not keep the storm cadence for a storm
-        // nobody can vouch for.
-        if (snapshot.status.ovalEtag == null) return Attempt(PollOutcome.MapWithdrawn)
         val receivedAt = snapshot.receivedAt
         // Before anything is decided, because everything after this treats the
         // reading as the sky now. A copy that cannot be dated, or that the
@@ -214,6 +209,14 @@ class SkyPoller(
             val minutes = age?.takeIf { it >= 0 }?.let { it / 60_000L }
             return Attempt(PollOutcome.TooOld(minutes), readingAt = receivedAt)
         }
+        // A status that names no map, which the reading's age cannot see: the
+        // status that says so arrives as fresh as any. After the age all the
+        // same, since a status saying so that is itself hours old - held by a
+        // phone that has been offline since - is only an old reading, and is
+        // not the server saying anything now. No status is handed on, for the
+        // reason above: a watch should not keep the storm cadence for a storm
+        // nobody can vouch for.
+        if (snapshot.status.ovalEtag == null) return Attempt(PollOutcome.MapWithdrawn)
         val status = snapshot.status
         val grid = snapshot.grid ?: return Attempt(PollOutcome.NoGrid, status)
 
@@ -437,8 +440,15 @@ class SkyPoller(
             // it), so advancing the poll and leaving the reading undated made
             // the old figure read as just taken - the thing this is here to
             // stop. A stamp from the future is no better than none.
+            //
+            // Only for such a state, though. The reading set aside here is
+            // not the one on the screen: where that one is dated it keeps
+            // its date, and is not given the date of a copy nothing was
+            // taken from.
             is PollOutcome.TooOld -> previous.copy(
-                lastReadingAt = attempt.readingAt?.takeIf { it <= timestamp } ?: previous.readingAt,
+                lastReadingAt = previous.lastReadingAt
+                    ?: attempt.readingAt?.takeIf { it <= timestamp }
+                    ?: previous.readingAt,
                 lastPollAt = timestamp,
                 lastError = outcome.sentence(),
             )

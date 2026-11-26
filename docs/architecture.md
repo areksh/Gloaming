@@ -738,6 +738,10 @@ the project does not yet need.
   a reading is dated from when its status last arrived on this device, by
   this device's clock at both ends, and one more than half an hour old is not
   decided on (`SkyPoller.READING_MAX_AGE_MILLIS`, `PollOutcome.TooOld`).
+  A status that arrives naming a map the phone could not then fetch is
+  the same case, and the map held is dated from when a status last named it
+  (`SkyCache.gridCurrentAt`), not from when its file was written: a map
+  goes unchanged for hours on a quiet night, and is no older for that.
   **The source stopped**: NOAA can go on answering with the same map, and
   then everything arrives fresh. Only the Worker can see that, from the map's
   own observation time; after an hour it records the source as failing and
