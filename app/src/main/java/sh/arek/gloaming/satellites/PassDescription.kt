@@ -208,12 +208,7 @@ data class PassDescription(
                 // used to be Modest whatever that part was, so a pass bright
                 // all the way to 70 degrees that went out seconds before its
                 // peak was headlined low and ranked below lesser passes.
-                !pass.sunlitAtPeak ->
-                    if (height == Height.High && litShare(pass) >= LIT_SHARE_FOR_GOOD) {
-                        Prominence.Good
-                    } else {
-                        Prominence.Modest
-                    }
+                !pass.sunlitAtPeak -> if (isLitEnough(pass)) Prominence.Good else Prominence.Modest
                 height == Height.High && pass.rangeAtPeakKm <= CLOSE_KM -> Prominence.Striking
                 height != Height.Low -> Prominence.Good
                 else -> Prominence.Modest
@@ -230,6 +225,19 @@ data class PassDescription(
                 comesOutOfShadow = pass.leavesShadowAt != null,
             )
         }
+
+        /**
+         * Whether enough of [pass] is in sunlight for it to be worth going out
+         * for: lit at its highest, or dark there but a good pass by the part
+         * that was lit (see [LIT_SHARE_FOR_GOOD]).
+         *
+         * The one rule for it. The prominence, the outlook's sunlit gate, the
+         * timeline's dimming and Sky all ask this, so a pass the notification
+         * calls good is never one Tonight sets aside as in the shadow.
+         */
+        fun isLitEnough(pass: SatellitePass): Boolean =
+            pass.sunlitAtPeak ||
+                (pass.peakElevation >= HIGH_DEGREES && litShare(pass) >= LIT_SHARE_FOR_GOOD)
 
         /**
          * For a pass dark at its peak, the share of its climb it was lit for,

@@ -13,6 +13,7 @@ import sh.arek.gloaming.astronomy.Visibility
 import sh.arek.gloaming.data.HourlyCover
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.satellites.PassChannel
+import sh.arek.gloaming.satellites.PassDescription
 import sh.arek.gloaming.satellites.SatellitePass
 
 /** What kind of thing a recommendation is. How they rank is [Outlooks]' tiers, not this order. */
@@ -800,8 +801,9 @@ object Outlooks {
     private fun planetAltitude(candidate: Candidate, planet: PlanetTonight, night: Night): Double =
         night.input.planetAltitude(planet.body, candidate.at)
 
+    /** The rule the pass's own description uses, so "a good pass" is never set aside as in shadow. */
     private fun sunlit(candidate: Candidate): Gate? =
-        Gate.Sunlit.takeIf { candidate.pick.pass?.sunlitAtPeak == false }
+        Gate.Sunlit.takeIf { candidate.pick.pass?.let { !PassDescription.isLitEnough(it) } ?: false }
 
     private fun aurora(candidate: Candidate, night: Night): Gate? {
         if (candidate.pick.kind != PickKind.Aurora) return null

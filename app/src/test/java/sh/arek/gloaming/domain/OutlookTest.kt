@@ -19,6 +19,8 @@ import sh.arek.gloaming.astronomy.Visibility
 import sh.arek.gloaming.data.HourlyCover
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.satellites.PassChannel
+import sh.arek.gloaming.satellites.PassDescription
+import sh.arek.gloaming.satellites.Prominence
 import sh.arek.gloaming.satellites.SatellitePass
 import sh.arek.gloaming.ui.OutlookWords
 
@@ -352,6 +354,25 @@ class OutlookTest {
         val report = Outlooks.of(tonight(passes = listOf(iss)), input())
 
         assertEquals(Gate.Sunlit, report.excluded.single().gate)
+    }
+
+    /**
+     * Lit for nine tenths of its climb to 70 degrees and dark only for the
+     * last half minute before its peak: the notification calls it a good
+     * pass, and Tonight used to set it aside as in the earth's shadow.
+     */
+    @Test
+    fun `a pass lit for most of its climb is picked, as its description calls it good`() {
+        val rises = at("2026-12-13T19:10:00Z")
+        val iss = pass(rises + 5 * MINUTE, elevation = 70.0, sunlitAtPeak = false)
+            .copy(risesAt = rises, setsAt = rises + 10 * MINUTE, entersShadowAt = rises + 270_000L)
+
+        val report = Outlooks.of(tonight(passes = listOf(iss)), input())
+
+        assertEquals(
+            Prominence.Good to listOf(Pick(PickKind.Pass, iss.name, iss.peaksAt, pass = iss)),
+            PassDescription.of(iss, observerIsDark = true).prominence to (report.outlook as? Outlook.GoOut)?.picks,
+        )
     }
 
     @Test

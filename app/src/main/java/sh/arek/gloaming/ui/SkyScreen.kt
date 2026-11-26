@@ -34,6 +34,7 @@ import sh.arek.gloaming.domain.FindTarget
 import sh.arek.gloaming.domain.SkyList
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.PassChannel
+import sh.arek.gloaming.satellites.PassDescription
 import sh.arek.gloaming.ui.theme.LocalPalette
 
 /** The Sky tab's list, reached by tag from a test. */
@@ -282,13 +283,14 @@ private fun LazyListScope.rows(subjects: List<RowSubject>, onOpen: (String) -> U
 /**
  * One row: when, what, and the line under it, worded as the sheet heads it.
  * A pass in the earth's shadow at its highest says so, since that is what
- * decides whether it is worth looking up for.
+ * decides whether it is worth looking up for - unless enough of it was lit
+ * before that to make it a good pass, by the rule the outlook uses.
  */
 @Composable
 private fun SkyRow(subject: RowSubject, onOpen: () -> Unit) {
     val palette = LocalPalette.current
     val heading = heading(subject) ?: return
-    val shadow = (subject as? RowSubject.Pass)?.pass?.sunlitAtPeak == false
+    val shadow = (subject as? RowSubject.Pass)?.pass?.let { !PassDescription.isLitEnough(it) } ?: false
     Column(
         modifier = Modifier
             .fillMaxWidth()
