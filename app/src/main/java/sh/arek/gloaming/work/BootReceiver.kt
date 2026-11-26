@@ -50,7 +50,7 @@ class BootReceiver : BroadcastReceiver() {
         // prevent - so it degrades to a logged error instead.
         runCatching {
             val settings = BootAware.pollSettings(application).read()
-            if (!settings.alertsEnabled) {
+            if (!PollAlarm.wanted(settings)) {
                 Notes.i(application, TAG, "alerts are off; not rescheduling after $action")
                 return@runCatching
             }

@@ -2,8 +2,15 @@ package sh.arek.gloaming.work
 
 import kotlin.random.Random
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import sh.arek.gloaming.data.UserSettings
+import sh.arek.gloaming.domain.PollOutcome
+import sh.arek.gloaming.domain.PollPlan
+import sh.arek.gloaming.domain.PollResult
+import sh.arek.gloaming.domain.PollingPolicy
 
 /**
  * The delay the scheduler actually asks for.
@@ -84,5 +91,64 @@ class PollAlarmTest {
     @Test
     fun `is deterministic for a given source of randomness`() {
         assertEquals(PollAlarm.delayMillis(15, Random(7)), PollAlarm.delayMillis(15, Random(7)))
+    }
+
+    // --- whether there should be a wake at all ---
+
+    private val located = UserSettings(latitude = 55.95, longitude = -3.19)
+
+    private fun outcome(minutes: Int) = RefreshOutcome(
+        aurora = PollResult(
+            outcome = PollOutcome.AlertsDisabled,
+            next = PollPlan(delayMinutes = minutes, reason = PollingPolicy.Reason.QUIET),
+        ),
+        passWakeMinutes = null,
+        eventWakeMinutes = null,
+    )
+
+    /**
+     * The one rule, and it is the pollers' own: with alerts off the aurora poll
+     * answers "alerts disabled" and the pass and calendar checks go dormant,
+     * whatever their own switches say, so a wake could only find that out and
+     * go back to sleep.
+     */
+    @Test
+    fun `a wake is wanted exactly while alerts are on`() {
+        assertTrue(PollAlarm.wanted(located))
+        assertFalse(PollAlarm.wanted(located.copy(alertsEnabled = false)))
+        assertFalse(
+            "the pass and calendar switches do not keep the checks alive on their own",
+            PollAlarm.wanted(
+                located.copy(alertsEnabled = false, passAlertsEnabled = true, eventAlertsEnabled = true),
+            ),
+        )
+    }
+
+    /**
+     * The wake chain has to be something the switch can stop. A check from the
+     * screen - pull to refresh, a saved position, the end of setup - used to
+     * arm the next wake whatever the settings, and each wake armed the one
+     * after it on the way out, so with alerts off one pull to refresh started
+     * a chain of wakes that each found alerts disabled, until the next reboot.
+     * And a poll in flight when the switch went off put back, in its `finally`,
+     * the alarm the switch had just cancelled.
+     */
+    @Test
+    fun `a check with alerts off leaves no wake behind`() {
+        val off = located.copy(alertsEnabled = false)
+
+        assertNull(PollAlarm.afterCheck(off, outcome(30)))
+        assertNull("not even at the flat interval", PollAlarm.afterCheck(off, null))
+    }
+
+    @Test
+    fun `a check with alerts on arms what the check asked for`() {
+        assertEquals(30, PollAlarm.afterCheck(located, outcome(30)))
+    }
+
+    /** A check that got nowhere still leaves a schedule behind. */
+    @Test
+    fun `a check that returned nothing arms the flat interval`() {
+        assertEquals(20, PollAlarm.afterCheck(located.copy(pollIntervalMinutes = 20), null))
     }
 }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.SystemClock
 import kotlin.random.Random
 import sh.arek.gloaming.data.BootAware
+import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.wakePreferences
 
 /**
@@ -57,6 +58,44 @@ object PollAlarm {
      */
     fun provisionalMinutes(intervalMinutes: Int): Int =
         maxOf(intervalMinutes, PROVISIONAL_FLOOR_MINUTES)
+
+    /**
+     * Whether there should be a wake at all.
+     *
+     * One answer, asked by everything that arms the alarm: opening the app,
+     * the boot receiver, a check from the screen, and the poll itself on its
+     * way out. Each used to decide for itself, and two of them did not ask: a
+     * check from the screen and the end of a poll armed the next wake whatever
+     * the settings, so one pull to refresh with alerts off started a chain of
+     * wakes that each found alerts disabled, until the next reboot.
+     *
+     * The rule is what the pollers do, and has to stay that. With alerts off
+     * the aurora poll answers "alerts disabled" and the pass and calendar
+     * checks go dormant whatever their own switches say, so there is nothing a
+     * wake could do. If those switches ever come to stand on their own, this
+     * is the line that has to change with them.
+     */
+    fun wanted(settings: UserSettings): Boolean = settings.alertsEnabled
+
+    /**
+     * What the alarm should be once a check has finished: the minutes to arm
+     * it for, or null for no alarm.
+     *
+     * @param settings as they stand now, read after the check and not before
+     *   it. A check takes up to three quarters of a minute, and alerts
+     *   switched off in that time must stay off.
+     * @param outcome what the check found, or null if it never returned.
+     */
+    fun afterCheck(settings: UserSettings, outcome: RefreshOutcome?): Int? {
+        if (!wanted(settings)) return null
+        return outcome?.nextWakeMinutes(settings.pollIntervalMinutes) ?: settings.pollIntervalMinutes
+    }
+
+    /** Arms or cancels the alarm as [afterCheck] says. */
+    fun rearm(context: Context, settings: UserSettings, outcome: RefreshOutcome?) {
+        val minutes = afterCheck(settings, outcome)
+        if (minutes == null) cancel(context) else schedule(context, minutes)
+    }
 
     /**
      * Queues the next poll.

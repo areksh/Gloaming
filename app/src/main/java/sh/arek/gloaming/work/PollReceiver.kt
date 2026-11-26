@@ -109,7 +109,7 @@ class PollReceiver : BroadcastReceiver() {
             } catch (error: Throwable) {
                 Notes.w(application, TAG, "poll failed", error)
             } finally {
-                // Always queue the next wake, whatever happened. A poll that
+                // Always queue the next wake, however the poll went. A poll that
                 // throws must not end the schedule and leave the app asleep.
                 // Once per wake, which is often enough for a log measured in
                 // days and costs nothing on a wake that is already happening.
@@ -127,9 +127,15 @@ class PollReceiver : BroadcastReceiver() {
                 // one. A poll killed before it reaches here leaves the
                 // incomplete record behind, and that absence is the whole
                 // signal - see WakeAudit.
+                //
+                // Unless alerts have been switched off, in which case there is
+                // no next wake and the provisional one is taken down too. The
+                // settings are read here, after the poll, so that a switch
+                // thrown while it was running is obeyed rather than undone. If
+                // they cannot be read - locked, with before-unlock alerting
+                // off - nothing is changed and the provisional wake stands.
                 runCatching {
-                    val flat = BootAware.pollSettings(application).read().pollIntervalMinutes
-                    PollAlarm.schedule(application, outcome?.nextWakeMinutes(flat) ?: flat)
+                    PollAlarm.rearm(application, BootAware.pollSettings(application).read(), outcome)
                 }.onFailure { Notes.w(application, TAG, "could not schedule the next wake", it) }
                 runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
                 pending.finish()

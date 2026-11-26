@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
         // switched off - one that can only find alerts disabled and go back to
         // sleep.
         val settings = Graph.settings(this).read()
-        if (settings.alertsEnabled) {
+        if (PollAlarm.wanted(settings)) {
             PollAlarm.schedule(this, settings.pollIntervalMinutes)
         }
 
@@ -902,7 +902,10 @@ private fun GloamingApp(
                     // The soonest of the three, not the aurora interval alone.
                     // Taking only aurora's could push the next wake out past a
                     // pass alert already due, and deliver it after the pass.
-                    PollAlarm.schedule(context, it.nextWakeMinutes(settings.pollIntervalMinutes))
+                    // And only while alerts are on: this runs for a pull to
+                    // refresh too, and must not start a chain of wakes that
+                    // the switch has turned off. See PollAlarm.wanted.
+                    PollAlarm.rearm(context, settings, it)
                 }
                 .onFailure { Log.w("Gloaming", "check now failed", it) }
             alertState = stateStore.read()

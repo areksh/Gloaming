@@ -573,6 +573,27 @@ class PassPollerTest {
         assertTrue(notifier.announced.isEmpty())
     }
 
+    /**
+     * The main switch stops pass alerts too, whatever the pass switch says.
+     * `PollAlarm.wanted` arms no wake at all with alerts off on the strength
+     * of this, so if the pass switch ever comes to stand on its own, that rule
+     * has to change in the same commit.
+     */
+    @Test
+    fun `says nothing with alerts off even though pass alerts are on`() = runTest {
+        val from = 1637712000000L
+        val now = firstVisiblePass(from).peaksAt - 20 * 60_000L
+        val settings = settings().also {
+            it.value = it.value.copy(alertsEnabled = false, passAlertsEnabled = true)
+        }
+        val notifier = Notifier()
+
+        val result = poller(settings, State(), notifier, Cache(document, 600_000L), now).poll()
+
+        assertEquals(PassPlanner.Decision.Nothing, result.decision)
+        assertTrue(notifier.announced.isEmpty())
+    }
+
     /** No elements, no network, no crash: it comes back later. */
     @Test
     fun `survives having nothing to predict from`() = runTest {

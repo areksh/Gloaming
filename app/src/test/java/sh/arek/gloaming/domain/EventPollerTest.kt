@@ -228,6 +228,25 @@ class EventPollerTest {
         assertTrue(notifier.told.isEmpty())
     }
 
+    /**
+     * The main switch stops calendar alerts too, whatever the calendar switch
+     * says. `PollAlarm.wanted` arms no wake at all with alerts off on the
+     * strength of this, so if the calendar switch ever comes to stand on its
+     * own, that rule has to change in the same commit.
+     */
+    @Test
+    fun `stays dormant with alerts off even though calendar alerts are on`() = runTest {
+        val settings = Settings(located.copy(alertsEnabled = false, eventAlertsEnabled = true))
+        val notifier = Notifier()
+        val calls = mutableListOf<Long>()
+
+        val result = poller(settings, State(), notifier, at("2027-08-02T08:00:00Z"), calls = calls).poll()
+
+        assertEquals(EventPlanner.Decision.Nothing, result.decision)
+        assertTrue(notifier.told.isEmpty())
+        assertTrue(calls.isEmpty())
+    }
+
     /** A calendar that throws must not end the schedule. */
     @Test
     fun `records a failure and still asks to come back`() = runTest {
