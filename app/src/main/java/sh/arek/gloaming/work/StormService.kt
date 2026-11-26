@@ -19,8 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import sh.arek.gloaming.Graph
 import sh.arek.gloaming.astronomy.Darkness
@@ -113,17 +111,36 @@ class StormService : Service() {
         manual = false
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         scope.cancel()
+        takeDownNotification()
         super.onDestroy()
     }
 
     /**
-     * Polls until the display fades, the sky closes in, it gets light, or the
-     * cap is reached.
-     *
-     * The cap is a safety net rather than a feature: a bug that left this
-     * running would hold a wake lock all night, which is the worst thing this
-     * app could do to a phone.
+     * Set once the service is going, under the same lock every update of the
+     * notification takes: after it, nothing posts.
      */
+    private var destroyed = false
+
+    /**
+     * Removes the ongoing notification for good.
+     *
+     * The system does this itself when a foreground service is destroyed, and
+     * that is not enough on its own. The loop updates the notification from
+     * another thread, and an update that lands after the system's removal
+     * posts it again as an ordinary notification belonging to nothing - still
+     * marked ongoing, so it cannot be swiped away, and with a "Stop watching"
+     * button that stops a service which is not running. The loop no longer
+     * shows anything once the watch is cancelled (see [StormWatch.run]); this
+     * closes what is left, an update already past that check when the service
+     * is destroyed. Whichever of the two takes the lock first, the notification
+     * ends up gone.
+     */
+    @Synchronized
+    private fun takeDownNotification() {
+        destroyed = true
+        runCatching { getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
+    }
+
     /**
      * How long this watch may run, from the user's setting.
      *
@@ -149,39 +166,34 @@ class StormService : Service() {
         return user.watchDuration.capMillis(now, endsAt)
     }
 
+    /** The loop itself is [StormWatch.run]; this is what it needs from Android. */
     private suspend fun watch(capMillis: Long) {
-        val startedAt = System.currentTimeMillis()
-
-        while (scope.isActive) {
-            // Waits before polling rather than after. Storm mode is entered as
-            // the result of a poll that has only just finished, so an immediate
-            // one would re-fetch what is already known.
-            delay(StormMode.POLL_MINUTES * 60_000L)
-
-            // A watch that is stopped while its poll is in flight is cancelled,
-            // not failed: the cancellation goes on up and ends this loop, where
-            // caught it would have gone round again in a destroyed service.
-            val result = runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
-                .onFailure { Log.w(TAG, "storm poll failed", it) }
-                .getOrNull()
-
-            if (result != null) {
+        val ended = StormWatch.run(
+            capMillis = capMillis,
+            now = System::currentTimeMillis,
+            poll = {
+                // A watch that is stopped while its poll is in flight is
+                // cancelled, not failed: the cancellation goes on up and ends
+                // the loop, where caught it would have gone round again in a
+                // destroyed service.
+                runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
+                    .onFailure { Log.w(TAG, "storm poll failed", it) }
+                    .getOrNull()
+            },
+            manual = { manual },
+            show = { result ->
                 Notes.i(applicationContext, TAG, "storm poll: ${result.outcome} (storm=${result.storm})")
                 updateNotification(result.outcome)
-                // A watch the user started runs until they end it or the cap
-                // does. They are outside looking at a sky the model has not
-                // caught up with, which is the whole reason to ask for it.
-                if (!result.storm && !manual) {
-                    Notes.i(applicationContext, TAG, "display is over; leaving storm mode")
-                    break
-                }
-            }
-
-            if (System.currentTimeMillis() - startedAt > capMillis) {
-                Notes.i(applicationContext, TAG, "storm mode hit its time limit; stopping")
-                break
-            }
-        }
+            },
+        )
+        Notes.i(
+            applicationContext,
+            TAG,
+            when (ended) {
+                StormWatch.Ended.DisplayOver -> "display is over; leaving storm mode"
+                StormWatch.Ended.TimeLimit -> "storm mode hit its time limit; stopping"
+            },
+        )
 
         // With the start id rather than without: an automatic watch ending at
         // the moment the user taps "watch now" would otherwise take their
@@ -204,7 +216,10 @@ class StormService : Service() {
         }
     }
 
+    /** Not after the service has gone: see [takeDownNotification]. */
+    @Synchronized
     private fun updateNotification(outcome: PollOutcome) {
+        if (destroyed) return
         val text = when (outcome) {
             is PollOutcome.Notified -> "${outcome.probability}% overhead now"
             is PollOutcome.Quiet -> "${outcome.probability}% overhead now"
