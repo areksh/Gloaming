@@ -179,14 +179,24 @@ class StormService : Service() {
                 // what lets cloud end a watch at all; see WatchCloud. Not for
                 // a watch the user started, which no reading can end: there
                 // is nothing to ask the forecast for.
-                if (!manual) cloud.refresh()
-                // A watch that is stopped while its poll is in flight is
-                // cancelled, not failed: the cancellation goes on up and ends
-                // the loop, where caught it would have gone round again in a
-                // destroyed service.
-                runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
-                    .onFailure { Log.w(TAG, "storm poll failed", it) }
-                    .getOrNull()
+                //
+                // And only when no other check is running, by CheckLock: one
+                // that is would announce what this poll is about to, and this
+                // one would then announce it again. Not queued behind it
+                // either - it is doing the same work, and polls two minutes
+                // apart would pile up behind a slow one. A poll skipped is a
+                // poll that came back with nothing; the next is two minutes
+                // off.
+                CheckLock.CHECKS.ifFree {
+                    if (!manual) cloud.refresh()
+                    // A watch that is stopped while its poll is in flight is
+                    // cancelled, not failed: the cancellation goes on up and
+                    // ends the loop, where caught it would have gone round
+                    // again in a destroyed service.
+                    runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
+                        .onFailure { Log.w(TAG, "storm poll failed", it) }
+                        .getOrNull()
+                }
             },
             manual = { manual },
             show = { result ->

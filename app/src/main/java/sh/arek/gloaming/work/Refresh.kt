@@ -185,16 +185,35 @@ object Refresh {
      * same reason `everything` exists at all - and the constrained caller is
      * the one that has to set the bar.
      *
+     * One check at a time, by [CheckLock.CHECKS]: a refresh waits for one
+     * already running - "check now" behind the alarm's, or the other way
+     * round - and the wait comes out of its budget, so that a poll in a
+     * broadcast still ends inside the broadcast's sixty seconds. One that
+     * waits out its whole budget runs no stage at all: each is skipped for
+     * want of time, says so, and asks for the retry wake. The check it waited
+     * on was doing the same work.
+     *
      * @param budgetMillis a backstop on the whole refresh, over and above the
-     *   per-stage shares. It only bites when a stage overruns its own.
+     *   per-stage shares. It only bites when a stage overruns its own, or the
+     *   wait for another check is long.
      */
     suspend fun everything(
         context: Context,
         tag: String,
         budgetMillis: Long = POLL_BUDGET_MILLIS,
     ): RefreshOutcome {
-        val application = context.applicationContext
         val deadline = System.currentTimeMillis() + budgetMillis
+        return CheckLock.CHECKS.within(budgetMillis) { held ->
+            if (!held) {
+                Notes.w(context.applicationContext, tag, "another check ran for the whole poll budget")
+            }
+            everythingBy(context, tag, deadline)
+        }
+    }
+
+    /** [everything], once it has its turn, with what is left until [deadline]. */
+    private suspend fun everythingBy(context: Context, tag: String, deadline: Long): RefreshOutcome {
+        val application = context.applicationContext
         val remaining = { deadline - System.currentTimeMillis() }
         val timedOut = mutableListOf<String>()
 

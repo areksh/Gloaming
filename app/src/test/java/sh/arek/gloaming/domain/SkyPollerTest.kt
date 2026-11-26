@@ -2,6 +2,7 @@ package sh.arek.gloaming.domain
 
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -178,7 +179,7 @@ class SkyPollerTest {
         state: State,
         notifier: Notifier,
         failing: Set<String> = emptySet(),
-        weather: Weather = Weather(),
+        weather: WeatherSource = Weather(),
         darkness: Darkness = Darkness.Now(endsAt = null),
         localMinuteOfDay: Int = 2 * 60,
         stormRunning: Boolean = false,
@@ -223,6 +224,83 @@ class SkyPollerTest {
         // Edinburgh: latitude 56 rounds from 55.95, longitude 357 from -3.19.
         UserSettings(latitude = 55.95, longitude = -3.19, threshold = threshold),
     )
+
+    /**
+     * Two checks over the same state - the live watch's poll every two
+     * minutes, and the alarm's; or "check now" and a background check - each
+     * read the state, decided and notified before either recorded what it had
+     * done, so both announced the same display. The forecast fetch in the
+     * middle of a poll is where they overlap.
+     */
+    @Test
+    fun `two checks at once over the same state announce once`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+        val settings = settingsAt()
+        val slow = SlowSky(takesMillis = 1_000L, cover = CloudCover(0, 0, 0, 0))
+        val checks = sh.arek.gloaming.work.CheckLock()
+
+        val first = launch { checks.taking { poller(70, settings, state, notifier, weather = slow).poll() } }
+        val second = launch { checks.taking { poller(70, settings, state, notifier, weather = slow).poll() } }
+        first.join()
+        second.join()
+
+        assertEquals(listOf(70), notifier.notified)
+    }
+
+    /**
+     * The live watch polls every two minutes. Behind a check that holds the
+     * lock it would only repeat that check's work once it got its turn, and a
+     * queue of them could build up behind a slow one; so it does not wait.
+     */
+    @Test
+    fun `a poll that will not wait is skipped while a check holds the lock`() = runTest {
+        val checks = sh.arek.gloaming.work.CheckLock()
+        var skipped: Int? = -1
+
+        val holding = launch { checks.taking { kotlinx.coroutines.delay(1_000) } }
+        kotlinx.coroutines.yield()
+        skipped = checks.ifFree { 7 }
+        holding.join()
+
+        assertEquals(null, skipped)
+        assertEquals(7, checks.ifFree { 7 })
+    }
+
+    /**
+     * A refresh waits for its turn only as long as its budget, so that a poll
+     * in a broadcast still ends inside the broadcast's limit; with the budget
+     * spent waiting it goes on without the lock, and finds no time for any
+     * stage.
+     */
+    @Test
+    fun `a check waits for its turn only as long as its budget`() = runTest {
+        val checks = sh.arek.gloaming.work.CheckLock()
+        val holding = launch { checks.taking { kotlinx.coroutines.delay(10_000) } }
+        kotlinx.coroutines.yield()
+
+        val late = checks.within(3_000L) { held -> held }
+        holding.join()
+        val prompt = checks.within(3_000L) { held -> held }
+
+        assertEquals(false, late)
+        assertEquals(true, prompt)
+        assertEquals("given back", 7, checks.ifFree { 7 })
+    }
+
+    /** A check that throws or is cancelled gives the lock back. */
+    @Test
+    fun `the lock is given back after a throw and after a cancellation`() = runTest {
+        val checks = sh.arek.gloaming.work.CheckLock()
+
+        runCatching { checks.taking { throw java.io.IOException("offline") } }
+        val cancelled = launch { checks.taking { kotlinx.coroutines.delay(10_000) } }
+        kotlinx.coroutines.yield()
+        cancelled.cancel()
+        cancelled.join()
+
+        assertEquals(7, checks.ifFree { 7 })
+    }
 
     @Test
     fun `notifies when the local probability crosses the threshold`() = runTest {
