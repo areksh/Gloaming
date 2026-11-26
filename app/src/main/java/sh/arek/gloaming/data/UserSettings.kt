@@ -831,6 +831,16 @@ data class AlertState(
      */
     val announcedComets: Set<String> = emptySet(),
     /**
+     * The comets whose goodbye has been said, by name, with when.
+     *
+     * Kept for [sh.arek.gloaming.domain.EventPlanner.COMET_COMEBACK_HOLD_MILLIS]
+     * after the notice and no longer. A comet back in that time is announced
+     * again only if it is well clear of the threshold it fell below - so one
+     * that wanders either side of the edge is not news twice a day. See
+     * [sh.arek.gloaming.domain.EventPlanner.mayAnnounceAgain].
+     */
+    val fadedComets: Map<String, Long> = emptyMap(),
+    /**
      * The pass the live tracker has been asked to follow, if any.
      *
      * Held rather than carried in the alarm alone so that a reboot between

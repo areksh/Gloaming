@@ -43,6 +43,7 @@ class AlertStateChangeTest {
         nextEventCheckAt = 1_700_000_300_000,
         eventCheckFingerprint = "f0e1d2c3b4a5968778695a4b3c2d1e0f",
         announcedComets = setOf("C/1995 O1 (Hale-Bopp)"),
+        fadedComets = mapOf("C/2020 F3 (NEOWISE)" to 1_700_000_250_000),
         syncedEvents = setOf("SolarEclipse|1817197223000|42"),
         syncedDestination = sh.arek.gloaming.data.CalendarSync.OwnCalendar,
         pendingVerdict = """{"atMillis":$alertAt,"channel":"Aurora","probability":45}""",

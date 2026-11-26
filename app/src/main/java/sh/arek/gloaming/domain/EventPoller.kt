@@ -3,7 +3,9 @@ package sh.arek.gloaming.domain
 import sh.arek.gloaming.astronomy.Noctilucent
 import sh.arek.gloaming.astronomy.SkyCalendar
 import sh.arek.gloaming.astronomy.SkyEvent
+import sh.arek.gloaming.comets.CometsDocument
 import sh.arek.gloaming.comets.Comets
+import sh.arek.gloaming.data.AlertState
 import sh.arek.gloaming.data.AlertStateStore
 import sh.arek.gloaming.data.CometRepository
 import sh.arek.gloaming.data.ManifestRepository
@@ -144,6 +146,7 @@ class EventPoller(
         val published = runCatchingUnlessCancelled { comets.refresh(manifests.refresh()) }
             .getOrElse { comets.cached() }
         val byComet = Comets.byComet(published, latitude, longitude, user, at)
+        val watch = cometWatch(published, byComet, held, user, latitude, longitude, at)
 
         // Tonight's noctilucent prompt is merged in here rather than coming
         // from the calendar, because it is a condition rather than a dated
@@ -153,18 +156,17 @@ class EventPoller(
         val events = calendar.events(latitude, longitude, at) { now() >= buildBy } +
             listOfNotNull(Noctilucent.event(latitude, longitude, at)) +
             byComet.values
+        // What may be announced: all of it, less a comet back at the edge it
+        // fell from days ago. Still in the calendar and still synced; just not
+        // news. See EventPlanner.mayAnnounceAgain.
+        val alertable = events.filter { event -> watch.heldBack.none { it === event } }
 
         // What has been said, less anything said about a comet that has since
         // had its goodbye - which is this check's own goodbyes too, further
         // down. Let go before deciding, so a comet that is back in the
         // calendar is one this check can speak about.
-        val known = held.copy(
-            announcedEvents = EventPlanner.releaseComets(
-                held.announcedEvents,
-                followed = byComet.filterKeys { it in held.announcedComets }.values,
-            ),
-        )
-        val pending = EventPlanner.due(events, at, user, known)
+        val known = held.copy(announcedEvents = watch.release(held.announcedEvents, held.announcedComets))
+        val pending = EventPlanner.due(alertable, at, user, known)
 
         // The forecast is only worth a request when something is about to be
         // announced for tonight, which is the same reason the other two
@@ -179,7 +181,7 @@ class EventPoller(
         }
 
         val decision = EventPlanner.decide(
-            events = events,
+            events = alertable,
             now = at,
             settings = user,
             state = known,
@@ -194,10 +196,10 @@ class EventPoller(
         val spokenAbout = announced
             ?.let { decision -> byComet.entries.firstOrNull { it.value === decision.event }?.key }
 
-        sayGoodbyeToFadedComets(held, byComet)
+        for (name in watch.faded) notifier.notifyCometFaded(name)
         val wake = EventPlanner.nextWake(
             decision,
-            events,
+            alertable,
             at,
             user,
             known.copy(
@@ -232,13 +234,16 @@ class EventPoller(
         state.update { current ->
             // A comet's notices are kept while it is followed, and no longer:
             // the same rule as above, applied to what is on record now.
-            val followed = byComet.filterKeys { it in current.announcedComets }.values
-            val stillSaid = EventPlanner.releaseComets(current.announcedEvents, followed)
+            val stillSaid = watch.release(current.announcedEvents, current.announcedComets)
             AlertStateChange.synced(syncedBefore, syncedAfter)(
                 current.copy(
                     announcedEvents = EventPlanner.prune(stillSaid + listOfNotNull(said), at),
-                    announcedComets = (current.announcedComets intersect byComet.keys) +
+                    announcedComets = watch.stillFollowed(current.announcedComets) +
                         listOfNotNull(spokenAbout),
+                    fadedComets = EventPlanner.recentFades(
+                        current.fadedComets + watch.faded.associateWith { at },
+                        at,
+                    ) - listOfNotNull(spokenAbout).toSet(),
                     nextEventCheckAt = wake,
                     eventCheckFingerprint = inputs,
                 ),
@@ -248,23 +253,103 @@ class EventPoller(
     }
 
     /**
-     * Says goodbye to any comet that has stopped being worth going out for.
+     * What this check makes of the comets it has spoken about, and of those it
+     * has said goodbye to.
      *
-     * A comet leaves the list either by fading below the threshold or by
-     * dropping out of the published document, and both mean the same thing to
-     * somebody who was told to look for it. Exactly one notice each way: the
-     * name is forgotten as the notice goes out, so a comet cannot say goodbye
-     * twice, and a comet that brightens again is announced again from scratch -
-     * which needs what was said about it forgotten too, and that is
-     * [EventPlanner.releaseComets].
+     * @param followed by name, the calendar entries of the comets still
+     *   followed: spoken about, not since said to have faded, and still
+     *   listed - or listed but for a measurement that has grown too old.
+     * @param faded the comets whose goodbye is due on this check.
+     * @param heldBack the entries of comets back too soon after their goodbye,
+     *   and no clearer of the threshold, to be announced again.
+     * @param known false when there is no comet document at all.
      */
-    private fun sayGoodbyeToFadedComets(
-        held: sh.arek.gloaming.data.AlertState,
-        byComet: Map<String, SkyEvent>,
+    private class CometWatch(
+        val followed: Map<String, SkyEvent>,
+        val faded: Set<String>,
+        val heldBack: List<SkyEvent>,
+        private val known: Boolean,
     ) {
-        for (name in held.announcedComets - byComet.keys) {
-            notifier.notifyCometFaded(name)
+        /** [keys] less what was said about any comet in [announced] no longer followed. */
+        fun release(keys: Set<String>, announced: Set<String>): Set<String> =
+            if (!known) keys
+            else EventPlanner.releaseComets(keys, followed.filterKeys { it in announced }.values)
+
+        /** Those of [announced] still followed. */
+        fun stillFollowed(announced: Set<String>): Set<String> =
+            if (!known) announced else announced intersect followed.keys
+    }
+
+    /**
+     * Which comets this check still follows, which it says goodbye to, and
+     * which it holds back.
+     *
+     * A comet leaves the list by fading below the threshold or by dropping
+     * out of the published document, and both mean the same thing to somebody
+     * who was told to look for it: one goodbye, and the record of what was
+     * said let go with it ([EventPlanner.releaseComets]), so that a comet
+     * which really brightens again can be announced from scratch.
+     *
+     * Two things that look like leaving are not, and used to be taken for it.
+     * No document at all - a refresh that failed with nothing cached - says
+     * nothing about any comet, so nothing changes. And a comet that is off the
+     * list only because its last measurement is now too old to count, with
+     * nothing seen to have changed, is still followed: it is worked out again
+     * as though the measurement still counted, and if that lists it, it stays.
+     * Either way round, a comet that wandered across the threshold was a
+     * goodbye on the way out and a fresh announcement on the way back.
+     *
+     * And one that does come back within [EventPlanner.COMET_COMEBACK_HOLD_MILLIS]
+     * of its goodbye is held back unless it is now well clear of the
+     * threshold: see [EventPlanner.mayAnnounceAgain].
+     */
+    private fun cometWatch(
+        published: CometsDocument?,
+        byComet: Map<String, SkyEvent>,
+        held: AlertState,
+        user: UserSettings,
+        latitude: Double,
+        longitude: Double,
+        at: Long,
+    ): CometWatch {
+        if (published == null) return CometWatch(emptyMap(), emptySet(), emptyList(), known = false)
+
+        val missing = held.announcedComets - byComet.keys
+        // Worked out only when a followed comet is missing: a second sweep of
+        // the year for every comet in the document.
+        val listedButForStaleness = if (missing.isEmpty()) {
+            emptyMap()
+        } else {
+            Comets.byComet(
+                published,
+                latitude,
+                longitude,
+                user.copy(cometObservationStaleDays = Int.MAX_VALUE),
+                at,
+            ).filterKeys { it in missing }
         }
+        val followed = byComet + listedButForStaleness
+
+        val threshold = user.cometMagnitudeThreshold.toDouble()
+        val recentFades = EventPlanner.recentFades(held.fadedComets, at)
+        val heldBack = byComet
+            .filterKeys { it in recentFades && it !in held.announcedComets }
+            .filter { (name, event) ->
+                val comet = published.comets.firstOrNull { it.name == name }
+                val magnitude = comet?.let {
+                    Comets.nightFor(it, latitude, longitude, user, aroundMillis = event.at, nowMillis = at)
+                }?.magnitude
+                !EventPlanner.mayAnnounceAgain(recentFades[name], at, magnitude, threshold)
+            }
+            .values
+            .toList()
+
+        return CometWatch(
+            followed = followed,
+            faded = held.announcedComets - followed.keys,
+            heldBack = heldBack,
+            known = true,
+        )
     }
 
     private fun dormant(at: Long) = EventPollResult(

@@ -541,6 +541,9 @@ class EventPollerTest {
            "observed":null}]}
         """.trimIndent()
 
+    /** A document that is there, and has no comet worth anything in it. */
+    private val noComets = """{"schema":1,"updated":1,"comets":[]}"""
+
     /** A comet in the document reaches the planner exactly like anything else. */
     @Test
     fun `puts a comet from the document into the calendar it plans over`() = runTest {
@@ -573,14 +576,14 @@ class EventPollerTest {
         val notifier = Notifier()
         val now = at("1997-03-20T20:00:00Z")
 
-        poller(settings, state, notifier, now, events = emptyList()).poll()
+        poller(settings, state, notifier, now, events = emptyList(), cometBody = noComets).poll()
 
         assertEquals(listOf("C/1995 O1 (Hale-Bopp)"), notifier.faded)
         assertTrue(state.value.announcedComets.isEmpty())
 
         // And not again on the next wake, because the name went with the notice.
         val second = Notifier()
-        poller(settings, state, second, now + 1, events = emptyList()).poll()
+        poller(settings, state, second, now + 1, events = emptyList(), cometBody = noComets).poll()
         assertTrue(second.faded.isEmpty())
     }
 
@@ -672,7 +675,11 @@ class EventPollerTest {
         val notifier = Notifier()
 
         // Two days before the eclipse, so its own record is recent enough to keep.
-        poller(settings, state, notifier, at("2027-07-31T09:00:00Z"), events = emptyList()).poll()
+        poller(
+            settings, state, notifier, at("2027-07-31T09:00:00Z"),
+            events = emptyList(),
+            cometBody = noComets,
+        ).poll()
 
         assertEquals(listOf(haleBopp), notifier.faded)
         assertEquals(setOf(eclipseKey), state.value.announcedEvents)
@@ -691,5 +698,108 @@ class EventPollerTest {
         poller(settings, State(), notifier, at("1997-03-20T20:00:00Z"), events = emptyList()).poll()
 
         assertTrue(notifier.faded.isEmpty())
+    }
+
+    // --- a comet at the edge ---
+
+    /** The same comet with a measurement: [magnitude] seen at [seenAt]. */
+    private fun measuredCometBody(magnitudeH: Double, magnitude: Double, seenAt: Long) =
+        cometBody(magnitudeH).replace(
+            "\"observed\":null",
+            "\"observed\":{\"magnitude\":$magnitude,\"atMillis\":$seenAt,\"reports\":5," +
+                "\"observers\":5,\"windowDays\":3}",
+        )
+
+    /**
+     * The absolute magnitude at which Hale-Bopp stops being listed for these
+     * settings at [now]: brighter is in the calendar, fainter is not.
+     */
+    private fun edgeOf(settings: UserSettings, now: Long): Double {
+        fun listed(h: Double) = sh.arek.gloaming.comets.Comets.byComet(
+            sh.arek.gloaming.comets.CometFile.parse(cometBody(h)),
+            settings.latitude!!, settings.longitude!!, settings, now,
+        ).isNotEmpty()
+        var bright = -5.0
+        var faint = 25.0
+        check(listed(bright) && !listed(faint))
+        repeat(40) {
+            val middle = (bright + faint) / 2
+            if (listed(middle)) bright = middle else faint = middle
+        }
+        return bright
+    }
+
+    /**
+     * Whether a comet is listed is a hard edge, and a comet's brightness
+     * wanders across it - an estimate a little bright one day, a little faint
+     * the next. Each crossing used to be news: a goodbye on the way out, a
+     * fresh announcement on the way back, up to twice a day. One comet that
+     * did this for a week sent a dozen notices.
+     *
+     * Back within days of its goodbye and no clearer of the threshold than it
+     * was, a comet is not announced again.
+     */
+    @Test
+    fun `a comet wandering either side of the threshold for a week is announced once`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val state = State()
+        val notifier = Notifier()
+        val first = at("1997-03-20T20:00:00Z")
+        val edge = edgeOf(settings.value, first)
+
+        for (day in 0 until 7) {
+            val now = first + day * 86_400_000L
+            val h = if (day % 2 == 0) edge - 0.3 else edge + 0.3
+            state.value = state.value.copy(nextEventCheckAt = null)
+            poller(settings, state, notifier, now, events = emptyList(), cometBody = cometBody(h)).poll()
+        }
+
+        assertEquals("announcements", 1, notifier.told.size)
+        assertTrue("fade notices: ${notifier.faded}", notifier.faded.size <= 1)
+    }
+
+    /**
+     * A refresh that failed with nothing cached leaves no document at all,
+     * which is not news about any comet. It used to read as every comet
+     * followed having faded at once.
+     */
+    @Test
+    fun `a failed comet refresh says nothing and lets nothing go`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val held = AlertState(announcedEvents = haleBoppKeys, announcedComets = setOf(haleBopp))
+        val state = State(held)
+        val notifier = Notifier()
+
+        poller(settings, state, notifier, at("1997-03-20T20:00:00Z"), events = emptyList()).poll()
+
+        assertTrue(notifier.faded.toString(), notifier.faded.isEmpty())
+        assertTrue(notifier.told.toString(), notifier.told.isEmpty())
+        assertEquals(setOf(haleBopp), state.value.announcedComets)
+        assertEquals(haleBoppKeys, state.value.announcedEvents)
+    }
+
+    /**
+     * A comet listed on the strength of a measurement drops out once that
+     * measurement is old enough to set aside, with nothing seen to have
+     * changed. That is not a fade, and it is not said to be one.
+     */
+    @Test
+    fun `a comet whose measurement went stale is not said to have faded`() = runTest {
+        val settings = Settings(watchingHaleBopp)
+        val first = at("1997-03-20T20:00:00Z")
+        val later = first + settings.value.cometObservationStaleMillis + 86_400_000L
+        // Too faint by the formula to be listed at all; listed by what was seen.
+        val body = measuredCometBody(magnitudeH = 20.0, magnitude = 0.0, seenAt = first - 86_400_000L)
+        val state = State()
+        val notifier = Notifier()
+
+        poller(settings, state, notifier, first, events = emptyList(), cometBody = body).poll()
+        assertEquals("not announced while measured, so the test is about nothing", 1, notifier.told.size)
+
+        state.value = state.value.copy(nextEventCheckAt = null)
+        poller(settings, state, notifier, later, events = emptyList(), cometBody = body).poll()
+
+        assertTrue(notifier.faded.toString(), notifier.faded.isEmpty())
+        assertEquals(setOf(haleBopp), state.value.announcedComets)
     }
 }

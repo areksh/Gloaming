@@ -84,6 +84,7 @@ private const val KEY_EVENT_LEAD = "event_alert_lead_minutes"
 private const val KEY_ECLIPSE_FOLLOW_MAX = "eclipse_follow_max_minutes"
 private const val KEY_HIDDEN_KINDS = "hidden_event_kinds"
 private const val KEY_ANNOUNCED_COMETS = "announced_comets"
+private const val KEY_FADED_COMETS = "faded_comets"
 private const val KEY_SYNCED_EVENTS = "synced_events"
 private const val KEY_SYNCED_DESTINATION = "synced_destination"
 private const val KEY_PENDING_VERDICT = "pending_verdict"
@@ -575,6 +576,13 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             eventCheckFingerprint = prefs.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
             announcedEvents = prefs.getStringSet(KEY_ANNOUNCED_EVENTS, emptySet()).orEmpty(),
             announcedComets = prefs.getStringSet(KEY_ANNOUNCED_COMETS, emptySet()).orEmpty(),
+            // "when|name": the time first, because a name could hold anything.
+            fadedComets = prefs.getStringSet(KEY_FADED_COMETS, emptySet()).orEmpty()
+                .mapNotNull { entry ->
+                    val at = entry.substringBefore('|').toLongOrNull() ?: return@mapNotNull null
+                    entry.substringAfter('|', "").takeIf { it.isNotEmpty() }?.let { it to at }
+                }
+                .toMap(),
             syncedEvents = prefs.getStringSet(KEY_SYNCED_EVENTS, emptySet()).orEmpty(),
             // By name, as the setting is; a name this build does not know
             // reads as not known, which clears nothing.
@@ -636,6 +644,7 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             // of ours would silently rewrite what is on disk.
             putStringSet(KEY_ANNOUNCED_EVENTS, state.announcedEvents.toSet())
             putStringSet(KEY_ANNOUNCED_COMETS, state.announcedComets.toSet())
+            putStringSet(KEY_FADED_COMETS, state.fadedComets.mapTo(mutableSetOf()) { "${it.value}|${it.key}" })
             putStringSet(KEY_SYNCED_EVENTS, state.syncedEvents.toSet())
             state.syncedDestination?.let { putString(KEY_SYNCED_DESTINATION, it.name) }
                 ?: remove(KEY_SYNCED_DESTINATION)

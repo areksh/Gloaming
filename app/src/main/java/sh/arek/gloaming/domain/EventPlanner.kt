@@ -496,9 +496,10 @@ object EventPlanner {
      * A comet's notices are remembered for exactly as long as the comet is
      * followed - from the first announcement until the notice that it has
      * faded - and no longer. That notice ends "unless it brightens again", and
-     * a record kept past it made the promise false: a comet fades the moment
-     * its last measurement grows old, comes back with the next one, and was
-     * then passed over as already told for good.
+     * a record kept past it made the promise false: a comet that faded and
+     * then brightened was passed over as already told for good. Whether one
+     * back soon after its goodbye is worth saying so about is
+     * [mayAnnounceAgain].
      *
      * A record with nobody following it is also what a phone was left holding
      * by every fade before this existed, so the first check after an update
@@ -511,6 +512,50 @@ object EventPlanner {
         val kept = followed.flatMapTo(mutableSetOf()) { event -> Phase.entries.map { key(event, it) } }
         return keys.filterTo(mutableSetOf()) { !it.startsWith(COMET_PREFIX) || it in kept }
     }
+
+    /**
+     * How long after a comet's goodbye a return is not news by itself.
+     *
+     * Whether a comet is listed is a hard edge at the user's threshold, and a
+     * comet's brightness wanders across it: one estimate a little bright, the
+     * next a little faint. Each crossing used to be a notice - a goodbye on
+     * the way out, a fresh announcement on the way back - up to twice a day
+     * for one comet. A fortnight is longer than any such run of estimates,
+     * and short against the months a comet worth seeing stays one.
+     */
+    const val COMET_COMEBACK_HOLD_MILLIS: Long = 14 * 24 * 60 * 60 * 1000L
+
+    /**
+     * How far inside the threshold a comet must now be, in magnitudes, to be
+     * announced again within [COMET_COMEBACK_HOLD_MILLIS] of its goodbye.
+     *
+     * One magnitude: twice the slack the calendar already allows at the edge,
+     * and more than an estimate's ordinary scatter, so a comet that clears it
+     * has brightened rather than been measured differently.
+     */
+    const val COMET_COMEBACK_MARGIN: Double = 1.0
+
+    /**
+     * Whether a comet listed now may be announced, given when its goodbye was
+     * said.
+     *
+     * Always, if it never had one or had it long enough ago. Within
+     * [COMET_COMEBACK_HOLD_MILLIS], only if it is at least
+     * [COMET_COMEBACK_MARGIN] brighter than [threshold] - that is, it has
+     * brightened by that much since it fell below the threshold - which is
+     * the "unless it brightens again" the goodbye promises.
+     *
+     * @param magnitude the comet's on its best night, or null when none can be
+     *   worked out, which is no evidence of brightening.
+     */
+    fun mayAnnounceAgain(fadedAt: Long?, now: Long, magnitude: Double?, threshold: Double): Boolean {
+        if (fadedAt == null || now - fadedAt >= COMET_COMEBACK_HOLD_MILLIS) return true
+        return magnitude != null && magnitude <= threshold - COMET_COMEBACK_MARGIN
+    }
+
+    /** The goodbyes still recent enough to hold a comet back. */
+    fun recentFades(faded: Map<String, Long>, now: Long): Map<String, Long> =
+        faded.filterValues { now - it < COMET_COMEBACK_HOLD_MILLIS }
 
     private val COMET_PREFIX = "${EventKind.Comet}|"
 }
