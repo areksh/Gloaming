@@ -732,6 +732,20 @@ the project does not yet need.
 - **Staleness.** The app shows the age of the data whenever it exceeds one
   refresh interval, and says so when the manifest has been unreachable past a
   threshold rather than serving stale state as current (Sec. 10).
+
+  For the aurora reading there are two ways to be stale and a rule for each,
+  because neither can see the other's case. **The phone could not fetch**:
+  a reading is dated from when its status last arrived on this device, by
+  this device's clock at both ends, and one more than half an hour old is not
+  decided on (`SkyPoller.READING_MAX_AGE_MILLIS`, `PollOutcome.TooOld`).
+  **The source stopped**: NOAA can go on answering with the same map, and
+  then everything arrives fresh. Only the Worker can see that, from the map's
+  own observation time; after an hour it records the source as failing and
+  publishes a status that names no map (`oval_etag: null`), and the app
+  decides nothing from the copy it holds (`PollOutcome.MapWithdrawn`). In
+  both cases no alert is sent, no storm watch is started or held, the last
+  real reading stays on the screen at its real age, and the reason is in the
+  trouble line. Installs from before 2026-11-26 have neither rule.
 - **Config over hardcoding.** Anything that can move - upstream URLs above all -
   lives in Worker config or the manifest, never in the APK.
 

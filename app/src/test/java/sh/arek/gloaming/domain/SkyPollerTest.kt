@@ -435,6 +435,57 @@ class SkyPollerTest {
     }
 
     /**
+     * What the Worker publishes once NOAA has gone on serving the same aurora
+     * map for an hour: a status that names no map at all. The phone still
+     * holds the last one it was sent, and the status itself arrives fresh, so
+     * the age of the reading says nothing is wrong. Only the status does.
+     */
+    private val noCurrentMap =
+        """{"schema":1,"generated":"g","global_activity":"unknown","max_probability":null,"oval_etag":null}"""
+
+    /**
+     * A map that has stopped at its source during a storm would otherwise go
+     * on alerting for as long as it stayed stopped. The server says it has no
+     * current map; a held one is then not decided from, and the screen is
+     * told why rather than shown a figure nobody stands behind.
+     */
+    @Test
+    fun `decides nothing from a held map once the server says it has no current one`() = runTest {
+        val notifier = Notifier()
+        val takenAt = nowMillis - 20 * 60_000L
+        val state = State(AlertState(lastPollAt = takenAt, lastReadingAt = takenAt, lastProbability = 55))
+
+        val result = poller(
+            70, settingsAt(), state, notifier,
+            statusBody = noCurrentMap,
+            cache = heldFor(5 * 60_000L),
+            stormRunning = true,
+        ).poll()
+
+        assertEquals(PollOutcome.MapWithdrawn, result.outcome)
+        assertEquals(emptyList<Int>(), notifier.notified)
+        assertFalse("a watch must not run on a map that has stopped", result.storm)
+        val error = state.value.lastError
+        assertTrue("did not say why: $error", error != null && error.contains("aurora map"))
+        // The last real reading stays, at the age it has.
+        assertEquals(55, state.value.lastProbability)
+        assertEquals(takenAt, state.value.readingAt)
+        assertEquals(nowMillis, state.value.lastPollAt)
+    }
+
+    @Test
+    fun `goes back to deciding when the server has a current map again`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+        poller(70, settingsAt(), state, notifier, statusBody = noCurrentMap).poll()
+
+        val result = poller(70, settingsAt(), state, notifier).poll()
+
+        assertEquals(PollOutcome.Notified(70), result.outcome)
+        assertNull(state.value.lastError)
+    }
+
+    /**
      * A reading set aside as too old must not come to look new by being set
      * aside. State from before readings were dated has only the time of the
      * poll to go by, and moving that on while leaving the reading undated made

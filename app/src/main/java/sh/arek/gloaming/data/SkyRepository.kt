@@ -134,6 +134,16 @@ class SkyRepository(
      */
     private suspend fun resolveGrid(manifest: Manifest, status: SkyStatus): ResolvedGrid {
         val cached = cache.readGrid()
+        // A status that names no map is the server saying it has none it
+        // stands behind: the map has stopped at its source, or it could not
+        // be fetched for an hour. The held copy is handed back for whoever
+        // wants to show it, and never as current. Not asked for either: the
+        // answer would be "not modified", which is true of the file and was
+        // being taken as a word on the map.
+        if (status.ovalEtag == null) {
+            val held = cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
+            return ResolvedGrid(held, current = false, arrived = cache.gridWrittenAt())
+        }
         val haveCurrent = cached != null && cached.etag != null && cached.etag == status.ovalEtag
 
         // The server saying the held grid is still its grid makes it current,

@@ -169,6 +169,26 @@ class SkyRepositoryTest {
         assertEquals(listOf(statusUrl to null), http.requested)
     }
 
+    /**
+     * A status that names no map is the server saying it has none it stands
+     * behind. Asking for the map anyway got "not modified" for the copy held,
+     * which was then taken as confirmed current - the opposite of what the
+     * status had just said - and cost a request on every poll.
+     */
+    @Test
+    fun `does not ask for the map, or call the held one current, when the status names none`() = runTest {
+        val http = FakeFetcher().apply {
+            ok(statusUrl, statusJson(null, activity = "unknown").toByteArray(), "s2")
+            notModified(ovalUrl)
+        }
+        val cache = FakeCache(grid = CachedGrid("etag-1", gridBytes(64)), gridAt = 1_000L)
+
+        val snapshot = repository(http, cache).refresh(manifest)
+
+        assertEquals(listOf(statusUrl to null), http.requested)
+        assertNull(snapshot.status.ovalEtag)
+    }
+
     @Test
     fun `re-fetches the grid when the status reports a new etag`() = runTest {
         val http = FakeFetcher().apply {

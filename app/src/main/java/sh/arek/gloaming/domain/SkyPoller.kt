@@ -61,6 +61,23 @@ sealed interface PollOutcome {
     data object NoLocation : PollOutcome
     data object AlertsDisabled : PollOutcome
     data object NoGrid : PollOutcome
+
+    /**
+     * The server says it has no aurora map it stands behind, so nothing was
+     * decided from the one held.
+     *
+     * The Worker publishes a status naming no map once NOAA has served the
+     * same one for an hour (or it has failed to fetch one for that long). The
+     * phone still holds the last map it was sent, and the status arrives
+     * fresh, so nothing about the reading's age says anything is wrong: a map
+     * frozen during a storm would otherwise alert for as long as it stayed
+     * frozen. Only the status can say so, and this is the app listening.
+     */
+    data object MapWithdrawn : PollOutcome {
+        /** For the trouble line on Tonight, which shows it as it stands. */
+        const val SENTENCE: String = "The aurora map has stopped updating at its source, so no " +
+            "reading is being taken from it and no aurora alert will be sent until it is back."
+    }
     data class Failed(val reason: String) : PollOutcome
 
     /**
@@ -144,7 +161,9 @@ class SkyPoller(
             // A reading too old to go by is evidence that nothing current is
             // coming in, unlike a poll that reached nothing at all, so a watch
             // started on it ends rather than running on a display long over.
-            storm = attempt.outcome !is PollOutcome.TooOld && storm(user, at, attempt.probability),
+            storm = attempt.outcome !is PollOutcome.TooOld &&
+                attempt.outcome != PollOutcome.MapWithdrawn &&
+                storm(user, at, attempt.probability),
         )
     }
 
@@ -173,6 +192,11 @@ class SkyPoller(
 
         val manifest = manifests.refresh()
         val snapshot = sky.refresh(manifest)
+        // Before the reading's age, which cannot see this: the status that
+        // says so is as fresh as any. No status is handed on, for the reason
+        // below - a watch should not keep the storm cadence for a storm
+        // nobody can vouch for.
+        if (snapshot.status.ovalEtag == null) return Attempt(PollOutcome.MapWithdrawn)
         val receivedAt = snapshot.receivedAt
         // Before anything is decided, because everything after this treats the
         // reading as the sky now. A copy that cannot be dated, or that the
@@ -417,6 +441,14 @@ class SkyPoller(
                 lastReadingAt = attempt.readingAt?.takeIf { it <= timestamp } ?: previous.readingAt,
                 lastPollAt = timestamp,
                 lastError = outcome.sentence(),
+            )
+
+            // As for a reading too old: what is on the screen stays, at the
+            // age it has, with the reason under it.
+            PollOutcome.MapWithdrawn -> previous.copy(
+                lastReadingAt = previous.readingAt,
+                lastPollAt = timestamp,
+                lastError = PollOutcome.MapWithdrawn.SENTENCE,
             )
 
             else -> previous.copy(lastPollAt = timestamp, lastError = null)

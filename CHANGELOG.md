@@ -123,6 +123,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   however old, and said it had just checked. A reading more than half an hour
   old is now not used for alerts, and the screen says so.
 
+- **An aurora map that has stopped at its source no longer sends alerts.**
+  If NOAA goes on serving the same map, the Worker says after an hour that it
+  has no current one, and the app then decides nothing from the copy it
+  holds and says why. Before, the phone went on alerting from the stopped map
+  for as long as it stayed stopped, since everything else about the reading
+  looked fresh. This needs both the new Worker and this version of the app:
+  1.0.0-rc3 and earlier do not read what the Worker says, and still decide
+  from the map they hold.
+
 - **The journal no longer records where a satellite was in your sky.** It
   wrote each pass's directions, height and distance, which together could
   reveal where you were to anyone you sent the log to.
@@ -168,8 +177,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **An AuroraWatch level or a space-weather reading is no longer repeated
   after its source stops updating.** A UK "red" from before an outage kept UK
-  installs alerting for as long as the outage lasted. A grid from SWPC that
-  has stopped changing is reported as a failure.
+  installs alerting for as long as the outage lasted. A map from SWPC that
+  has stopped changing is reported to the maintainer as a failure, and the
+  status then names no map, which is what this version of the app acts on
+  (see above); the map file itself stays where it is.
 
 - **The maintainer is told when the Worker cannot record health**, and a
   "source is failing" alert is resent until ntfy accepts it. An R2 outage
