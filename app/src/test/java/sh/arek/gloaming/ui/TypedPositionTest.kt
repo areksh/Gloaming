@@ -76,6 +76,25 @@ class TypedPositionTest {
         assertEquals(TypedPosition.Valid(-90.0, 0.0), valid("-90", "0"))
     }
 
+    /**
+     * The fields are a copy of the stored position, and the store can change
+     * under them: a background refresh lands while the app is closed. A field
+     * nobody has touched follows it, or the next Save writes the older
+     * position back over the newer one.
+     */
+    @Test
+    fun `an untouched field follows the stored position as it changes`() {
+        assertEquals("55.96", fieldFollowing(typed = "55.95", shown = 55.95, stored = 55.96))
+        assertEquals("55.96", fieldFollowing(typed = "", shown = null, stored = 55.96))
+        assertEquals("", fieldFollowing(typed = "55.95", shown = 55.95, stored = null))
+    }
+
+    @Test
+    fun `a field being edited is left as typed`() {
+        assertEquals("55,9", fieldFollowing(typed = "55,9", shown = 55.95, stored = 55.96))
+        assertEquals("", fieldFollowing(typed = "", shown = 55.95, stored = 55.96))
+    }
+
     @Test
     fun `refuses a longitude more than half way round`() {
         assertTrue(refused("0", "181").contains("-180 to 180"))

@@ -43,6 +43,18 @@ fun readTypedPosition(latitudeText: String, longitudeText: String): TypedPositio
     return TypedPosition.Valid(latitude, longitude)
 }
 
+/**
+ * What a position field should hold once the stored value has gone from
+ * [shown] to [stored] underneath it.
+ *
+ * A field still showing what it was given follows the store; one that has
+ * been typed in is left alone. Without the first half a background refresh
+ * that landed while the app was closed left the fields on the older position,
+ * and Save then wrote it back.
+ */
+fun fieldFollowing(typed: String, shown: Double?, stored: Double?): String =
+    if (typed == shown?.toString().orEmpty()) stored?.toString().orEmpty() else typed
+
 /** One field as a number of degrees, or null when it is not plainly one. */
 private fun readDegrees(text: String): Double? {
     val plain = buildString {

@@ -98,6 +98,7 @@ import sh.arek.gloaming.ui.downloadRows
 import sh.arek.gloaming.domain.NotificationAsk
 import sh.arek.gloaming.ui.MainUiState
 import sh.arek.gloaming.ui.TypedPosition
+import sh.arek.gloaming.ui.fieldFollowing
 import sh.arek.gloaming.ui.readTypedPosition
 import sh.arek.gloaming.ui.MonthStrips
 import sh.arek.gloaming.ui.NightTimeline
@@ -493,7 +494,13 @@ private fun GloamingApp(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                settings = settingsStore.read()
+                // The position may have been refreshed in the background while
+                // this was closed. Fields nobody has typed in follow it, so
+                // that Save cannot write the older one back.
+                val stored = settingsStore.read()
+                latitudeInput = fieldFollowing(latitudeInput, settings.latitude, stored.latitude)
+                longitudeInput = fieldFollowing(longitudeInput, settings.longitude, stored.longitude)
+                settings = stored
                 alertState = stateStore.read()
                 batteryOk = batteryExempt()
                 notificationsOk = notificationsAllowed()
@@ -1487,7 +1494,15 @@ private fun GloamingApp(
                             settings = settings.copy(locationMode = mode)
                             saveSettings(settings)
                             locationNote = null
-                            if (mode == LocationMode.Automatic) detectLocation()
+                            if (mode == LocationMode.Automatic) {
+                                detectLocation()
+                            } else {
+                                // The fields come into view now, and what they
+                                // start from is the position in use, not
+                                // whatever they held when last on screen.
+                                latitudeInput = settings.latitude?.toString().orEmpty()
+                                longitudeInput = settings.longitude?.toString().orEmpty()
+                            }
                         }
                     },
                     onCalendarSyncChange = { destination ->
