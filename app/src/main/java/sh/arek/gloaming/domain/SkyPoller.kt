@@ -279,7 +279,10 @@ class SkyPoller(
             darkFrom = at,
             darkUntil = dark.endsAt ?: (at + PassPlanner.HORIZON_MILLIS),
             nowMillis = at,
-        )?.takeIf { it.underway }?.until
+        // Nor a spell the forecast merely stops in: where the forecast ends
+        // is not where the clear sky does, and saying "until" of it would be a
+        // claim nobody forecast.
+        )?.takeIf { it.underway && !it.openEnded }?.until
     }
 
     /**

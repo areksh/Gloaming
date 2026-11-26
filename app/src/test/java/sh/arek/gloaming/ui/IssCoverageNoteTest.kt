@@ -51,6 +51,21 @@ class IssCoverageNoteTest {
         )
     }
 
+    /**
+     * Past about 72 degrees the station does not clear the horizon at all, and
+     * "never more than about 10 degrees" would be an invitation to look for a
+     * low pass that cannot happen.
+     */
+    @Test
+    fun `tells a user in the far north that it never rises`() {
+        val text = describeIssCoverage(78.2)!!
+
+        assertTrue(text, text.contains("it never rises above your horizon"))
+        assertTrue(text, !text.contains("10 degrees"))
+        assertEquals(describeIssCoverage(78.2), describeIssCoverage(-78.2))
+        assertEquals(describeIssCoverage(90.0)!!.substringAfter(", so "), text.substringAfter(", so "))
+    }
+
     @Test
     fun `says the same thing in the southern hemisphere`() {
         assertEquals(describeIssCoverage(69.6), describeIssCoverage(-69.65))

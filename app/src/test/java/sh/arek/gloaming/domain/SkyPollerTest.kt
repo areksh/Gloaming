@@ -304,6 +304,28 @@ class SkyPollerTest {
         assertEquals(listOf<Long?>(nowMillis + 12 * hour), notifier.clearUntils)
     }
 
+    /**
+     * The forecast runs out before the dark does. Where it stops is not where
+     * the clear sky stops, and "while it stays clear until 00:00" for a sky
+     * nobody has forecast past midnight is a claim the forecast never made.
+     */
+    @Test
+    fun `tells the aurora alert of no end to a spell the forecast only runs out in`() = runTest {
+        val notifier = Notifier()
+        val hour = 3_600_000L
+        // Clear for as far as the forecast goes, which is three hours; dark for ten.
+        val hours = (0L until 3L).map { HourlyCover(nowMillis + it * hour, 0) }
+
+        poller(
+            70, settingsAt(), State(), notifier,
+            weather = Weather(hours = hours),
+            darkness = Darkness.Now(endsAt = nowMillis + 10 * hour),
+        ).poll()
+
+        assertEquals(listOf(70), notifier.notified)
+        assertEquals(listOf<Long?>(null), notifier.clearUntils)
+    }
+
     @Test
     fun `tells the aurora alert of no spell when the forecast holds none`() = runTest {
         val notifier = Notifier()

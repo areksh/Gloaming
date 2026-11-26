@@ -146,9 +146,14 @@ fun describeIssCoverage(latitude: Double): String? {
         IssCoverage.Marginal -> here + "its passes here stay low, none of them much " +
             "more than 30 degrees up."
 
-        IssCoverage.None -> here + "it never climbs more than about 10 degrees above " +
-            "your horizon. Other bright satellites are unaffected - many of them are in " +
-            "polar orbits."
+        IssCoverage.None -> here +
+            if (kotlin.math.abs(latitude) > IssCoverage.NEVER_RISES_ABOVE_DEGREES) {
+                // Not "no more than about 10 degrees", which is true and an
+                // invitation to look for a low pass that cannot happen.
+                "it never rises above your horizon. "
+            } else {
+                "it never climbs more than about 10 degrees above your horizon. "
+            } + "Other bright satellites are unaffected - many of them are in polar orbits."
     }
 }
 

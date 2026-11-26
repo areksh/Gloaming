@@ -72,6 +72,17 @@ enum class IssCoverage {
         const val NONE_ABOVE_DEGREES: Double = 64.5
 
         /**
+         * Beyond this the station does not clear the horizon at all.
+         *
+         * The same geometry with the elevation at zero: the sub-point has to
+         * come within acos(R / (R + h)) of the observer, 20.3 degrees for a
+         * 420 km orbit, and the track reaches 51.6, so the horizon is at 71.9.
+         * Rounded up to the degree, so that nobody the station does reach for
+         * a moment is told it never rises.
+         */
+        const val NEVER_RISES_ABOVE_DEGREES: Double = 72.0
+
+        /**
          * How well [latitude] is served, north or south.
          *
          * Both thresholds approximate a fuzzy edge, and both boundary values

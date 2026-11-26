@@ -9,7 +9,7 @@ import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.ui.Timeline
 
 /** Bumped whenever a type reachable from [TonightSnapshot] changes shape; an old file is then dropped. */
-const val SNAPSHOT_VERSION = 1
+const val SNAPSHOT_VERSION = 2
 
 private const val FALLBACK_NIGHT_MILLIS = 12 * 60 * 60 * 1000L
 
