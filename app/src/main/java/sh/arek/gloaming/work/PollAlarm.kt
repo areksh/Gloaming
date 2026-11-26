@@ -91,6 +91,56 @@ object PollAlarm {
         return outcome?.nextWakeMinutes(settings.pollIntervalMinutes) ?: settings.pollIntervalMinutes
     }
 
+    /**
+     * Whether opening the app should arm a wake.
+     *
+     * Opening the app is there to make sure a schedule exists - on a first
+     * run, after a force stop, or wherever the chain was lost - and not to
+     * replace one that does. It used to arm the flat interval on every open
+     * and every rotation, and what that replaced could be a wake asked for two
+     * minutes out to announce a pass: the alert moved to a quarter of an hour
+     * later, or half an hour as inexact alarms land, and past the peak.
+     *
+     * So a pending wake is left alone, with one exception. An alarm the system
+     * is sitting on is still listed as pending - app standby has deferred one
+     * of this app's by a year - and arming on every open used to dislodge it
+     * by accident. That is kept on purpose: a pending wake long past when it
+     * was asked for, by [WakeAudit.overdue], is replaced.
+     *
+     * @param pending [isPending].
+     * @param lastArmed [lastArmed], the record every [schedule] leaves.
+     */
+    fun armOnOpen(
+        settings: UserSettings,
+        pending: Boolean,
+        lastArmed: WakeRecord?,
+        nowMillis: Long,
+    ): Boolean {
+        if (!wanted(settings)) return false
+        if (!pending) return true
+        return lastArmed != null && WakeAudit.overdue(lastArmed, nowMillis)
+    }
+
+    /**
+     * Whether a poll alarm is armed now.
+     *
+     * Asked of the system rather than remembered, because the cases that
+     * matter are the ones where the app's own memory is wrong: a force stop
+     * removes the alarm and this with it, and so does a reboot. `FLAG_NO_CREATE`
+     * answers null when no such PendingIntent exists, and one exists for as
+     * long as the alarm holding it does - [cancel] takes both down together.
+     */
+    fun isPending(context: Context): Boolean = PendingIntent.getBroadcast(
+        BootAware.deviceContext(context),
+        REQUEST_CODE,
+        Intent(context.applicationContext, PollReceiver::class.java),
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+    ) != null
+
+    /** What the last [schedule] asked for and when, or null if that cannot be read. */
+    fun lastArmed(context: Context): WakeRecord? =
+        runCatching { WakeRecordStore(wakePreferences(context)).read() }.getOrNull()
+
     /** Arms or cancels the alarm as [afterCheck] says. */
     fun rearm(context: Context, settings: UserSettings, outcome: RefreshOutcome?) {
         val minutes = afterCheck(settings, outcome)
@@ -157,8 +207,18 @@ object PollAlarm {
         return (period + random.nextLong(-spread, spread + 1)).coerceAtLeast(MINIMUM_DELAY_MILLIS)
     }
 
+    /**
+     * Takes the alarm down, and the PendingIntent with it.
+     *
+     * The second half is for [isPending]. Cancelling the alarm alone leaves
+     * the PendingIntent in existence for as long as anything still refers to
+     * it, and "is a wake pending" would go on being answered yes with no alarm
+     * behind it - which is the one wrong answer that leaves the app asleep.
+     */
     fun cancel(context: Context) {
-        alarmManager(context)?.cancel(pendingIntent(context))
+        val pending = pendingIntent(context)
+        alarmManager(context)?.cancel(pending)
+        pending.cancel()
     }
 
     private fun alarmManager(context: Context): AlarmManager? =

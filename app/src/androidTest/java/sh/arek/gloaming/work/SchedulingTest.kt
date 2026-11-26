@@ -58,9 +58,11 @@ class SchedulingTest {
     /**
      * Scheduling must actually register an alarm, not merely not throw.
      *
-     * Asked of the alarm manager itself. A PendingIntent is no evidence either
-     * way: cancelling an alarm leaves the PendingIntent object alive, so
-     * FLAG_NO_CREATE keeps returning one long after the alarm is gone.
+     * Asked of the alarm manager itself. A PendingIntent is no evidence on its
+     * own: cancelling an alarm leaves the PendingIntent object alive, so
+     * FLAG_NO_CREATE keeps returning one long after the alarm is gone - unless
+     * the PendingIntent is cancelled with it, which `PollAlarm.cancel` now
+     * does and the test after next holds it to.
      */
     @Test
     fun schedulingRegistersAnAlarmWithTheSystem() {
@@ -80,6 +82,24 @@ class SchedulingTest {
         PollAlarm.cancel(context)
 
         assertFalse("the alarm outlived its cancellation", hasRegisteredAlarm())
+    }
+
+    /**
+     * What the app itself can ask, having no alarm dump to read: opening the
+     * app arms a wake only when this says none is pending, so it has to agree
+     * with the alarm manager in both directions. Saying yes with no alarm
+     * behind it is the answer that leaves the phone asleep.
+     */
+    @Test
+    fun isPendingAgreesWithTheAlarmManager() {
+        PollAlarm.cancel(context)
+        assertFalse("reported a wake pending after cancelling it", PollAlarm.isPending(context))
+        assertFalse(hasRegisteredAlarm())
+
+        PollAlarm.schedule(context, intervalMinutes = 15)
+
+        assertTrue("did not see the wake it had just armed", PollAlarm.isPending(context))
+        assertTrue(hasRegisteredAlarm())
     }
 
     /**

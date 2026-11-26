@@ -101,12 +101,27 @@ object WakeAudit {
             findings += "the previous poll never reached its reschedule - killed at sixty " +
                 "seconds, or the process died - ${minutes(since)}m ago"
         }
-        val asked = previous.askedMinutes * 60_000L
-        if (asked > 0 && since > asked * LATE_MULTIPLE && since - asked > LATE_FLOOR_MILLIS) {
+        if (overdue(previous, nowMillis)) {
             findings += "this wake asked for ${previous.askedMinutes}m and arrived after " +
                 "${minutes(since)}m"
         }
         return findings
+    }
+
+    /**
+     * Whether the wake [armed] asked for is later than an inexact alarm
+     * ordinarily is: past [LATE_MULTIPLE] times what was asked, and by at
+     * least [LATE_FLOOR_MILLIS].
+     *
+     * One measure for two askers. A wake that arrives this late is worth a
+     * line in the journal, and a wake still pending this long after it was
+     * armed is one the system is sitting on - which is what `PollAlarm` needs
+     * to know when the app is opened.
+     */
+    fun overdue(armed: WakeRecord, nowMillis: Long): Boolean {
+        val since = nowMillis - armed.atMillis
+        val asked = armed.askedMinutes * 60_000L
+        return asked > 0 && since > asked * LATE_MULTIPLE && since - asked > LATE_FLOOR_MILLIS
     }
 
     private fun minutes(millis: Long): Long = millis / 60_000L

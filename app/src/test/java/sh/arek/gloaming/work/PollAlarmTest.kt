@@ -151,4 +151,63 @@ class PollAlarmTest {
     fun `a check that returned nothing arms the flat interval`() {
         assertEquals(20, PollAlarm.afterCheck(located.copy(pollIntervalMinutes = 20), null))
     }
+
+    // --- opening the app ---
+
+    private val now = 1_800_000_000_000L
+
+    /** Armed [minutesAgo] ago, asking for [asked] minutes, in this boot. */
+    private fun armed(minutesAgo: Int, asked: Int) = WakeRecord(
+        atMillis = now - minutesAgo * minute,
+        askedMinutes = asked,
+        complete = true,
+        bootInstantMillis = now - 86_400_000L,
+    )
+
+    /**
+     * Opening the app makes sure a wake exists, and that is all it is for.
+     * Arming one regardless replaced whatever was pending with the flat
+     * interval - and what was pending might be a wake asked for two minutes
+     * from now, to announce a pass half an hour before its peak. Every open,
+     * and every rotation, moved that to a quarter of an hour out or later.
+     */
+    @Test
+    fun `opening the app leaves a pending wake alone`() {
+        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 3, asked = 5), now))
+    }
+
+    /** First run, a force stop, a chain that was lost: the repair this is here for. */
+    @Test
+    fun `opening the app arms a wake when none is pending`() {
+        assertTrue(PollAlarm.armOnOpen(located, pending = false, armed(minutesAgo = 3, asked = 5), now))
+        assertTrue(PollAlarm.armOnOpen(located, pending = false, lastArmed = null, nowMillis = now))
+    }
+
+    @Test
+    fun `opening the app arms nothing with alerts off, pending or not`() {
+        val off = located.copy(alertsEnabled = false)
+
+        assertFalse(PollAlarm.armOnOpen(off, pending = false, lastArmed = null, nowMillis = now))
+        assertFalse(PollAlarm.armOnOpen(off, pending = true, armed(minutesAgo = 3, asked = 5), now))
+    }
+
+    /**
+     * An alarm the system is sitting on is still listed as pending and looks
+     * healthy; app standby has deferred one of this app's by a year. Arming on
+     * every open used to dislodge it, by accident, and that part is kept on
+     * purpose: a pending wake that is long past when it was asked for - by the
+     * measure `WakeAudit` already uses for a late one - is replaced.
+     */
+    @Test
+    fun `opening the app replaces a pending wake that is long overdue`() {
+        assertTrue(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 200, asked = 30), now))
+    }
+
+    /** Late inside the band an inexact alarm ordinarily lands in is not overdue. */
+    @Test
+    fun `opening the app leaves a pending wake that is merely running late`() {
+        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 55, asked = 30), now))
+        // A one minute request delivered in three is twice over and unremarkable.
+        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 3, asked = 1), now))
+    }
 }

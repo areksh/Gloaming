@@ -225,17 +225,25 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Make sure a schedule exists, in case this is a first run or the chain
-        // was ever lost. Rearming replaces whatever alarm was pending rather
-        // than adding to it, so opening the app repeatedly costs nothing.
+        // Make sure a schedule exists, in case this is a first run, the app
+        // was force-stopped, or the chain was ever lost. Only when none does:
+        // a wake already pending is left as it is, because arming here - on
+        // every launch and every rotation - replaced a wake asked for two
+        // minutes out, to announce a pass, with one a quarter of an hour away.
         //
-        // Only when alerts are on, though. The settings switch cancels the
-        // alarm and the boot receiver already declines to rearm it, so without
-        // this the app would put back, on every launch, a wake somebody had
+        // And only when alerts are on. The settings switch cancels the alarm
+        // and the boot receiver already declines to rearm it, so without this
+        // the app would put back, on every launch, a wake somebody had
         // switched off - one that can only find alerts disabled and go back to
-        // sleep.
+        // sleep. See PollAlarm.armOnOpen for the whole rule.
         val settings = Graph.settings(this).read()
-        if (PollAlarm.wanted(settings)) {
+        if (PollAlarm.armOnOpen(
+                settings,
+                PollAlarm.isPending(this),
+                PollAlarm.lastArmed(this),
+                System.currentTimeMillis(),
+            )
+        ) {
             PollAlarm.schedule(this, settings.pollIntervalMinutes)
         }
 
