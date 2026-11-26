@@ -1002,11 +1002,14 @@ private fun BeforeUnlockCard(
                     )
                 }
                 Text(
-                    "Only worth it for satellite passes. The aurora grid is read at " +
-                        "whole degrees anyway, so rounding costs an aurora alert nothing " +
-                        "- but 111 km moves a pass by tens of seconds and several " +
-                        "degrees of elevation, so \"look south-west at 22:14\" stops " +
-                        "being quite true. What you are trading is that anyone who can " +
+                    "Worth it for satellite passes and for the cloud forecast. The " +
+                        "aurora grid is read at whole degrees anyway, so rounding costs " +
+                        "an aurora alert nothing - but 111 km moves a pass by tens of " +
+                        "seconds and several degrees of elevation, so \"look south-west " +
+                        "at 22:14\" stops being quite true, and the cloud forecast, on " +
+                        "the screen as well as for alerts, is then for the rounded " +
+                        "place, which can be fifty kilometres from yours. What you are " +
+                        "trading is that anyone who can " +
                         "read this phone before it is unlocked reads where you are, " +
                         "rather than roughly which part of the country.",
                     style = MaterialTheme.typography.bodySmall,

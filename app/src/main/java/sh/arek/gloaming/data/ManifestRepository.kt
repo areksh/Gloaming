@@ -60,7 +60,10 @@ class ManifestRepository(
 
         if (fetched != null && !isRollback(fetched.manifest, cached)) {
             if (!isAhead(fetched.manifest)) {
-                store.write(fetched.cached)
+                // Kept for the next wake if it can be. It is verified and in
+                // hand either way, so a disk that will not take it - full,
+                // most likely - costs a refetch next time and not this poll.
+                runCatching { store.write(fetched.cached) }
                 return fetched.manifest
             }
             // Stamped more than a day ahead of this phone's clock. Either the

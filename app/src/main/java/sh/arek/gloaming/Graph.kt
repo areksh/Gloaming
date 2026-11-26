@@ -205,18 +205,22 @@ object Graph {
         )
     }
 
-    fun weather(context: Context): WeatherSource {
-        val application = context.applicationContext
-        // Wrapped for every caller, so the screen cannot put a finer position
-        // into device-encrypted storage than the pollers do.
-        return BootAware.weatherFor(
-            OpenMeteoWeather(
-                fetcher(),
-                FileWeatherCache(weatherDirectory(application)),
-            ),
+    fun weather(context: Context): WeatherSource =
+        placedWeather(context.applicationContext, fetcher())
+
+    /**
+     * The forecast, held to the position the cache it writes may keep.
+     *
+     * For every caller, the pollers as well as the screen. The pollers read
+     * their position from the mirror, which is already the rounded one, so the
+     * wrapper changes nothing for them today; but that was an accident of
+     * where their settings come from, and the rule belongs on the cache.
+     */
+    private fun placedWeather(application: Context, http: HttpFetcher): WeatherSource =
+        BootAware.weatherFor(
+            OpenMeteoWeather(http, FileWeatherCache(weatherDirectory(application))),
             BootAware.weatherMirror(application),
         )
-    }
 
     fun poller(context: Context): SkyPoller {
         val application = context.applicationContext
@@ -230,7 +234,7 @@ object Graph {
                 manifestUrl = GloamingEndpoints.MANIFEST_URL,
             ),
             sky = SkyRepository(http, FileSkyCache(cacheDirectory(application))),
-            weather = OpenMeteoWeather(http, FileWeatherCache(weatherDirectory(application))),
+            weather = placedWeather(application, http),
             // Whichever store is authoritative for polling: the device-protected
             // mirror when before-unlock alerting is on, the normal one otherwise.
             settings = effectiveSettings(application, BootAware.pollSettings(application)),
@@ -318,7 +322,7 @@ object Graph {
                 http,
                 FileSatelliteCache(cacheDirectory(application)),
             ),
-            weather = OpenMeteoWeather(http, FileWeatherCache(weatherDirectory(application))),
+            weather = placedWeather(application, http),
             settings = effectiveSettings(application, BootAware.pollSettings(application)),
             state = alertState(application),
             notifier = AndroidPassNotifier(application),
@@ -347,7 +351,7 @@ object Graph {
                 publicKey = GloamingEndpoints.MANIFEST_PUBLIC_KEY,
                 manifestUrl = GloamingEndpoints.MANIFEST_URL,
             ),
-            weather = OpenMeteoWeather(http, FileWeatherCache(weatherDirectory(application))),
+            weather = placedWeather(application, http),
             settings = effectiveSettings(application, BootAware.pollSettings(application)),
             state = alertState(application),
             notifier = AndroidEventNotifier(application),

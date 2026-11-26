@@ -4,6 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 /**
@@ -36,7 +37,11 @@ class FileManifestStore(private val directory: File) : ManifestStore {
     }
 
     override fun read(): CachedManifest? {
-        if (file.isFile) return runCatching { decode(file.readBytes()) }.getOrNull()
+        if (file.isFile) {
+            runCatching { decode(file.readBytes()) }.getOrNull()?.let { return it }
+            // Unreadable. The pair it replaced is still here only if the write
+            // that made this file never read it back, so it is the copy to use.
+        }
         if (!legacyBodyFile.isFile || !legacySignatureFile.isFile) return null
         return runCatching { CachedManifest(legacyBodyFile.readBytes(), legacySignatureFile.readBytes()) }
             .getOrNull()
@@ -54,13 +59,23 @@ class FileManifestStore(private val directory: File) : ManifestStore {
      */
     override fun write(cached: CachedManifest) {
         val temporary = File(directory, "${file.name}.tmp")
-        temporary.writeBytes(encode(cached))
+        // Onto the disk before the rename, not only into the page cache. A
+        // rename is durable before the bytes it names are, so a power cut
+        // just after it could leave the new name on an empty file.
+        FileOutputStream(temporary).use {
+            it.write(encode(cached))
+            it.fd.sync()
+        }
         if (!temporary.renameTo(file)) {
             temporary.delete()
             throw IOException("could not move the new manifest into place")
         }
-        legacyBodyFile.delete()
-        legacySignatureFile.delete()
+        // The old pair goes only once the new file reads back whole, so there
+        // is no moment at which neither holds a manifest.
+        if (runCatching { decode(file.readBytes()) }.isSuccess) {
+            legacyBodyFile.delete()
+            legacySignatureFile.delete()
+        }
     }
 
     private fun encode(cached: CachedManifest): ByteArray {

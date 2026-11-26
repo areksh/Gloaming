@@ -490,6 +490,27 @@ class ManifestRepositoryTest {
         assertNull(store.stored)
     }
 
+    /**
+     * Keeping a manifest is a convenience for the next wake. One that has just
+     * been fetched and verified is good to use whether or not the disk took it,
+     * and a full or failing disk must not be what stops a poll.
+     */
+    @Test
+    fun `a manifest that cannot be kept is still used`() = runTest {
+        val signer = Signer()
+        val body = manifestBody(2_000, "https://sky.arek.sh/v1/status.json")
+        val store = object : ManifestStore {
+            override fun read(): CachedManifest? = null
+            override fun write(cached: CachedManifest) = throw java.io.IOException("no space left on device")
+            override fun writtenAt(): Long? = null
+        }
+
+        val manifest = ManifestRepository(serving(signer, body), store, signer.publicKey, manifestUrl, now = { now })
+            .refresh()
+
+        assertEquals("https://sky.arek.sh/v1/status.json", manifest.endpoints["status"])
+    }
+
     @Test
     fun `accepts a manifest a little ahead of a slow device clock`() = runTest {
         val signer = Signer()
