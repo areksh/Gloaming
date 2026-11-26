@@ -358,8 +358,40 @@ class CometsTest {
             "best night ${Instant.ofEpochMilli(event.at)} is not beyond the staleness window",
             event.at > at("1997-03-08T00:00:00Z"),
         )
-        assertTrue(event.detail, event.detail.contains("from 15 observers"))
+        assertTrue(event.detail, event.detail.contains("going by 15 observers"))
         assertTrue(event.detail, !event.detail.contains("predicted rather than measured"))
+    }
+
+    /**
+     * The figure for a best night weeks off is the measurement carried there
+     * by the formula, not a measurement of that night, and the entry says so.
+     * It used to read "Magnitude 2.4, from 15 observers", as though somebody
+     * had seen it at that brightness.
+     */
+    @Test
+    fun `words the magnitude of a night ahead as a prediction resting on the measurement`() {
+        val event = calendar(
+            comet(magnitudeH = 12.0, observed = ObservedMagnitude(2.0, at("1997-02-28T00:00:00Z"), 30, 15, windowDays = 5)),
+        ).first()
+
+        assertTrue(
+            event.detail,
+            Regex("""Expected to be magnitude -?\d+\.\d by then, going by 15 observers over 5 days\. .*""")
+                .matches(event.detail),
+        )
+    }
+
+    /** Tonight's figure is the one the measurement is for, and is said plainly. */
+    @Test
+    fun `words tonight's magnitude as measured`() {
+        val event = tonight(
+            comet(observed = ObservedMagnitude(-0.8, at("1997-03-28T22:00:00Z"), 30, 15, windowDays = 5)),
+        ).first()
+
+        assertTrue(
+            event.detail,
+            Regex("""Magnitude -?\d+\.\d, from 15 observers over 5 days\. .*""").matches(event.detail),
+        )
     }
 
     @Test

@@ -20,6 +20,12 @@ data class CometNight(
     val measured: Boolean,
     /** How much of the night's darkness the moon spoils, 0 to 1. */
     val moonInterference: Double,
+    /**
+     * Whether this is a later night than the one the question was asked on,
+     * so a measured [magnitude] is the measurement carried forward by the
+     * formula to a night nobody has seen yet, not a measurement of it.
+     */
+    val ahead: Boolean = false,
 )
 
 /**
@@ -191,6 +197,9 @@ object Comets {
                 settings.cometObservationStaleMillis,
             ),
             moonInterference = Twilight.moonInterference(latitude, longitude, aroundMillis),
+            ahead = Twilight.nightAhead(latitude, longitude, nowMillis)
+                ?.let { best.atMillis > it.last }
+                ?: (best.atMillis - nowMillis > DAY_MILLIS),
         )
     }
 
@@ -438,10 +447,17 @@ object Comets {
     private fun detail(night: CometNight): String = buildString {
         val magnitude = night.magnitude
         if (magnitude != null) {
-            append("Magnitude ${format(magnitude)}")
             val observed = night.comet.observed
             if (night.measured && observed != null) {
-                append(", from ${observed.observers} ")
+                // Tonight the figure is the measurement's own. For a night
+                // ahead it is a prediction resting on it, and "from 15
+                // observers" there would claim they saw that brightness.
+                if (night.ahead) {
+                    append("Expected to be magnitude ${format(magnitude)} by then, going by ")
+                } else {
+                    append("Magnitude ${format(magnitude)}, from ")
+                }
+                append("${observed.observers} ")
                 append(if (observed.observers == 1) "observer" else "observers")
                 // The span is worth printing: seven observers over five days
                 // and two over a fortnight deserve different amounts of trust,
@@ -452,7 +468,7 @@ object Comets {
                     append(" within the last few days")
                 }
             } else {
-                append(", predicted rather than measured")
+                append("Magnitude ${format(magnitude)}, predicted rather than measured")
             }
             append(". ")
         }
