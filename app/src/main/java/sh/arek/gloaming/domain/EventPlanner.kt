@@ -198,6 +198,50 @@ object EventPlanner {
     fun pruneStars(keys: Set<String>, now: Long): Set<String> = prune(keys, now)
 
     /**
+     * The starred record with a shower's star carried to where its shower now is.
+     *
+     * A shower is keyed by the moment of its best night, as everything but a
+     * comet is keyed by its moment, on the grounds that the moment is fixed by
+     * orbital mechanics. It is; what was not fixed was this app's working of
+     * it. Shower peaks were nine hours early until 2026-11-26, and putting
+     * them right moved many of them to the next night - the Geminids of 2026,
+     * seen from Europe, among them. A star put on a shower before that names a
+     * moment no event is at any more: its alert is silently dropped, and its
+     * calendar entry stays on the night that was wrong.
+     *
+     * So a shower star that matches no event exactly is moved to the one
+     * shower within [REKEY_REACH_MILLIS] of it, when there is exactly one and
+     * it has no star already. Two in reach, and it is left: a star moved on a
+     * guess is a star on a shower nobody chose. Everything else is untouched -
+     * a star on any other kind that matches nothing is on something past, or
+     * something this list does not reach to.
+     */
+    fun rekeyStars(keys: Set<String>, events: List<SkyEvent>): Set<String> {
+        val showers = events.filter { it.kind == EventKind.MeteorShower }
+        if (showers.isEmpty()) return keys
+        val present = events.mapTo(HashSet(), ::starKey)
+        val prefix = "${EventKind.MeteorShower}|"
+
+        val moved = HashMap<String, String>()
+        for (key in keys) {
+            if (key in present || !key.startsWith(prefix)) continue
+            val at = key.removePrefix(prefix).toLongOrNull() ?: continue
+            val inReach = showers.filter { Math.abs(it.at - at) <= REKEY_REACH_MILLIS }
+            val target = inReach.singleOrNull()?.let(::starKey) ?: continue
+            if (target in keys || target in moved.values) continue
+            moved[key] = target
+        }
+        return if (moved.isEmpty()) keys else keys.mapTo(LinkedHashSet()) { moved[it] ?: it }
+    }
+
+    /**
+     * How far a shower's best night can have moved and still be the same
+     * shower. The correction was nine hours, which moves the best night by
+     * one at most; a day and a half reaches that and no further.
+     */
+    const val REKEY_REACH_MILLIS: Long = 36 * 60 * 60 * 1000L
+
+    /**
      * Identifies one event, for starring and for the announced record alike.
      *
      * Kind and time rather than the title, because a title is prose and prose

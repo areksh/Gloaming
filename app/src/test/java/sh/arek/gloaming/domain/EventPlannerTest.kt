@@ -818,4 +818,71 @@ class EventPlannerTest {
             now + (wake - now) * 199 / 100 < due,
         )
     }
+
+    private fun shower(at: String, title: String = "Geminids at their best") = SkyEvent(
+        kind = EventKind.MeteorShower,
+        at = at(at),
+        from = at(at) - 6 * 3_600_000L,
+        until = at(at) + 6 * 3_600_000L,
+        title = title,
+        detail = "Up to 150 an hour.",
+        visibility = Visibility.Good,
+    )
+
+    /**
+     * A shower is keyed by the moment of its best night, and that moment moved
+     * when the peaks were corrected by nine hours: for the Geminids of 2026
+     * from Edinburgh, from the night of the 13th to the night of the 14th. A
+     * star put on it before then names a moment no event is at any more, so
+     * the shower somebody asked to be told about was the one they were not.
+     */
+    @Test
+    fun `a star on a shower follows it to the night its peak moved to`() {
+        val old = "MeteorShower|${at("2026-12-14T02:15:00Z")}"
+        val moved = shower("2026-12-15T02:15:02Z")
+
+        val stars = EventPlanner.rekeyStars(setOf(old, "Conjunction|5"), listOf(conjunction(), moved))
+
+        assertEquals(setOf(EventPlanner.starKey(moved), "Conjunction|5"), stars)
+        assertTrue(EventPlanner.isStarred(moved, UserSettings(starredEvents = stars)))
+    }
+
+    @Test
+    fun `a star that matches its event is left exactly as it is`() {
+        val here = shower("2026-12-15T02:15:02Z")
+        val stars = setOf(EventPlanner.starKey(here), "MeteorShower|${at("2026-08-13T01:00:00Z")}")
+
+        // The other star is on a shower months away, which is no business of this one.
+        assertEquals(stars, EventPlanner.rekeyStars(stars, listOf(here)))
+    }
+
+    /** Guessing between two is how a star ends up on the shower nobody chose. */
+    @Test
+    fun `a star with two showers in reach is not moved to either`() {
+        val old = "MeteorShower|${at("2026-07-30T02:00:00Z")}"
+        val one = shower("2026-07-30T22:00:00Z", "Southern Delta Aquariids at their best")
+        val other = shower("2026-07-31T01:00:00Z", "Alpha Capricornids at their best")
+
+        assertEquals(setOf(old), EventPlanner.rekeyStars(setOf(old), listOf(one, other)))
+    }
+
+    @Test
+    fun `a star is not moved onto a shower that already has one, or one out of reach`() {
+        val old = "MeteorShower|${at("2026-12-14T02:15:00Z")}"
+        val moved = shower("2026-12-15T02:15:02Z")
+        val far = shower("2026-12-17T02:15:00Z")
+
+        val both = setOf(old, EventPlanner.starKey(moved))
+        assertEquals(both, EventPlanner.rekeyStars(both, listOf(moved)))
+        assertEquals(setOf(old), EventPlanner.rekeyStars(setOf(old), listOf(far)))
+    }
+
+    /** Only a shower's moment moved. A star on anything else that matches nothing is past, or not yet listed. */
+    @Test
+    fun `only a shower's star is ever moved`() {
+        val eclipseStar = "SolarEclipse|${at("2027-08-01T09:00:00Z")}"
+
+        assertEquals(setOf(eclipseStar), EventPlanner.rekeyStars(setOf(eclipseStar), listOf(eclipse())))
+        assertEquals(setOf("nonsense", "MeteorShower|soon"), EventPlanner.rekeyStars(setOf("nonsense", "MeteorShower|soon"), listOf(shower("2026-12-15T02:15:02Z"))))
+    }
 }
