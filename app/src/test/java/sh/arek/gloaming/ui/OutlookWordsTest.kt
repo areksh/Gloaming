@@ -196,6 +196,27 @@ class OutlookWordsTest {
         )
     }
 
+    /**
+     * The picks are in time order, so a pass need not be the first named. Its
+     * own time is said all the same: the start of the clear run, or a planet's
+     * time ten minutes before it, is not when to look for a four-minute pass.
+     */
+    @Test
+    fun `a pass named after a planet in a later clear run is given its own time`() {
+        val r = report(
+            goOut(
+                listOf(planetPick(SkyBody.Jupiter, "2026-12-14T02:00:00Z"), passPick("ISS (ZARYA)", "2026-12-14T02:10:00Z")),
+                from = "2026-12-14T00:00:00Z",
+                until = "2026-12-14T04:00:00Z",
+            ),
+        )
+
+        assertEquals(
+            "Cloudy until 00:00, then four clear hours. Go out at 02:00 for Jupiter, and at 02:10 for ISS (ZARYA).",
+            OutlookWords.headline(r),
+        )
+    }
+
     @Test
     fun `a dated event later in a clear run is given its own time`() {
         val r = report(
@@ -604,8 +625,22 @@ class OutlookWordsTest {
         )
     }
 
+    /** A planet is up for hours, so going out a few minutes before its time loses nothing. */
     @Test
-    fun `two picks within a quarter of an hour share one time`() {
+    fun `a planet within a quarter of an hour shares the first time`() {
+        val r = report(
+            goOut(
+                listOf(passPick("Tiangong", "2026-12-13T22:00:00Z"), planetPick(SkyBody.Saturn, "2026-12-13T22:15:00Z")),
+                conditional = true,
+            ),
+        )
+
+        assertEquals("If it is clear, go out at 22:00 for Tiangong and Saturn.", OutlookWords.headline(r))
+    }
+
+    /** A pass is over in four minutes, so it keeps its own time even a quarter of an hour on. */
+    @Test
+    fun `a pass within a quarter of an hour keeps its own time`() {
         val r = report(
             goOut(
                 listOf(planetPick(SkyBody.Saturn, "2026-12-13T22:00:00Z"), passPick("Tiangong", "2026-12-13T22:15:00Z")),
@@ -613,7 +648,7 @@ class OutlookWordsTest {
             ),
         )
 
-        assertEquals("If it is clear, go out at 22:00 for Saturn and Tiangong.", OutlookWords.headline(r))
+        assertEquals("If it is clear, go out at 22:00 for Saturn, and at 22:15 for Tiangong.", OutlookWords.headline(r))
     }
 
     @Test

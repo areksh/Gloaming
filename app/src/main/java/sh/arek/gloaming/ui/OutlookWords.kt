@@ -241,9 +241,10 @@ object OutlookWords {
             outlook.clearUnderway ->
                 "${clearUntil(until, outlook.clearOpenEnded)}. ${goClause(outlook.picks, at(first)).capital()}."
             else -> {
-                val pick = outlook.picks.first()
+                // From the clear sky starting only where everything named is
+                // there for hours: a pass anywhere in the trip needs its time.
                 val start = when {
-                    !upForHours(pick) -> at(pick.atMillis)
+                    !outlook.picks.all(::upForHours) -> at(first)
                     nearMidnight(from) -> "at midnight"
                     else -> "from ${clock(from)}"
                 }
@@ -292,12 +293,14 @@ object OutlookWords {
     /**
      * "go out WHEN for X". Picks more than a quarter of an hour apart each get
      * their own time, because one time for both would send somebody out for
-     * the second long before it is there.
+     * the second long before it is there. A second that is a moment - a pass,
+     * a dated event - gets its own time however close: it is over in minutes,
+     * and a time that is not its own is a time it is not there.
      */
     private fun goClause(picks: List<Pick>, firstWhen: String): String {
         val second = picks.getOrNull(1)
         val apart = second != null &&
-            Math.abs(second.atMillis - picks.first().atMillis) > SHARED_TIME_MILLIS &&
+            (!upForHours(second) || Math.abs(second.atMillis - picks.first().atMillis) > SHARED_TIME_MILLIS) &&
             // Both inside the half hour round midnight say "at midnight".
             at(second.atMillis) != firstWhen
         if (!apart) return "go out $firstWhen for ${names(picks)}"
