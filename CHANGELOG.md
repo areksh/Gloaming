@@ -20,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   uploaded before the old one is taken down, and a release checks after the
   gate that it is still on the commit the gate tested.
 
+- **Credits lists the libraries inside the app** (OkHttp, Okio, Kotlin,
+  kotlinx, AndroidX and Compose) with the Apache licence they are under.
+
 ### Fixed
 
 - **Gloaming works on Android 12 and older.** On anything before Android 13
@@ -82,13 +85,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reaches you.** Lerwick, Helsinki, Anchorage and Trondheim were told it never
   came above their horizon, and then sent its passes.
 
-- **A pass that goes dark just before its highest point is called a good
-  pass.** It was headlined "Low and brief, probably faint", even after
-  climbing bright to 70 degrees.
+- **A pass that goes into the earth's shadow near its highest point is judged
+  by how high it was while lit.** One bright to 70 degrees that went dark just
+  before its peak was headlined "Low and brief, probably faint". It is a good
+  pass now, in its notification and on Tonight and Sky alike.
 
 - **A meteor shower at its best near dawn is judged in the dark hours before
   it.** On a clear, dark night the shower was skipped as "only in twilight",
-  and the headline called the night quiet.
+  and the headline called the night quiet. It is now given an hour that is
+  dark, clear and moonless, said as "from" that time, and a moon that rises
+  late costs it its last hours and not the night.
+
+- **A shower you starred keeps its star.** Putting the shower peaks right
+  moved some showers to the next night, and a star is kept against the night:
+  the Geminids of 2026, starred before, would have gone unannounced.
 
 - **A picked event sits at the time the headline gives.** When a shower was
   moved to the start of a clear spell, its row, its tick on the strip and
@@ -97,9 +107,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A comet the headline picks is in the short list.** It had no row, no tick
   on the strip, and what's next passed over it.
 
-- **A pass in a later clear spell is given its own time.** The headline used
-  the start of the clear sky, so a four-minute pass at 03:10 read "Go out at
-  midnight".
+- **Everything the headline names is given its own time,** which is the time
+  its row sits at. The headline used the start of the clear sky, so a
+  four-minute pass at 03:10 read "Go out at midnight", and a planet was said
+  from an hour it was not yet worth looking for.
+
+- **A comet's brightness on a night ahead is worded as a prediction.** The
+  calendar said "Magnitude 7.2, from 15 observers" of a night nobody had seen
+  yet.
+
+- **On Ahead, something that lasts for days has one time.** Venus at its
+  brightest read "01:47 to 01:47".
 
 - **With no forecast for tonight, Tonight says nothing about a gap in the
   cloud.** It said "No gap in the cloud forecast tonight" under a headline
@@ -131,6 +149,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   looked fresh. This needs both the new Worker and this version of the app:
   1.0.0-rc3 and earlier do not read what the Worker says, and still decide
   from the map they hold.
+
+- **A second alert due at the same moment is no longer lost.** One was
+  announced and the other waited until the first pass had set, or twelve
+  hours for a calendar notice.
+
+- **Changing a setting, starring something or moving takes effect at the
+  next check.** Pass and calendar checks went on resting for up to six and
+  twelve hours on an answer worked out for the old settings.
+
+- **Cloud holding back one calendar notice no longer silences the others.**
+  An opposition under a week of cloud blocked everything behind it, an
+  eclipse's advance warning included.
+
+- **A comet that fades and comes back is announced again, and one hovering at
+  the limit only once.** The fade notice promised a return that never came;
+  and a comet no longer says goodbye because its last sighting grew old or
+  the comet list could not be fetched.
+
+- **An aurora that grows much stronger is announced again without dipping
+  first.** A rise from 35% to 80% was silent unless activity had fallen away
+  in between.
+
+- **Alerts are no longer repeated or forgotten when two checks overlap.**
+  Each overwrote what the other had recorded, and both could announce. One
+  check now runs at a time.
+
+- **A slow phone no longer skips the cloud gate, and a slow forecast no
+  longer holds up an alert.** When a check ran out of time the forecast could
+  not be fetched and the alert went out regardless. The forecast now has two
+  seconds of its own after the sums are done; without an answer by then the
+  alert goes out, as it does when there is no forecast.
+
+- **With alerts off, the app no longer wakes in the background.** One pull to
+  refresh started a chain of wakes that lasted until the next reboot.
+
+- **Opening the app always leaves the next check armed, and never delays
+  one.** It replaced a check about to go out with one fifteen minutes away;
+  and after a force stop the background location update stayed off until a
+  reboot while the screen still said "every N hours".
+
+- **Stopping the live aurora watch always removes its notification,** and a
+  live watch or countdown that fails stops itself. A check in flight could put
+  the notification back with a Stop button that did nothing, and a failure
+  took the app down.
+
+- **The live aurora watch ends when cloud moves in, and starts by itself with
+  the cloud gate off.** It never looked at the sky again once running, and
+  never started unaided for anyone with the gate off.
 
 - **The journal no longer records where a satellite was in your sky.** It
   wrote each pass's directions, height and distance, which together could
@@ -171,13 +237,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the breaker cleared by hand if it is tripped at the time.
 
 - **Two crons republishing the manifest can no longer leave a body and a
-  signature that disagree.** That would have left every install unable to
-  verify the manifest, and a new install unable to start, while health said
-  ok. Needs the Worker redeployed, as do the five entries below.
+  signature that disagree, and the Worker checks every signature against the
+  app's own key before it writes one.** A mismatch would have left every
+  install unable to verify the manifest, and a new install unable to start,
+  while health said ok. The app's public key is now in the Worker's
+  configuration (`MANIFEST_PUBLIC_KEY`); a signing secret that is not the
+  app's key stops the manifest step with a message saying so, and writes
+  nothing. Needs the Worker redeployed, as do the five entries below.
 
 - **An AuroraWatch level or a space-weather reading is no longer repeated
   after its source stops updating.** A UK "red" from before an outage kept UK
-  installs alerting for as long as the outage lasted. A map from SWPC that
+  installs alerting for as long as the outage lasted; the level is also left
+  out when AuroraWatch's own time for it is over an hour old. A map from SWPC that
   has stopped changing is reported to the maintainer as a failure, and the
   status then names no map, which is what this version of the app acts on
   (see above); the map file itself stays where it is.
@@ -190,7 +261,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Every request the Worker and the fetcher make has a time limit, and the
   CelesTrak breaker records a retry before sending it.** A slow CelesTrak
   could get the run killed before the attempt was written down, and so
-  asked again inside the two days.
+  asked again inside the two days. No request is started once the run's time
+  is spent, and a trip the bucket would not store is written again or, failing
+  that, reported as not recorded.
 
 - **A comet run without COBS is reported as degraded and keeps the
   measurements it had.** It replaced measured magnitudes with predictions and
