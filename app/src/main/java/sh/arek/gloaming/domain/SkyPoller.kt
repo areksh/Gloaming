@@ -17,6 +17,7 @@ import sh.arek.gloaming.data.SkyStatus
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.WeatherSource
 import sh.arek.gloaming.describe
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /** Posts the user-facing notification. Local, always: nothing pushes to this app. */
 interface AuroraNotifier {
@@ -133,7 +134,7 @@ class SkyPoller(
         val previous = state.read()
         val at = now()
 
-        val attempt = runCatching { pollOnce(user, previous, at) }
+        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at) }
             .getOrElse { Attempt(PollOutcome.Failed(it.describe())) }
 
         record(attempt)
@@ -340,7 +341,8 @@ class SkyPoller(
         longitude: Double,
     ): CloudCover? {
         if (!user.cloudGateEnabled || endpoint == null) return null
-        return runCatching { weather.cloudCover(endpoint, latitude, longitude) }.getOrNull()
+        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
+            .getOrNull()
     }
 
     /**

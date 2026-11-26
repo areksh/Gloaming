@@ -30,6 +30,7 @@ import sh.arek.gloaming.MainActivity
 import sh.arek.gloaming.R
 import sh.arek.gloaming.domain.PollOutcome
 import sh.arek.gloaming.domain.StormMode
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Watches the sky minute by minute.
@@ -157,7 +158,10 @@ class StormService : Service() {
             // one would re-fetch what is already known.
             delay(StormMode.POLL_MINUTES * 60_000L)
 
-            val result = runCatching { Graph.poller(applicationContext).poll() }
+            // A watch that is stopped while its poll is in flight is cancelled,
+            // not failed: the cancellation goes on up and ends this loop, where
+            // caught it would have gone round again in a destroyed service.
+            val result = runCatchingUnlessCancelled { Graph.poller(applicationContext).poll() }
                 .onFailure { Log.w(TAG, "storm poll failed", it) }
                 .getOrNull()
 

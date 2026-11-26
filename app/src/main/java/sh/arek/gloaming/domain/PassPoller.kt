@@ -1,5 +1,7 @@
 package sh.arek.gloaming.domain
 
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.isActive
 import sh.arek.gloaming.astronomy.Twilight
 import sh.arek.gloaming.data.AlertState
 import sh.arek.gloaming.data.AlertStateStore
@@ -10,6 +12,7 @@ import sh.arek.gloaming.data.SettingsStore
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.WeatherSource
 import sh.arek.gloaming.describe
+import sh.arek.gloaming.runCatchingUnlessCancelled
 import sh.arek.gloaming.satellites.PassChannel
 import sh.arek.gloaming.satellites.PassDescription
 import sh.arek.gloaming.satellites.PassFinder
@@ -118,7 +121,7 @@ class PassPoller(
 
     suspend fun poll(): PassPollResult {
         val at = now()
-        return runCatching { pollOnce(at) }.getOrElse {
+        return runCatchingUnlessCancelled { pollOnce(at) }.getOrElse {
             PassPollResult(
                 decision = PassPlanner.Decision.Nothing,
                 nextWakeAtMillis = at + RETRY_AFTER_NO_ANSWER_MILLIS,
@@ -147,6 +150,17 @@ class PassPoller(
             return PassPollResult(PassPlanner.Decision.Resting, due)
         }
 
+        // The forecast first, before the sweep rather than once a pass is known
+        // to be close enough to need it. The sweep is seconds of arithmetic
+        // that no budget can interrupt, and when it outlasts the one this
+        // check runs under, everything after it happens in a cancelled
+        // coroutine, where a fetch fails at once. Fetched afterwards, the
+        // reading could not be had on exactly those nights; "no forecast"
+        // announces, so the cloud gate was skipped whenever the phone was
+        // slow. The reading is cached for an hour, so asking on every check
+        // that gets this far is still at most one request an hour.
+        val cloud = cloudCover(user, latitude, longitude)
+
         val isDarkAt = { instant: Long -> darkness.isDark(latitude, longitude, instant) }
         val scan = predictions(
             at = at,
@@ -174,13 +188,6 @@ class PassPoller(
 
         val upcoming = PassPlanner.visible(passes = scan.passes, isDarkAt = isDarkAt)
 
-        val next = PassPlanner.chooseNext(upcoming, at, user, held)
-        // The forecast is only worth a radio wake once a pass is close enough
-        // to speak about, which is the same reason the aurora poll leaves it
-        // until last.
-        val closeEnough = next != null && at >= next.peaksAt - user.passAlertLeadMillis
-        val cloud = if (closeEnough) cloudCover(user, latitude, longitude) else null
-
         val decision = PassPlanner.decide(
             passes = upcoming,
             now = at,
@@ -203,7 +210,7 @@ class PassPoller(
         // catalogue cannot reach here at all - see PassPlanner.shouldFollow.
         val followed = announced?.pass
             ?.takeIf { channel != null && PassPlanner.shouldFollow(channel, user) }
-            ?.also { runCatching { follower.follow(it) } }
+            ?.also { runCatchingUnlessCancelled { follower.follow(it) } }
 
         val wake = PassPlanner.nextWake(decision, at, upcoming, user, held)
         // On the state as it stands now, not on the copy read before the
@@ -274,7 +281,17 @@ class PassPoller(
 
         if (!PassPlanner.shouldFreshen(satellites.cachedAgeMillis(), soonest)) return fromHeld
 
-        val fresh = runCatching { satellites.refresh(manifests.refresh()) }.getOrNull()
+        // With the check's budget already spent there is no fetch to be had:
+        // one started now is refused before it begins. That is the same as a
+        // fetch that failed, and the answer to it is the same - the held
+        // elements, which were good enough to find the pass with. Asked for
+        // regardless, the refusal would end the check here, after the sweep
+        // and before the alert it was about to send, on every wake the phone
+        // was that slow.
+        if (!coroutineContext.isActive) return fromHeld
+
+        val fresh = runCatchingUnlessCancelled { satellites.refresh(manifests.refresh()) }
+            .getOrNull()
         return if (fresh == null || fresh == document) fromHeld
         else staged(fresh, latitude, longitude, at, bar, isDarkAt, user, held, deadline)
     }
@@ -379,9 +396,11 @@ class PassPoller(
         longitude: Double,
     ): CloudCover? {
         if (!user.cloudGateEnabled) return null
-        val endpoint = runCatching { manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER] }
-            .getOrNull() ?: return null
-        return runCatching { weather.cloudCover(endpoint, latitude, longitude) }.getOrNull()
+        val endpoint = runCatchingUnlessCancelled {
+            manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
+        }.getOrNull() ?: return null
+        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
+            .getOrNull()
     }
 
     private fun dormant(at: Long) = PassPollResult(

@@ -1,11 +1,15 @@
 package sh.arek.gloaming.work
 
 import android.content.Context
-import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import sh.arek.gloaming.Graph
 import sh.arek.gloaming.Notes
 import sh.arek.gloaming.data.BootAware
 import sh.arek.gloaming.domain.PollResult
+import sh.arek.gloaming.runCatchingUnlessCancelled
 import sh.arek.gloaming.widget.AuroraWidget
 
 /**
@@ -20,6 +24,13 @@ data class RefreshOutcome(
     /** Minutes until the pass planner wants waking, or null if it asked for nothing. */
     val passWakeMinutes: Int?,
     val eventWakeMinutes: Int?,
+    /**
+     * The stages that ran out of time, by the name the journal gives them:
+     * cut off by their own budget, or never started because earlier ones had
+     * spent it. Not failures, and kept apart from them - a check that timed
+     * out has a wake of its own in the figures above, see [Refresh.wakeMinutes].
+     */
+    val timedOut: List<String> = emptyList(),
 ) {
     /**
      * The soonest of the three, in minutes.
@@ -41,6 +52,21 @@ data class RefreshOutcome(
     ).min()
 }
 
+/** How one stage of a refresh ended. See [Refresh.stage]. */
+sealed interface StageResult<out T> {
+    /** It ran to its end and this is what it answered. */
+    data class Done<T>(val value: T) : StageResult<T>
+
+    /** Its budget ran out before it finished, and it was stopped. */
+    data object TimedOut : StageResult<Nothing>
+
+    /** There was no budget left to start it with. */
+    data object Skipped : StageResult<Nothing>
+
+    /** It threw. The pollers catch their own failures, so this is something else. */
+    data class Failed(val error: Throwable) : StageResult<Nothing>
+}
+
 /**
  * Everything the app looks at, in one go.
  *
@@ -49,8 +75,12 @@ data class RefreshOutcome(
  * what somebody pressing it expects, and is also the only way the two paths
  * cannot drift apart again.
  *
- * Nothing here throws. Each poller is guarded on its own, because one of them
- * failing must not cost the others their turn or the schedule its next wake.
+ * Nothing here throws, with one exception. Each poller is guarded on its own,
+ * because one of them failing must not cost the others their turn or the
+ * schedule its next wake. The exception is being cancelled: a check whose
+ * caller has gone - the screen rotated away under "check now" - stops where it
+ * is and lets the cancellation through, rather than working on unasked and
+ * writing each remaining stage into the journal as a failure.
  */
 object Refresh {
 
@@ -87,11 +117,22 @@ object Refresh {
      * What these numbers do and do not bind, because the first guess at them
      * was wrong in a way only a measurement showed.
      *
-     * `withTimeout` cancels at suspension points. The network inside each stage
-     * has plenty, so a slow fetch really is cut off - which is the failure that
-     * caused the overrun and the one these exist for. The astronomy is a tight
-     * loop with none, so a stage that is computing cannot be interrupted and
-     * simply runs to the end of its work.
+     * A timeout cancels at suspension points, and neither kind of work inside
+     * a stage has one where it counts.
+     *
+     * A fetch under way is not cut off. `OkHttpFetcher` makes a blocking call,
+     * which cancellation does not interrupt: it returns when the server answers
+     * or when the client's own deadline passes, twenty seconds for a whole call
+     * (see `OkHttpFetcher.defaultClient`). What the stage's budget does stop is
+     * the *next* fetch, which is refused before it starts - so a stage of
+     * several requests on a dead network costs one call's deadline past its
+     * budget, not one for each.
+     *
+     * The astronomy is a tight loop with no suspension point at all, so a stage
+     * that is computing cannot be interrupted and simply runs to the end of its
+     * work. That is why the pollers fetch their forecast *before* they compute:
+     * anything fetched after an overrun is fetched in a cancelled coroutine,
+     * which is to say not at all.
      *
      * Measured on a Pixel 8a, one complete poll: the pass check took 7.45s
      * against its twelve, and the calendar check took 11.64s against an earlier
@@ -139,16 +180,38 @@ object Refresh {
         val application = context.applicationContext
         val deadline = System.currentTimeMillis() + budgetMillis
         val remaining = { deadline - System.currentTimeMillis() }
+        val timedOut = mutableListOf<String>()
 
-        val aurora = runCatching {
-            val budget = stageTimeout(remaining(), AURORA_MILLIS)
-            if (budget <= 0) {
-                Notes.i(application, tag, "aurora poll skipped: no time left in the poll budget")
+        /** Says in the journal how a stage that gave no answer ended, and keeps count. */
+        fun <T> answerOf(name: String, result: StageResult<T>): T? = when (result) {
+            is StageResult.Done -> result.value
+            StageResult.TimedOut -> {
+                Notes.w(application, tag, "$name timed out; nothing decided this wake")
+                timedOut += name
                 null
-            } else {
-                withTimeout(budget) { Graph.poller(application).poll() }
             }
-        }.onFailure { Notes.w(application, tag, "aurora poll failed", it) }.getOrNull()
+            StageResult.Skipped -> {
+                Notes.w(application, tag, "$name skipped: no time left in the poll budget")
+                timedOut += name
+                null
+            }
+            is StageResult.Failed -> {
+                Notes.w(application, tag, "$name failed", result.error)
+                null
+            }
+        }
+
+        // What a check that ran out of time asks for: the wake a poll that
+        // never finished falls back on, and for the same reason.
+        val retryMinutes = PollAlarm.provisionalMinutes(
+            runCatching { BootAware.pollSettings(application).read().pollIntervalMinutes }
+                .getOrDefault(0),
+        )
+
+        val aurora = answerOf(
+            "aurora poll",
+            stage(stageTimeout(remaining(), AURORA_MILLIS)) { Graph.poller(application).poll() },
+        )
 
         if (aurora != null) {
             val unlocked = BootAware.isUnlocked(application)
@@ -170,46 +233,108 @@ object Refresh {
             // and then nothing, which is the hardest shape there is to diagnose.
             // Live mode is a display; it does not get to cost an alert.
             if (unlocked) {
-                runCatching { StormService.apply(application, aurora.storm) }
+                runCatchingUnlessCancelled { StormService.apply(application, aurora.storm) }
                     .onFailure { Notes.w(application, tag, "could not apply live mode", it) }
             }
         }
 
-        val passWake = runCatching {
-            val budget = stageTimeout(remaining(), PASSES_MILLIS)
-            if (budget <= 0) {
-                Notes.w(application, tag, "pass check skipped: no time left in the poll budget")
-                null
-            } else {
-                val passes = withTimeout(budget) { Graph.passPoller(application).poll() }
-                val wake = minutesUntil(passes.nextWakeAtMillis)
-                // The failure is said out loud rather than dropped. A sweep
-                // that ran out of time used to look exactly like a quiet sky
-                // from the journal, which is the one record kept for the
-                // morning after a night that produced nothing.
-                Notes.i(application, tag, JournalLines.passCheck(passes, wake))
-                wake
-            }
-        }.onFailure { Notes.w(application, tag, "pass check failed", it) }.getOrNull()
+        val passes = stage(stageTimeout(remaining(), PASSES_MILLIS)) {
+            Graph.passPoller(application).poll()
+        }
+        answerOf("pass check", passes)?.let {
+            // The failure is said out loud rather than dropped. A sweep that
+            // ran out of time used to look exactly like a quiet sky from the
+            // journal, which is the one record kept for the morning after a
+            // night that produced nothing.
+            //
+            // Through JournalLines, never the decision itself in a template:
+            // a decision carries the pass, and a pass printed whole is where
+            // it was in this observer's sky.
+            Notes.i(application, tag, JournalLines.passCheck(it, minutesUntil(it.nextWakeAtMillis)))
+        }
+        val passWake = wakeMinutes(passes.map { minutesUntil(it.nextWakeAtMillis) }, retryMinutes)
 
-        val eventWake = runCatching {
-            val budget = stageTimeout(remaining(), EVENTS_MILLIS)
-            if (budget <= 0) {
-                Notes.w(application, tag, "calendar check skipped: no time left in the poll budget")
-                null
-            } else {
-                val events = withTimeout(budget) { Graph.eventPoller(application).poll() }
-                val wake = minutesUntil(events.nextWakeAtMillis)
-                Notes.i(application, tag, JournalLines.calendarCheck(events, wake))
-                wake
-            }
-        }.onFailure { Notes.w(application, tag, "calendar check failed", it) }.getOrNull()
+        val events = stage(stageTimeout(remaining(), EVENTS_MILLIS)) {
+            Graph.eventPoller(application).poll()
+        }
+        answerOf("calendar check", events)?.let {
+            Notes.i(application, tag, JournalLines.calendarCheck(it, minutesUntil(it.nextWakeAtMillis)))
+        }
+        val eventWake = wakeMinutes(events.map { minutesUntil(it.nextWakeAtMillis) }, retryMinutes)
 
         // Redrawn by the refresh rather than on a schedule of its own, so it is
         // exactly as fresh as the data behind it and costs no wakes.
-        runCatching { AuroraWidget.refresh(application) }
+        runCatchingUnlessCancelled { AuroraWidget.refresh(application) }
 
-        return RefreshOutcome(aurora, passWake, eventWake)
+        return RefreshOutcome(aurora, passWake, eventWake, timedOut)
+    }
+
+    /**
+     * Runs one stage under its budget and says how it ended.
+     *
+     * Four endings, kept apart because the journal and the schedule treat each
+     * differently, and because two of them used to be reported as the others.
+     *
+     * A stage that is **cut off** by its budget has timed out: it was stopped,
+     * it decided nothing, and that is not a failure of anything. A stage whose
+     * work **finished** has an answer, even if the budget ran out while it was
+     * computing - arithmetic cannot be interrupted, so it ran to its end, and
+     * whatever it decided has already been acted on. `withTimeout` on its own
+     * reports that second case as a timeout and throws the answer away.
+     *
+     * A cancellation from **outside** - the screen that asked for this check
+     * has gone - is neither, and is not answered here at all: it goes on up,
+     * and the stages after this one do not run. Caught here, as it was, it
+     * was written to the journal as each of the three checks failing in turn.
+     *
+     * @param budgetMillis from [stageTimeout]; nothing left means the stage is
+     *   not started.
+     */
+    suspend fun <T> stage(budgetMillis: Long, work: suspend () -> T): StageResult<T> {
+        if (budgetMillis <= 0) return StageResult.Skipped
+
+        var finished: StageResult<T>? = null
+        try {
+            withTimeoutOrNull(budgetMillis) { finished = StageResult.Done(work()) }
+        } catch (cancelled: CancellationException) {
+            // Either this coroutine has been cancelled, and says so here, or
+            // the work raised a cancellation of its own with nobody cancelled -
+            // which is the work failing, in an unusual way.
+            coroutineContext.ensureActive()
+            return StageResult.Failed(cancelled)
+        } catch (failure: Throwable) {
+            return StageResult.Failed(failure)
+        }
+        return finished ?: StageResult.TimedOut
+    }
+
+    /**
+     * What a check contributes to the next wake, given how its stage ended.
+     *
+     * One that answered asks for what it worked out. One that ran out of time,
+     * or never got a turn for want of it, has not learned that nothing is
+     * coming - it has failed to find out - so it asks to be tried again at
+     * [retryMinutes], the same provisional interval a poll that never finished
+     * falls back on. Left asking for nothing, the next wake belonged to
+     * whoever else spoke, which can be the aurora schedule sleeping through a
+     * whole day. Its own bookmark is no obstacle: a check that was not Resting
+     * had none in force, and one that was cut off wrote none.
+     *
+     * One that failed outright asks for nothing, as it always has. The pollers
+     * catch their own failures and come back with a wake of their own, so this
+     * is only ever something like the poller failing to be built.
+     */
+    fun wakeMinutes(result: StageResult<Int>, retryMinutes: Int): Int? = when (result) {
+        is StageResult.Done -> result.value
+        StageResult.TimedOut, StageResult.Skipped -> retryMinutes
+        is StageResult.Failed -> null
+    }
+
+    private fun <T, R> StageResult<T>.map(transform: (T) -> R): StageResult<R> = when (this) {
+        is StageResult.Done -> StageResult.Done(transform(value))
+        StageResult.TimedOut -> StageResult.TimedOut
+        StageResult.Skipped -> StageResult.Skipped
+        is StageResult.Failed -> this
     }
 
     /** At least a minute: an alarm asked for "now" would spin. */

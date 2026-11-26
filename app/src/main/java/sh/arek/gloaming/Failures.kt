@@ -44,3 +44,28 @@ fun Throwable.describe(): String {
 
 /** How far down a chain to read. Deeper than anything worth showing anybody. */
 private const val MAX_CAUSE_DEPTH = 5
+
+/**
+ * [runCatching], except that a coroutine which has been cancelled stays
+ * cancelled.
+ *
+ * `runCatching` catches everything, and a cancellation is delivered as an
+ * exception like any other. Caught as one, a check that had been told to stop -
+ * its budget spent, or the screen that asked for it gone - read the
+ * cancellation as the failure of whatever it happened to be doing, took the
+ * fallback for that failure, and carried on. For a forecast fetch the fallback
+ * is "cloud unknown", and unknown notifies: the cloud gate was skipped on
+ * exactly the nights the phone was too slow to keep to its budget.
+ *
+ * So anything that guards suspending work uses this instead. A failure still
+ * comes back as a [Result] to be dealt with where it happened; a cancellation
+ * goes on up to whoever cancelled, which is the only place that knows why.
+ */
+inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (failure: Throwable) {
+        Result.failure(failure)
+    }

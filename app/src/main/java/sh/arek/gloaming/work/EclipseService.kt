@@ -29,6 +29,7 @@ import sh.arek.gloaming.astronomy.EclipseTrack
 import sh.arek.gloaming.astronomy.EclipseTracks
 import sh.arek.gloaming.astronomy.SkyCalendar
 import sh.arek.gloaming.data.UserSettings
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Counts an eclipse down, contact by contact, while it happens.
@@ -138,7 +139,7 @@ class EclipseService : Service() {
 
         while (scope.isActive) {
             val now = System.currentTimeMillis()
-            val where = runCatching {
+            val where = runCatchingUnlessCancelled {
                 SkyCalendar.positionOf(track.body, latitude, longitude, now)
             }.getOrNull()
 

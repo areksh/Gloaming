@@ -264,6 +264,107 @@ class EventPollerTest {
         )
     }
 
+    // --- a check that is cut off ---
+
+    /** A poller with the cloud gate on and a forecast it has to fetch. */
+    private fun gatedPoller(
+        state: State,
+        notifier: Notifier,
+        weather: WeatherSource,
+        now: Long,
+        duringBuild: () -> Unit = {},
+    ) = EventPoller(
+        calendar = { _, _, _, _ -> duringBuild(); listOf(eclipse) },
+        comets = CometRepository(Offline, EmptyComets),
+        manifests = SignedManifest.repository(),
+        weather = weather,
+        settings = Settings(located.copy(cloudGateEnabled = true, cloudTolerance = 50)),
+        state = state,
+        notifier = notifier,
+        now = { now },
+        localMinuteOfDay = { 12 * 60 },
+    )
+
+    /**
+     * The check runs under a fifteen second budget and a year of calendar
+     * takes twelve of them to build, with nothing in it the budget can
+     * interrupt. When the build runs past it, everything after happens in a
+     * cancelled coroutine, where a fetch fails at once. The forecast used to
+     * be fetched after the build, so on a slow night it could not be had, "no
+     * forecast" means announce, and the cloud gate was skipped without a word.
+     *
+     * Fetched first, the reading is in hand before the budget can run out -
+     * and the notice still goes out or is held on that wake, rather than the
+     * whole check being thrown away each time the phone is slow.
+     */
+    @Test
+    fun `a build that outlasts the budget still has the cloud to judge by`() {
+        val notifier = Notifier()
+        val weather = FetchedSky(CloudCover(total = 100, low = 100, mid = 0, high = 0))
+        val budget = CheckBudget()
+        // Half an hour into the eclipse's hour of notice.
+        val now = at("2027-08-02T07:41:11Z")
+
+        val result = budget.run {
+            gatedPoller(State(), notifier, weather, now, duringBuild = budget::outlast).poll()
+        }
+
+        assertEquals(
+            "TooCloudy after 1 forecast fetched",
+            "${result?.decision?.javaClass?.simpleName} after ${weather.asked} forecast fetched",
+        )
+        assertTrue(notifier.told.isEmpty())
+    }
+
+    /** And under a clear sky the same slow build still ends in the notice. */
+    @Test
+    fun `a build that outlasts the budget still announces under a clear sky`() {
+        val notifier = Notifier()
+        val state = State()
+        val weather = FetchedSky(CloudCover(total = 5, low = 0, mid = 0, high = 5))
+        val budget = CheckBudget()
+        val now = at("2027-08-02T07:41:11Z")
+
+        val result = budget.run {
+            gatedPoller(state, notifier, weather, now, duringBuild = budget::outlast).poll()
+        }
+
+        assertTrue(result?.decision.toString(), result?.decision is EventPlanner.Decision.Announce)
+        assertEquals(1, notifier.told.size)
+        assertTrue(state.value.announcedEvents.isNotEmpty())
+    }
+
+    /**
+     * A check that is cancelled is not a check that failed. Read as a failure,
+     * a cancelled forecast fetch became "no forecast" - which announces - and
+     * the check went on to speak from inside a coroutine that had been told to
+     * stop.
+     */
+    @Test
+    fun `a check cancelled at a fetch stops rather than carrying on without it`() {
+        val notifier = Notifier()
+        val state = State()
+        val cancelled = object : WeatherSource {
+            override suspend fun cloudCover(base: String, lat: Double, lon: Double): CloudCover? =
+                throw kotlinx.coroutines.CancellationException("the check was cancelled")
+            override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = null
+            override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
+        }
+
+        val outcome = runCatching {
+            kotlinx.coroutines.runBlocking {
+                gatedPoller(state, notifier, cancelled, at("2027-08-02T07:41:11Z")).poll()
+            }
+        }
+
+        assertTrue(
+            "carried on as though the fetch had merely failed: ${outcome.getOrNull()}",
+            outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+        assertTrue(notifier.told.isEmpty())
+        assertEquals(AlertState(), state.value)
+    }
+
     /**
      * A year of calendar takes twelve seconds to build, between this poller
      * reading the state and recording what it did. Whatever else wrote to the

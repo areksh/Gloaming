@@ -87,4 +87,32 @@ class FailuresTest {
         assertTrue(described.startsWith("outer"))
         assertTrue(described.length < 200)
     }
+
+    // --- failures that are caught, and the one thing that is not a failure ---
+
+    @Test
+    fun `hands back what the work returned`() {
+        assertEquals(Result.success(7), runCatchingUnlessCancelled { 7 })
+    }
+
+    @Test
+    fun `catches a failure for the caller to deal with`() {
+        val failure = IOException("offline")
+
+        assertEquals(failure, runCatchingUnlessCancelled { throw failure }.exceptionOrNull())
+    }
+
+    /**
+     * A cancellation arrives as an exception, and caught as one it became
+     * whatever the work's fallback was: a cancelled forecast fetch read as
+     * "cloud unknown", which notifies. It goes on up instead.
+     */
+    @Test
+    fun `lets a cancellation through rather than reporting it as a failure`() {
+        val cancellation = kotlinx.coroutines.CancellationException("the check was cancelled")
+
+        val thrown = runCatching { runCatchingUnlessCancelled { throw cancellation } }
+
+        assertEquals(cancellation, thrown.exceptionOrNull())
+    }
 }

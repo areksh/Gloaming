@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -100,6 +101,11 @@ class PollReceiver : BroadcastReceiver() {
                     // nothing readable to act on. Sleep until the next wake.
                     Notes.i(application, TAG, "locked and before-unlock alerting is off; skipping")
                 }
+            } catch (cancelled: CancellationException) {
+                // Not a failure, and not to be journalled as one. Nothing
+                // cancels this scope today; if something ever does, the wake
+                // below is still queued on the way out.
+                throw cancelled
             } catch (error: Throwable) {
                 Notes.w(application, TAG, "poll failed", error)
             } finally {

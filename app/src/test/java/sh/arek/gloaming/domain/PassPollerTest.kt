@@ -469,6 +469,96 @@ class PassPollerTest {
         assertEquals(now, state.value.lastIssAlertAt)
     }
 
+    // --- a check that is cut off ---
+
+    private val overcast = CloudCover(total = 100, low = 100, mid = 0, high = 0)
+
+    /** A poller with the cloud gate on and a forecast it has to fetch. */
+    private fun gatedPoller(
+        state: State,
+        notifier: Notifier,
+        weather: WeatherSource,
+        now: Long,
+        duringSweep: () -> Unit = {},
+    ) = PassPoller(
+        manifests = SignedManifest.repository(),
+        satellites = SatelliteRepository(Offline, Cache(document, 600_000L)) { now },
+        weather = weather,
+        settings = Settings(
+            UserSettings(
+                latitude = latitude,
+                longitude = longitude,
+                cloudGateEnabled = true,
+                cloudTolerance = 50,
+            ),
+        ),
+        state = state,
+        notifier = notifier,
+        now = { now },
+        darkness = DarknessAt { _, _, _ -> duringSweep(); true },
+        localMinuteOfDay = { 2 * 60 },
+    )
+
+    /**
+     * The check runs under a budget, and the sweep is arithmetic the budget
+     * cannot interrupt. On a slow phone it runs past it, and everything after
+     * the sweep then happens in a cancelled coroutine, where a fetch fails at
+     * once. The forecast used to be fetched after the sweep, so on exactly
+     * those nights it could not be had, "no forecast" means announce, and the
+     * cloud gate was skipped without a word.
+     *
+     * Fetched first, the reading is in hand before the budget can run out.
+     */
+    @Test
+    fun `a sweep that outlasts the budget still has the cloud to judge by`() {
+        val from = 1637712000000L
+        val now = firstVisiblePass(from).peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val weather = FetchedSky(overcast)
+        val budget = CheckBudget()
+
+        val result = budget.run {
+            gatedPoller(State(), notifier, weather, now, duringSweep = budget::outlast).poll()
+        }
+
+        assertEquals(
+            "TooCloudy after 1 forecast fetched",
+            "${result?.decision?.javaClass?.simpleName} after ${weather.asked} forecast fetched",
+        )
+        assertTrue(notifier.announced.isEmpty())
+    }
+
+    /**
+     * A check that is cancelled is not a check that failed. Read as a failure,
+     * a cancelled forecast fetch became "no forecast" - which announces - and
+     * the check went on to speak from inside a coroutine that had been told to
+     * stop.
+     */
+    @Test
+    fun `a check cancelled at a fetch stops rather than carrying on without it`() {
+        val from = 1637712000000L
+        val now = firstVisiblePass(from).peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val state = State()
+        val cancelled = object : WeatherSource {
+            override suspend fun cloudCover(base: String, lat: Double, lon: Double): CloudCover? =
+                throw kotlinx.coroutines.CancellationException("the check was cancelled")
+            override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = null
+            override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
+        }
+
+        val outcome = runCatching {
+            kotlinx.coroutines.runBlocking { gatedPoller(state, notifier, cancelled, now).poll() }
+        }
+
+        assertTrue(
+            "carried on as though the fetch had merely failed: ${outcome.getOrNull()}",
+            outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException,
+        )
+        assertTrue(notifier.announced.isEmpty())
+        assertEquals(AlertState(), state.value)
+    }
+
     @Test
     fun `says nothing when the user has turned pass alerts off`() = runTest {
         val from = 1637712000000L

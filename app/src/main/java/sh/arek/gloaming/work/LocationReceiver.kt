@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.os.UserManagerCompat
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -60,6 +61,12 @@ class LocationReceiver : BroadcastReceiver() {
                 // broadcast, which ends it without running this finally.
                 withTimeoutOrNull(BUDGET_MILLIS) { refresh(application) }
                     ?: Notes.w(application, TAG, "location refresh ran out of time")
+            } catch (cancelled: CancellationException) {
+                // Not a failure, and not to be journalled as one. The budget
+                // above ends as null rather than as this; nothing else cancels
+                // this scope, and if something ever does the alarm below is
+                // still armed on the way out.
+                throw cancelled
             } catch (error: Throwable) {
                 Notes.w(application, TAG, "location refresh failed", error)
             } finally {

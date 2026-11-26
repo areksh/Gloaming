@@ -12,6 +12,7 @@ import sh.arek.gloaming.data.SettingsStore
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.WeatherSource
 import sh.arek.gloaming.describe
+import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /** Posts a calendar notification. Local, like everything else the app announces. */
 interface EventNotifier {
@@ -108,7 +109,7 @@ class EventPoller(
 
     suspend fun poll(): EventPollResult {
         val at = now()
-        return runCatching { pollOnce(at) }.getOrElse {
+        return runCatchingUnlessCancelled { pollOnce(at) }.getOrElse {
             EventPollResult(
                 decision = EventPlanner.Decision.Nothing,
                 nextWakeAtMillis = at + RETRY_AFTER_NO_ANSWER_MILLIS,
@@ -141,9 +142,22 @@ class EventPoller(
         // so they are worked out separately and merged in. Kept against the
         // comet that produced each, because saying one has faded means knowing
         // which comet an announcement was about.
-        val published = runCatching { comets.refresh(manifests.refresh()) }
+        val published = runCatchingUnlessCancelled { comets.refresh(manifests.refresh()) }
             .getOrElse { comets.cached() }
         val byComet = Comets.byComet(published, latitude, longitude, user, at)
+
+        // The forecast now, before the calendar is built rather than once
+        // something is known to be due tonight. A year of calendar is twelve
+        // seconds of arithmetic that no budget can interrupt, against the
+        // fifteen this check is given; when it runs past them, everything
+        // after it happens in a cancelled coroutine, where a fetch fails at
+        // once. Fetched afterwards, the reading could not be had on exactly
+        // those nights; "no forecast" announces, so the cloud gate was skipped
+        // whenever the phone was slow. The reading is cached for an hour, so
+        // asking on every check that gets this far is still at most one
+        // request an hour. Nothing from here to the end of the check suspends,
+        // so a build that overruns its budget still ends in a decision.
+        val cloud = cloudCover(user, latitude, longitude)
 
         // Tonight's noctilucent prompt is merged in here rather than coming
         // from the calendar, because it is a condition rather than a dated
@@ -164,17 +178,6 @@ class EventPoller(
                 followed = byComet.filterKeys { it in held.announcedComets }.values,
             ),
         )
-        val pending = EventPlanner.due(events, at, user, known)
-
-        // The forecast is only worth a radio wake when something is about to be
-        // announced for tonight, which is the same reason the other two pollers
-        // leave it until last. A heads-up two days out is not cloud-gated at
-        // all, so it never costs one.
-        val cloud = if (pending?.second == EventPlanner.Phase.Tonight) {
-            cloudCover(user, latitude, longitude)
-        } else {
-            null
-        }
 
         val decision = EventPlanner.decide(
             events = events,
@@ -271,9 +274,11 @@ class EventPoller(
         longitude: Double,
     ): CloudCover? {
         if (!user.cloudGateEnabled) return null
-        val endpoint = runCatching { manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER] }
-            .getOrNull() ?: return null
-        return runCatching { weather.cloudCover(endpoint, latitude, longitude) }.getOrNull()
+        val endpoint = runCatchingUnlessCancelled {
+            manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
+        }.getOrNull() ?: return null
+        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
+            .getOrNull()
     }
 
     private fun dormant(at: Long) = EventPollResult(
