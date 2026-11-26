@@ -71,6 +71,22 @@ export interface UkPartial {
 export const UK_PARTIAL_EXPIRES_MILLIS = 30 * 60 * 1000;
 
 /**
+ * How old AuroraWatch's own time for the level may be before the level is left
+ * out, however recently it was fetched.
+ *
+ * AuroraWatch can go on answering 200 with a status whose time has stopped
+ * advancing, and the fetch limit above cannot see that: fetched every three
+ * minutes, a "red" that is no longer being worked out looks fresh for ever.
+ * AuroraWatch recomputes its status every few minutes, so an hour is far
+ * beyond any routine gap between two of its updates, or a late one on their
+ * side, and still well inside the time a stuck alert would do harm. It is
+ * measured against the Worker's own clock, the same `now` the other limits
+ * use; an hour also swallows any likely difference between AuroraWatch's clock
+ * and ours.
+ */
+export const UK_READING_EXPIRES_MILLIS = 60 * 60 * 1000;
+
+/**
  * How long the space-weather fields may go without a successful fetch, or
  * without the grid's observation moving, before they are left out.
  *
@@ -90,12 +106,23 @@ function within(stamp: string | undefined, now: string, limit: number): boolean 
   return Number.isFinite(age) && age <= limit;
 }
 
-/** The UK partial, or null once it is too old to repeat. */
+/**
+ * The UK partial, or null once it is too old to repeat: either nothing has
+ * fetched it for half an hour, or AuroraWatch's own time for it is over an
+ * hour old.
+ *
+ * An own time that cannot be read - the parser stores an empty string when the
+ * document has none - says nothing about the level's age, so the fetch time
+ * alone decides, and a level fetched moments ago is kept.
+ */
 function liveUk(uk: UkPartial | null, now: string): UkPartial | null {
   if (uk === null) {
     return null;
   }
-  return within(uk.fetched ?? uk.updated, now, UK_PARTIAL_EXPIRES_MILLIS) ? uk : null;
+  const fetched = within(uk.fetched ?? uk.updated, now, UK_PARTIAL_EXPIRES_MILLIS);
+  const readable = Number.isFinite(Date.parse(uk.updated));
+  const current = !readable || within(uk.updated, now, UK_READING_EXPIRES_MILLIS);
+  return fetched && current ? uk : null;
 }
 
 /**
@@ -150,8 +177,8 @@ export function activityFor(peak: number): Activity {
  * Composes the published document from the two partials.
  *
  * An expired partial is composed exactly as a missing one, which is the form
- * every installed app already handles: see [UK_PARTIAL_EXPIRES_MILLIS] and
- * [SPACE_PARTIAL_EXPIRES_MILLIS].
+ * every installed app already handles: see [UK_PARTIAL_EXPIRES_MILLIS],
+ * [UK_READING_EXPIRES_MILLIS] and [SPACE_PARTIAL_EXPIRES_MILLIS].
  */
 export function composeStatus(input: {
   space: SpacePartial | null;

@@ -144,6 +144,68 @@ describe("composeStatus", () => {
       expect(composeStatus({ space, uk, now: "2026-08-04T22:10:00Z" }).aurorawatch).toBeNull();
     });
 
+    /**
+     * AuroraWatch can go on answering 200 with a status whose own time has
+     * stopped. Fetched every three minutes it looks fresh by its fetch time,
+     * so a "red" it stopped updating would be repeated for ever.
+     */
+    it("leaves out an AuroraWatch level whose own time is over an hour old", () => {
+      const stuck = {
+        ...uk,
+        status: "red",
+        updated: "2026-08-04T20:39:00+0000",
+        fetched: "2026-08-04T21:39:00Z",
+      };
+
+      const status = composeStatus({ space, uk: stuck, now: "2026-08-04T21:40:00Z" });
+
+      expect(status.aurorawatch).toBeNull();
+      expect(status.kp?.value).toBe(4.33);
+    });
+
+    it("keeps an AuroraWatch level whose own time is within the hour", () => {
+      const steady = {
+        ...uk,
+        updated: "2026-08-04T20:41:00+0000",
+        fetched: "2026-08-04T21:39:00Z",
+      };
+
+      const status = composeStatus({ space, uk: steady, now: "2026-08-04T21:40:00Z" });
+
+      expect(status.aurorawatch?.status).toBe("amber");
+    });
+
+    // The parser stores an empty string when the document carries no time.
+    // That says nothing about how old the level is, so the fetch time decides.
+    it("judges an AuroraWatch level whose own time cannot be read by its fetch time", () => {
+      for (const updated of ["", "not a time"]) {
+        const unreadable = { ...uk, updated, fetched: "2026-08-04T21:39:00Z" };
+        expect(
+          composeStatus({ space, uk: unreadable, now: "2026-08-04T21:40:00Z" }).aurorawatch
+            ?.status,
+        ).toBe("amber");
+        expect(
+          composeStatus({ space, uk: unreadable, now: "2026-08-04T22:10:00Z" }).aurorawatch,
+        ).toBeNull();
+      }
+    });
+
+    // The first composition after a deploy reads a partial the previous code
+    // wrote. It has the same fields, so it is judged by the same two limits
+    // at once rather than given a grace period.
+    it("judges a partial written before this limit existed by both limits", () => {
+      const written = JSON.parse(
+        '{"updated":"2026-08-04T20:30:00+0000","status":"red",' +
+          '"siteId":"site:SAMNET:CRK2","fetched":"2026-08-04T21:38:00Z"}',
+      );
+      expect(composeStatus({ space, uk: written, now: "2026-08-04T21:40:00Z" }).aurorawatch).toBeNull();
+
+      const current = { ...written, updated: "2026-08-04T21:36:00+0000" };
+      expect(
+        composeStatus({ space, uk: current, now: "2026-08-04T21:40:00Z" }).aurorawatch?.status,
+      ).toBe("red");
+    });
+
     it("leaves out space weather not refreshed for over an hour", () => {
       const recent = { ...uk, fetched: "2026-08-04T22:30:00Z" };
 
