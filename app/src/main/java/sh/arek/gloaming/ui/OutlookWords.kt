@@ -227,38 +227,40 @@ object OutlookWords {
     private fun chance(probability: Int): String =
         if (probability >= LIKELY_PERCENT) "likely" else "possible"
 
+    /**
+     * Every pick is given the time it was picked for, which is the time its
+     * row on the timeline is at - never the start of the clear run it is in,
+     * which can be hours before a planet is at its best clear hour.
+     */
     private fun goOut(outlook: Outlook.GoOut): String {
-        val first = outlook.picks.first().atMillis
-        if (outlook.conditional) return "If it is clear, ${goClause(outlook.picks, at(first))}."
+        val clause = goClause(outlook.picks)
+        if (outlook.conditional) return "If it is clear, $clause."
 
         val from = outlook.clearFrom
         val until = outlook.clearUntil
-        if (from == null || until == null) return "${goClause(outlook.picks, at(first)).capital()}."
+        if (from == null || until == null) return "${clause.capital()}."
 
         return when {
-            outlook.clearAllNight ->
-                "Clear all night. ${goClause(outlook.picks, at(first)).capital()}."
-            outlook.clearUnderway ->
-                "${clearUntil(until, outlook.clearOpenEnded)}. ${goClause(outlook.picks, at(first)).capital()}."
-            else -> {
-                // From the clear sky starting only where everything named is
-                // there for hours: a pass anywhere in the trip needs its time.
-                val start = when {
-                    !outlook.picks.all(::upForHours) -> at(first)
-                    nearMidnight(from) -> "at midnight"
-                    else -> "from ${clock(from)}"
-                }
-                "${laterSpell(outlook.clearEarlier, from, until, outlook.clearOpenEnded)} " +
-                    "${goClause(outlook.picks, start).capital()}."
-            }
+            outlook.clearAllNight -> "Clear all night. ${clause.capital()}."
+            outlook.clearUnderway -> "${clearUntil(until, outlook.clearOpenEnded)}. ${clause.capital()}."
+            else -> "${laterSpell(outlook.clearEarlier, from, until, outlook.clearOpenEnded)} ${clause.capital()}."
         }
     }
 
     /**
+     * When to go out for one pick. A shower is watched for hours from the
+     * moment it was picked for, which the outlook makes the start of its
+     * clear, dark, moonless hours or its best hour in them, so it is "from"
+     * that time; "at" would read as a minute, as for a pass. Everything else
+     * is "at" its own time.
+     */
+    private fun whenFor(pick: Pick): String =
+        if (pick.event?.kind == EventKind.MeteorShower) "from ${clock(pick.atMillis)}" else at(pick.atMillis)
+
+    /**
      * Whether a pick is there for hours - a planet, a shower, a comet - so
-     * the clear sky starting is when to go out for it. A pass is over in four
-     * minutes and a dated event happens at its moment, and "go out from 22:00"
-     * for either, hours early, gives no time worth having.
+     * going out a few minutes before its time loses nothing. A pass is over
+     * in four minutes and a dated event happens at its moment.
      */
     private fun upForHours(pick: Pick): Boolean = when (pick.kind) {
         PickKind.Planet -> true
@@ -297,14 +299,15 @@ object OutlookWords {
      * a dated event - gets its own time however close: it is over in minutes,
      * and a time that is not its own is a time it is not there.
      */
-    private fun goClause(picks: List<Pick>, firstWhen: String): String {
+    private fun goClause(picks: List<Pick>): String {
+        val firstWhen = whenFor(picks.first())
         val second = picks.getOrNull(1)
         val apart = second != null &&
             (!upForHours(second) || Math.abs(second.atMillis - picks.first().atMillis) > SHARED_TIME_MILLIS) &&
             // Both inside the half hour round midnight say "at midnight".
-            at(second.atMillis) != firstWhen
+            whenFor(second) != firstWhen
         if (!apart) return "go out $firstWhen for ${names(picks)}"
-        return "go out $firstWhen for ${pickName(picks.first())}, and ${at(second!!.atMillis)} " +
+        return "go out $firstWhen for ${pickName(picks.first())}, and ${whenFor(second!!)} " +
             "for ${pickName(second)}"
     }
 
@@ -355,7 +358,7 @@ object OutlookWords {
      */
     private fun alsoTonight(picks: List<Pick>): String? {
         if (picks.isEmpty()) return null
-        return "Also tonight: ${joined(picks.map { "${pickName(it)} ${at(it.atMillis)}" })}."
+        return "Also tonight: ${joined(picks.map { "${pickName(it)} ${whenFor(it)}" })}."
     }
 
     private fun sentences(vararg parts: String?): String? =

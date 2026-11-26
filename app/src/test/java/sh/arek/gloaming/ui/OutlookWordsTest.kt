@@ -101,8 +101,8 @@ class OutlookWordsTest {
         assertEquals(
             listOf(
                 "Clear as far as the forecast goes. Go out at 21:00 for Saturn.",
-                "Cloudy until 20:00, then clear as far as the forecast goes. Go out from 20:00 for Saturn.",
-                "Clear until 19:30, and again from 20:00, as far as the forecast goes. Go out from 20:00 for Saturn.",
+                "Cloudy until 20:00, then clear as far as the forecast goes. Go out at 21:00 for Saturn.",
+                "Clear until 19:30, and again from 20:00, as far as the forecast goes. Go out at 21:00 for Saturn.",
             ),
             listOf(headline(underway = true), headline(underway = false), headline(underway = false, earlier)),
         )
@@ -174,7 +174,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Clear from 20:00 to 21:00, and again from 01:00 to 03:00. Go out from 01:00 for Saturn.",
+            "Clear from 20:00 to 21:00, and again from 01:00 to 03:00. Go out at 02:00 for Saturn.",
             OutlookWords.headline(r),
         )
     }
@@ -233,9 +233,12 @@ class OutlookWordsTest {
         )
     }
 
-    /** A shower is there for hours, so the start of the clear sky is when to go out for it. */
+    /**
+     * A shower is there for hours, so it is gone out for from the time it
+     * was picked for - which is where its row is, not the clear run's start.
+     */
     @Test
-    fun `a shower later in a clear run is gone out for from its start`() {
+    fun `a shower later in a clear run is gone out for from its own time`() {
         val r = report(
             goOut(
                 listOf(eventPick(EventKind.MeteorShower, "Geminids at their best", "2026-12-14T01:00:00Z")),
@@ -245,13 +248,13 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Cloudy until 22:00, then four clear hours. Go out from 22:00 for the Geminids.",
+            "Cloudy until 22:00, then four clear hours. Go out from 01:00 for the Geminids.",
             OutlookWords.headline(r),
         )
     }
 
     @Test
-    fun `a one hour spell is an hour and an early spell starts from its time`() {
+    fun `a one hour spell is an hour and an early spell starts from its time, the planet at its own`() {
         val r = report(
             goOut(
                 listOf(planetPick(SkyBody.Jupiter, "2026-12-13T21:30:00Z")),
@@ -261,7 +264,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Cloudy until 21:15, then an hour of clear sky. Go out from 21:15 for Jupiter.",
+            "Cloudy until 21:15, then an hour of clear sky. Go out at 21:30 for Jupiter.",
             OutlookWords.headline(r),
         )
     }
@@ -325,7 +328,7 @@ class OutlookWordsTest {
     }
 
     @Test
-    fun `a shower is named as the shower`() {
+    fun `a shower is named as the shower, and gone out for from its time`() {
         val r = report(
             goOut(
                 listOf(eventPick(EventKind.MeteorShower, "Geminids at their best", "2026-12-14T01:00:00Z")),
@@ -333,7 +336,7 @@ class OutlookWordsTest {
             ),
         )
 
-        assertEquals("If it is clear, go out at 01:00 for the Geminids.", OutlookWords.headline(r))
+        assertEquals("If it is clear, go out from 01:00 for the Geminids.", OutlookWords.headline(r))
     }
 
     @Test
@@ -714,7 +717,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Cloudy until 21:00, then two clear hours. Go out from 21:00 for Saturn.",
+            "Cloudy until 21:00, then two clear hours. Go out at 21:30 for Saturn.",
             OutlookWords.headline(r),
         )
     }
@@ -851,6 +854,20 @@ class OutlookWordsTest {
 
         assertEquals("Clear all night. Go out at 20:00 for Saturn.", OutlookWords.headline(r))
         assertEquals("Also tonight: H-2A R/B at 05:41.", OutlookWords.follow(r, now))
+    }
+
+    /** A shower under the headline is watched from its time, as it is in the headline. */
+    @Test
+    fun `a shower under the headline is from its time`() {
+        val r = report(
+            goOut(
+                listOf(planetPick(SkyBody.Saturn, "2026-12-13T20:00:00Z")),
+                conditional = true,
+                also = listOf(eventPick(EventKind.MeteorShower, "Geminids at their best", "2026-12-14T03:00:00Z")),
+            ),
+        )
+
+        assertEquals("Also tonight: the Geminids from 03:00.", OutlookWords.follow(r, now))
     }
 
     @Test

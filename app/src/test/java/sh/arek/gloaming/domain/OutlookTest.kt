@@ -5,7 +5,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import sh.arek.gloaming.PinnedClock
 import sh.arek.gloaming.astronomy.Compass
 import sh.arek.gloaming.astronomy.Constellations
 import sh.arek.gloaming.astronomy.ConstellationTonight
@@ -18,6 +20,7 @@ import sh.arek.gloaming.data.HourlyCover
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.satellites.PassChannel
 import sh.arek.gloaming.satellites.SatellitePass
+import sh.arek.gloaming.ui.OutlookWords
 
 /**
  * The opening sentence may only ever send somebody out for something they will
@@ -28,6 +31,9 @@ import sh.arek.gloaming.satellites.SatellitePass
  * astronomical 17:30 to 06:40, the moon down unless a test raises it.
  */
 class OutlookTest {
+
+    @get:Rule
+    val clock = PinnedClock("Europe/London")
 
     private fun at(iso: String) = Instant.parse(iso).toEpochMilli()
 
@@ -454,23 +460,29 @@ class OutlookTest {
 
     /**
      * The radiant is highest at the last moment of the civil night, but the
-     * shower is there all through the dark hours before it.
+     * shower is there all through the dark hours before it. It used to be
+     * judged at the very end of full darkness, so the headline sent somebody
+     * out at first light: it is judged a watch's length before that.
      */
     @Test
-    fun `a shower best at dawn is judged in the dark before it`() {
+    fun `a shower best at dawn is judged a watch before the dark ends`() {
         val geminids = shower(at = at("2026-12-14T07:30:00Z"))
+        val watch = darkestUntil - Outlooks.SHOWER_WATCH_MILLIS
 
         val report = Outlooks.of(tonight(events = listOf(geminids)), input())
 
         assertEquals(
-            listOf(Pick(PickKind.Event, geminids.title, darkestUntil, event = geminids)) to
+            Triple(
+                listOf(Pick(PickKind.Event, geminids.title, watch, event = geminids)),
                 emptyList<Excluded>(),
-            (report.outlook as? Outlook.GoOut)?.picks to report.excluded,
+                "Clear all night. Go out from 05:40 for the Geminids.",
+            ),
+            Triple((report.outlook as? Outlook.GoOut)?.picks, report.excluded, OutlookWords.headline(report)),
         )
     }
 
     @Test
-    fun `a shower best at dawn is judged in the dark before it without a forecast`() {
+    fun `a shower best at dawn is judged a watch before the dark ends without a forecast`() {
         val geminids = shower(at = at("2026-12-14T07:30:00Z"))
 
         val report = Outlooks.of(
@@ -479,9 +491,50 @@ class OutlookTest {
         )
 
         assertEquals(
-            listOf(Pick(PickKind.Event, geminids.title, darkestUntil, event = geminids)) to
+            listOf(Pick(PickKind.Event, geminids.title, darkestUntil - Outlooks.SHOWER_WATCH_MILLIS, event = geminids)) to
                 emptyList<Excluded>(),
             (report.outlook as? Outlook.GoOut)?.picks to report.excluded,
+        )
+    }
+
+    /**
+     * Cloudy until midnight, and a bright moon up from 04:40 for the last two
+     * hours of the dark: judged at its best dark hour alone, the shower was
+     * set aside for the moon, though midnight to 04:40 was clear, dark and
+     * moonless. It is picked from the start of those hours.
+     */
+    @Test
+    fun `a moon up only at the end of the dark leaves the dark hours before it`() {
+        val geminids = shower(at = at("2026-12-14T07:30:00Z"))
+        val midnight = at("2026-12-14T00:00:00Z")
+        val hourly = hours("2026-12-13T16:00:00Z", 90, 90, 90, 90, 90, 90, 90, 90, 10, 10, 10, 10, 10, 10, 10, 10)
+        val moonrise = at("2026-12-14T04:40:00Z")
+
+        val report = Outlooks.of(
+            tonight(
+                events = listOf(geminids),
+                moon = moon(0.92),
+                clearSpell = ClearSpell(midnight, darkUntil, underway = false, allNight = false),
+            ),
+            input(hourly = hourly, moonAltitude = { t -> if (t >= moonrise) 30.0 else -5.0 }),
+        )
+
+        assertEquals(
+            listOf(Pick(PickKind.Event, geminids.title, midnight, event = geminids)) to emptyList<Excluded>(),
+            (report.outlook as? Outlook.GoOut)?.picks to report.excluded,
+        )
+    }
+
+    /** Best while the sky is still in twilight: judged once it is fully dark, not before. */
+    @Test
+    fun `a shower best at dusk is judged from full darkness`() {
+        val geminids = shower(at = at("2026-12-13T17:00:00Z"))
+
+        val report = Outlooks.of(tonight(events = listOf(geminids)), input(now = at("2026-12-13T16:30:00Z")))
+
+        assertEquals(
+            listOf(Pick(PickKind.Event, geminids.title, darkestFrom, event = geminids)),
+            (report.outlook as? Outlook.GoOut)?.picks,
         )
     }
 

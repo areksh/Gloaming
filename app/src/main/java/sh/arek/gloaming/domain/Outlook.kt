@@ -252,6 +252,13 @@ object Outlooks {
     /** How far from the best thing a second may be and still be the same trip out. */
     const val OUTING_MILLIS = 60 * 60 * 1000L
 
+    /**
+     * How long a shower is watched for: it is judged at least this long
+     * before full darkness ends, where the dark part of its night is long
+     * enough, so the time it is gone out for is never first light.
+     */
+    const val SHOWER_WATCH_MILLIS = 60 * 60 * 1000L
+
     /** What the aurora is called in a [Pick] or an [Excluded]. */
     const val AURORA_SUBJECT = "Aurora"
 
@@ -557,34 +564,16 @@ object Outlooks {
         val events = (list.events + list.comets)
             .filter { it.kind in BRIGHT_EVENTS || it.kind in FAINT_EVENTS }
             .map { event ->
-                val faint = event.kind in FAINT_EVENTS
-                if (event.kind in MOMENT_EVENTS) {
-                    Candidate(
+                when {
+                    event.kind in MOMENT_EVENTS -> Candidate(
                         pick = Pick(PickKind.Event, event.title, event.at, event = event),
                         from = event.at,
                         until = event.at,
-                        faint = faint,
+                        faint = event.kind in FAINT_EVENTS,
                         visibility = event.visibility,
                     )
-                } else {
-                    val at = if (event.kind == EventKind.MeteorShower) {
-                        showerTime(event, night)
-                    } else {
-                        event.at
-                    }
-                    Candidate(
-                        // Judged from now rather than at a peak already behind
-                        // us, for an event whose window is still running.
-                        pick = Pick(PickKind.Event, event.title, maxOf(at, now), event = event),
-                        from = event.from,
-                        until = event.until,
-                        faint = faint,
-                        visibility = event.visibility,
-                        // Listed at the event's own moment rather than the one
-                        // it was judged at, which moves with the clock and the
-                        // forecast: a timeline row matches on this.
-                        excludedAt = event.at,
-                    )
+                    event.kind == EventKind.MeteorShower -> showerCandidate(event, night)
+                    else -> windowed(event, event.at, night)
                 }
             }
 
@@ -642,36 +631,73 @@ object Outlooks {
             ?: atBest
 
     /**
-     * When to judge a shower.
-     *
-     * Its best hour is where the radiant is highest in the civil night, which
-     * for a radiant still climbing at dawn is the last moment before it. A
-     * shower needs full darkness, and it is there for hours before that, so
-     * the best hour is first brought inside the part of its window that is
-     * fully dark; where none of it is, the best hour stands.
-     *
-     * Then at that hour if it is in a clear run. Otherwise from when it
-     * clears, if that is inside the shower's window - moved on to full
-     * darkness where the spell starts in twilight, because a shower judged at
-     * dusk would fail on darkness for a spell that is still clear an hour
-     * later. Without a spell, at that hour.
+     * An event with a window, judged at [at] - or from now, rather than at a
+     * peak already behind us, for one whose window is still running.
      */
-    private fun showerTime(event: SkyEvent, night: Night): Long {
-        val best = inDarkest(event, night)
-        val spell = night.spell ?: return best
-        if (night.runAt(best) != null) return best
-        val dark = night.list.darkestFrom?.let { maxOf(spell.from, it) } ?: spell.from
-        val from = if (dark < spell.until) dark else spell.from
-        return if (from in event.from..event.until) from else best
-    }
+    private fun windowed(event: SkyEvent, at: Long, night: Night) = Candidate(
+        pick = Pick(PickKind.Event, event.title, maxOf(at, night.now), event = event),
+        from = event.from,
+        until = event.until,
+        faint = event.kind in FAINT_EVENTS,
+        visibility = event.visibility,
+        // Listed at the event's own moment rather than the one it was judged
+        // at, which moves with the clock and the forecast: a timeline row
+        // matches on this.
+        excludedAt = event.at,
+    )
 
-    /** [event]'s own moment moved into where its window and full darkness overlap, if they do. */
-    private fun inDarkest(event: SkyEvent, night: Night): Long {
-        val darkestFrom = night.list.darkestFrom ?: return event.at
-        val darkestUntil = night.list.darkestUntil ?: return event.at
-        val from = maxOf(event.from, darkestFrom)
-        val until = minOf(event.until, darkestUntil)
-        return if (from <= until) event.at.coerceIn(from, until) else event.at
+    /**
+     * A shower, judged at the moment it is worth going out from.
+     *
+     * Its own moment is where the radiant is highest in the civil night,
+     * which for a radiant still climbing at dawn is the last moment before
+     * it. But a shower needs full darkness, is there for hours, and is
+     * watched for a while: so it is judged inside the part of its window that
+     * is fully dark, and at least [SHOWER_WATCH_MILLIS] before that part ends
+     * where it is long enough to allow it. Its best hour is its own moment
+     * brought into that stretch. Where no part of its window is fully dark,
+     * its own moment stands, and fails there.
+     *
+     * At its best hour if that passes every gate. Otherwise, as a planet is,
+     * at the hour that does nearest to it - each hour tried as it starts, or
+     * at the start of the stretch for the hour under way - and then from the
+     * start of the run of such hours it is in, which is when the sky there
+     * turns clear, dark and moonless: a moon rising late in the night costs
+     * the shower its last hours, not the night. Where no hour passes every
+     * gate, it is still moved into the clear hours nearest its best, so that
+     * a shower under a moon all night is set aside for the moon and not for
+     * cloud at its best hour; with none clear either, it is judged at its
+     * best hour and fails there.
+     */
+    private fun showerCandidate(event: SkyEvent, night: Night): Candidate {
+        val darkestFrom = night.list.darkestFrom
+        val darkestUntil = night.list.darkestUntil
+        val from = maxOf(event.from, darkestFrom ?: Long.MAX_VALUE, night.now)
+        val until = minOf(event.until, darkestUntil ?: Long.MIN_VALUE)
+        if (from > until) return windowed(event, event.at, night)
+
+        val latest = maxOf(from, until - SHOWER_WATCH_MILLIS)
+        val atBest = windowed(event, event.at.coerceIn(from, latest), night)
+        if (failures(atBest, night).isEmpty()) return atBest
+
+        val firstHour = Math.floorDiv(from, HOUR_MILLIS) * HOUR_MILLIS + HOUR_MILLIS
+        val moments = listOf(from) + generateSequence(firstHour) { it + HOUR_MILLIS }.takeWhile { it <= latest }
+        val hours = moments.map { windowed(event, it, night) }
+        val best = atBest.at
+
+        /** The run of hours passing [ok] nearest [best], from its start. */
+        fun nearest(ok: (Candidate) -> Boolean): Candidate? {
+            val passing = hours.map(ok)
+            var i = hours.indices.filter { passing[it] }.minByOrNull { Math.abs(hours[it].at - best) }
+                ?: return null
+            while (i > 0 && passing[i - 1]) i--
+            return hours[i]
+        }
+
+        return nearest { failures(it, night).isEmpty() }
+            ?: atBest.takeIf { cloud(it, night) == null }
+            ?: nearest { cloud(it, night) == null }
+            ?: atBest
     }
 
     /**

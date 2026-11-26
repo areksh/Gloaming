@@ -289,6 +289,42 @@ class NightTimelineTest {
     }
 
     /**
+     * In a clear run that starts later, the headline used to send you out
+     * from the run's start for a planet or a shower, while its row and the
+     * strip's tick sat at the moment it was judged. The headline now says the
+     * time the row is at.
+     */
+    @Test
+    fun `a picked planet or shower is said at the time its row is at`() {
+        val saturn = planet(SkyBody.Saturn, 0.5, null, null, "2026-12-15T01:00:00Z")
+        val geminids = SkyEvent(
+            EventKind.MeteorShower, at("2026-12-15T02:00:00Z"), at("2026-12-14T16:20:00Z"),
+            at("2026-12-15T07:55:00Z"), "Geminids at their best", "", Visibility.Good,
+        )
+        val picks = listOf(
+            Pick(PickKind.Planet, "Saturn", at("2026-12-15T01:00:00Z"), planet = saturn),
+            Pick(PickKind.Event, geminids.title, at("2026-12-14T23:00:00Z"), event = geminids),
+        )
+        val list = list(events = listOf(geminids))
+
+        val said = picks.map { pick ->
+            val report = report(
+                Outlook.GoOut(listOf(pick), at("2026-12-14T22:00:00Z"), at("2026-12-15T03:00:00Z"), conditional = false),
+            )
+            val row = build(list, report)!!.rows.single { it.pick == PickTag.Go }
+            OutlookWords.headline(report) to row.time
+        }
+
+        assertEquals(
+            listOf(
+                "Cloudy until 22:00, then five clear hours. Go out at 01:00 for Saturn." to "01:00",
+                "Cloudy until 22:00, then five clear hours. Go out from 23:00 for the Geminids." to "23:00",
+            ),
+            said,
+        )
+    }
+
+    /**
      * An event under way says so on its row; the noctilucent prompt is
      * worked out for tonight rather than dated, so its window being open is
      * not something happening.
