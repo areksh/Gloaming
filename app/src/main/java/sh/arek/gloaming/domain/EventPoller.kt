@@ -156,6 +156,13 @@ class EventPoller(
         val events = calendar.events(latitude, longitude, at) { now() >= buildBy } +
             listOfNotNull(Noctilucent.event(latitude, longitude, at)) +
             byComet.values
+        // The settings as asked of this calendar. A star on a shower names
+        // the moment of its best night, and that moment moved when the peaks
+        // were corrected: a star put on before then is read here as being on
+        // the shower it was put on. Read so and not written - the screen puts
+        // the stored star right when it is next opened - so that nothing has
+        // to have opened the app for a starred shower to be announced.
+        val asked = user.copy(starredEvents = EventPlanner.rekeyStars(user.starredEvents, events))
         // What may be announced: all of it, less a comet back at the edge it
         // fell from days ago. Still in the calendar and still synced; just not
         // news. See EventPlanner.mayAnnounceAgain.
@@ -166,7 +173,7 @@ class EventPoller(
         // down. Let go before deciding, so a comet that is back in the
         // calendar is one this check can speak about.
         val known = held.copy(announcedEvents = watch.release(held.announcedEvents, held.announcedComets))
-        val pending = EventPlanner.due(alertable, at, user, known)
+        val pending = EventPlanner.due(alertable, at, asked, known)
 
         // The forecast is only worth a request when something is about to be
         // announced for tonight, which is the same reason the other two
@@ -175,7 +182,7 @@ class EventPoller(
         // inside the time the build's deadline leaves for it: see
         // GateForecast.
         val cloud = if (pending?.second == EventPlanner.Phase.Tonight) {
-            GateForecast.cloudCover(manifests, weather, user, latitude, longitude)
+            GateForecast.cloudCover(manifests, weather, asked, latitude, longitude)
         } else {
             null
         }
@@ -183,7 +190,7 @@ class EventPoller(
         val decision = EventPlanner.decide(
             events = alertable,
             now = at,
-            settings = user,
+            settings = asked,
             state = known,
             localMinuteOfDay = localMinuteOfDay(at),
             cloud = cloud,
@@ -201,7 +208,7 @@ class EventPoller(
             decision,
             alertable,
             at,
-            user,
+            asked,
             known.copy(
                 announcedEvents = EventPlanner.prune(known.announcedEvents + listOfNotNull(said), at),
             ),
@@ -220,8 +227,8 @@ class EventPoller(
         val syncedTo = recorded.syncedDestination
         val syncedAfter = CalendarSyncer.sync(
             writer = calendarWriter,
-            destination = user.calendarSync,
-            starred = user.starredEvents,
+            destination = asked.calendarSync,
+            starred = asked.starredEvents,
             events = events,
             synced = syncedBefore,
             syncedTo = syncedTo,

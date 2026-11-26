@@ -1008,6 +1008,17 @@ private fun GloamingApp(
     // written to is there to be shown. Cheap and skipped entirely when the
     // feature is off, which is the default.
     LaunchedEffect(results.calendar, settings.calendarSync) {
+        // A star on a shower whose best night has moved since it was put on
+        // is put right here, against the year just worked out, and before the
+        // sync so that the calendar entry moves with it. See
+        // EventPlanner.rekeyStars; the poller reads stars the same way.
+        if (!results.calendarLoading) {
+            val stars = EventPlanner.rekeyStars(settings.starredEvents, results.calendar)
+            if (stars != settings.starredEvents) {
+                settings = settings.copy(starredEvents = stars)
+                saveSettings(settings)
+            }
+        }
         // Not while the year is still being worked out. The planner no longer
         // deletes on an empty list, but syncing against one is work with
         // nothing to do and one fewer way for the two to disagree.

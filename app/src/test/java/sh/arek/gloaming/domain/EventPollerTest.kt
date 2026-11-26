@@ -141,6 +141,42 @@ class EventPollerTest {
         assertEquals("announced twice", 1, notifier.told.size)
     }
 
+    /**
+     * Somebody who asked to be told only of what they starred, and starred a
+     * shower before its peak was corrected by nine hours, has a star on the
+     * night before the one the shower is now on. The check must still find it
+     * theirs: nothing has to have opened the app in between for the star to
+     * have been put right.
+     */
+    @Test
+    fun `announces a starred shower whose best night has moved since it was starred`() = runTest {
+        val shower = SkyEvent(
+            kind = EventKind.MeteorShower,
+            at = at("2026-12-15T02:15:02Z"),
+            from = at("2026-12-14T17:00:00Z"),
+            until = at("2026-12-15T07:00:00Z"),
+            title = "Geminids at their best",
+            detail = "Up to 150 an hour.",
+            visibility = Visibility.Good,
+        )
+        val starredBefore = "MeteorShower|${at("2026-12-14T02:15:00Z")}"
+        val settings = Settings(
+            located.copy(
+                cloudGateEnabled = false,
+                notifyAboutEveryEvent = false,
+                starredEvents = setOf(starredBefore),
+            ),
+        )
+        val notifier = Notifier()
+
+        poller(settings, State(), notifier, at("2026-12-14T18:00:00Z"), events = listOf(shower)).poll()
+
+        assertEquals(listOf(shower), notifier.told.map { it.first })
+        // The poller reads the settings and does not write them: the star as
+        // stored is put right by the screen, when it is next opened.
+        assertEquals(setOf(starredBefore), settings.value.starredEvents)
+    }
+
     /** A wake that is not this poller's costs nothing at all - not even the calendar. */
     @Test
     fun `rests without recomputing the calendar when its moment has not come`() = runTest {
