@@ -1,6 +1,6 @@
 import { notifyMaintainer, type Alerting } from "./health";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
-import { upstreamSignal } from "./budget";
+import { runMillisLeft, upstreamSignal } from "./budget";
 import type { ObjectStore } from "./store";
 
 /**
@@ -82,6 +82,34 @@ async function record(store: ObjectStore, state: BreakerState): Promise<void> {
   await store.put(knownKey(state.source), body, { contentType: "application/json" });
 }
 
+/**
+ * How many times a trip's flag is offered to R2 before the run gives up on it.
+ *
+ * A trip that is never stored is no trip: the next run finds no flag and asks
+ * again, which is the one thing the breaker exists to prevent. Each attempt
+ * has R2's ten seconds, with the client's own retries inside them, so three
+ * cover a slow write or two without waiting on anything; they are made at
+ * once, and only while the run has time left, since `budget.ts` keeps the end
+ * of the run for recording what happened.
+ */
+const TRIP_WRITE_ATTEMPTS = 3;
+
+/** Writes a trip's flag, trying again at once when R2 fails it. */
+async function writeTripFlag(store: ObjectStore, state: BreakerState): Promise<void> {
+  const body = JSON.stringify(state);
+  let failure: unknown;
+  for (let attempt = 1; attempt <= TRIP_WRITE_ATTEMPTS; attempt++) {
+    if (attempt > 1 && runMillisLeft() <= 0) break;
+    try {
+      await store.put(breakerKey(state.source), body, { contentType: "application/json" });
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
 const resetCommand = (source: string) =>
   `wrangler r2 object delete gloaming-data/${breakerKey(source)} --remote`;
 
@@ -122,6 +150,10 @@ export async function readBreaker(
  * maintainer to ignore the channel. One that has stopped holding is replaced -
  * that is the retry two days on being refused, and what came back this time is
  * the news.
+ *
+ * The flag is written again at once if R2 fails it (see
+ * [TRIP_WRITE_ATTEMPTS]). If it still cannot be written, this pushes that
+ * instead and throws, saying whether the next run will ask again.
  */
 export async function trip(
   store: ObjectStore,
@@ -148,7 +180,30 @@ export async function trip(
     note: explain(failure.status),
     tripped_at: now.toISOString(),
   };
-  await record(store, state);
+  try {
+    await writeTripFlag(store, state);
+  } catch (error) {
+    // The breaker failing at its one job, so the run fails and the maintainer
+    // is told, in words that say what it costs. A fresh trip that was not
+    // stored is no trip, and the next run asks again. A refused retry's
+    // attempt was written before the request left, so the flag already stored
+    // holds for two more days and only what came back this time is lost.
+    const consequence =
+      retried === null
+        ? `and the next run will ask ${new URL(failure.url).host} again`
+        : `but the trip of ${retried.tripped_at} stands, with this attempt, until ` +
+          clearsAt({ ...retried, attempted_at: now.toISOString() }).toISOString();
+    // The reason last, where explainFailure expects a wrapped one to be.
+    const message =
+      `${source} breaker could not be recorded, ${consequence}: HTTP ${failure.status} ` +
+      `from ${failure.url} (${state.note}), and R2 failed the write: ${explainFailure(error)}`;
+    await notifyMaintainer(alerting, {
+      title: `Gloaming: ${source} breaker could not be recorded`,
+      body: message,
+    });
+    throw new Error(message, { cause: error });
+  }
+  await store.put(knownKey(source), JSON.stringify(state), { contentType: "application/json" });
 
   await notifyMaintainer(alerting, {
     title: `Gloaming: ${source} breaker tripped${existing === null ? "" : " again"}`,

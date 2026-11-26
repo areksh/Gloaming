@@ -337,6 +337,10 @@ the list):
 - **R2** - `R2 GET|PUT <key> returned <status>` when the bucket refused the
   request (check the credentials, the token's permissions and the bucket name),
   or `R2 <op> <key> could not be sent: <reason>` when it never left the host.
+  When the write that failed was a trip, tried three times, the run says
+  `celestrak breaker could not be recorded, and the next run will ask
+  celestrak.org again: ...` and pushes the same: nothing stopped, so look at
+  R2 before the timer comes round.
 
 When it is the supplemental Starlink list that fails - the last of the three
 requests, so `stations` and `visual` are already in hand - the run logs

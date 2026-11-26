@@ -611,6 +611,90 @@ describe("run", () => {
     });
   });
 
+  /**
+   * A trip that is never stored is no trip: the next run finds no flag and
+   * asks CelesTrak again, which is the one thing the breaker exists to stop.
+   * Every R2 operation now has ten seconds, so one slow write was enough.
+   */
+  describe("a trip that cannot be written", () => {
+    /** The bucket, refusing the writes of the breaker flag that [refuse] picks, counted from 1. */
+    class RefusingStore extends MemoryStore {
+      flagWrites = 0;
+
+      constructor(public refuse: (write: number) => boolean) {
+        super();
+      }
+
+      override async put(key: string, body: string, options: PutOptions = {}): Promise<void> {
+        if (key === breakerKey(CELESTRAK_SOURCE)) {
+          this.flagWrites += 1;
+          if (this.refuse(this.flagWrites)) {
+            throw new Error(`R2 PUT ${key} could not be sent: The operation was aborted due to timeout`);
+          }
+        }
+        await super.put(key, body, options);
+      }
+    }
+
+    it("is written again at once, and the trip is stored", async () => {
+      const refusing = new RefusingStore((write) => write === 1);
+      const net = network(503);
+
+      const result = await run(refusing, net.alerting, config, now);
+
+      expect(await readBreaker(refusing, CELESTRAK_SOURCE)).toMatchObject({
+        status: 503,
+        tripped_at: "2026-08-22T18:00:00.000Z",
+      });
+      expect(result.error).toContain("celestrak breaker tripped");
+      expect(net.pushes.map((push) => push.title)).toContain("Gloaming: celestrak breaker tripped");
+    });
+
+    it("fails the run saying the next run will ask again, and pushes that", async () => {
+      const refusing = new RefusingStore(() => true);
+      const net = network(503);
+
+      const result = await run(refusing, net.alerting, config, now);
+
+      expect(refusing.flagWrites).toBe(3);
+      expect(await readBreaker(refusing, CELESTRAK_SOURCE)).toBeNull();
+      expect(result.published).toBe(false);
+      expect(result.error).toContain("celestrak breaker could not be recorded");
+      expect(result.error).toContain("HTTP 503");
+      expect(result.error).toContain("the next run will ask celestrak.org again");
+      expect(result.error).toContain("The operation was aborted due to timeout");
+      const push = net.pushes.find(
+        (p) => p.title === "Gloaming: celestrak breaker could not be recorded",
+      );
+      expect(push?.body).toContain("the next run will ask celestrak.org again");
+      expect(net.requests).toHaveLength(1);
+    });
+
+    // On the two-day retry the attempt is written before the request goes
+    // out, so the stored flag already holds for two more days: what is lost
+    // is only what came back this time, and the message must not say more.
+    it("says the earlier trip stands when a refused retry cannot be written", async () => {
+      const refusing = new RefusingStore(() => false);
+      await run(refusing, network(503).alerting, config, () => new Date("2026-08-20T18:00:00Z"));
+      refusing.flagWrites = 0;
+      // The first write is the attempt, before the request; every one after is refused.
+      refusing.refuse = (write) => write > 1;
+      const net = network(404);
+
+      const result = await run(refusing, net.alerting, config, now);
+
+      expect(net.requests).toHaveLength(1);
+      expect(result.error).toContain("celestrak breaker could not be recorded");
+      expect(result.error).toContain("HTTP 404");
+      expect(result.error).not.toContain("will ask celestrak.org again");
+      expect(result.error).toContain("2026-08-24T18:00:00.000Z");
+      expect(await readBreaker(refusing, CELESTRAK_SOURCE)).toMatchObject({
+        status: 503,
+        attempted_at: "2026-08-22T18:00:00.000Z",
+      });
+    });
+  });
+
   it("says in the trip alert when the breaker will clear itself", async () => {
     const net = network(503);
 

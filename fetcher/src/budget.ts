@@ -56,6 +56,12 @@ export function clearRunBudget(): void {
   runBy = Number.POSITIVE_INFINITY;
 }
 
+/**
+ * How much of the run's time is left for requests of any kind. Infinite until
+ * the entry point starts the clock.
+ */
+export const runMillisLeft = (): number => runBy - Date.now();
+
 function within(limit: number, deadline: number): AbortSignal {
   return AbortSignal.timeout(Math.max(0, Math.min(limit, deadline - Date.now())));
 }
