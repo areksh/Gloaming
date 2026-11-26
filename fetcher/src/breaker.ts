@@ -242,15 +242,28 @@ async function noticeResetByHand(
  * Failed as a request that never connected is, because none was made: no
  * response arrived, so a closed breaker stays closed. See `budget.ts`.
  */
-function requireUpstreamTime(url: string): void {
-  if (upstreamMillisLeft() <= 0) {
-    throw new Error(`did not ask ${url}: no time left in the run`);
+function requireUpstreamTime(query: BreakerQuery): void {
+  const left = upstreamMillisLeft();
+  if (left <= 0) {
+    throw new Error(`did not ask ${query.url}: no time left in the run`);
+  }
+  if (left < (query.needsMillis ?? 0)) {
+    throw new Error(
+      `did not ask ${query.url}: too little time left in the run to finish it ` +
+        `(${Math.round(left / 1000)} s of the ${Math.round((query.needsMillis ?? 0) / 1000)} s it is given)`,
+    );
   }
 }
 
 export interface BreakerQuery {
   url: string;
   userAgent: string;
+  /**
+   * The least of the run's upstream time that must be left for this request
+   * to be started at all. For a large download, which is worse cut off part
+   * way than not begun. Left out, any time at all is enough.
+   */
+  needsMillis?: number;
 }
 
 /**
@@ -289,7 +302,7 @@ export async function fetchThroughBreaker(
   }
   // Before the attempt is written, so a run out of time does not spend the
   // two-day retry without sending it.
-  requireUpstreamTime(query.url);
+  requireUpstreamTime(query);
   if (tripped === null) {
     await noticeResetByHand(store, alerting, source);
   } else {
@@ -308,7 +321,7 @@ export async function fetchThroughBreaker(
     // Again, because writing the attempt and announcing it take time too. A
     // retry that runs out here has been written down and is not sent, and is
     // reported as getting no answer: it waits two days like one.
-    requireUpstreamTime(query.url);
+    requireUpstreamTime(query);
     response = await fetchOrExplain(alerting.fetch, query.url, {
       headers: { "User-Agent": query.userAgent },
       redirect: "manual",

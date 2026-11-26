@@ -176,9 +176,20 @@ async function carriedTrains(store: ObjectStore, now: Date): Promise<Trains> {
     return { trains: [], members: [], read: now.toISOString() };
   }
 
-  const stamp = "trains_read" in previous ? previous.trains_read : previous.updated;
-  const read = typeof stamp === "string" ? stamp : null;
-  if (read === null) return none;
+  // When the list was last read: what the document says, or failing that when
+  // the document itself was published, which is at or after any read that
+  // went into it and so errs towards not asking. A document from before
+  // `trains_read` existed has only the second; one written by a run whose
+  // request for the list was refused has a `trains_read` of null, and that
+  // refusal is itself proof the list had been downloaded from here.
+  //
+  // With neither readable there is still a document, so this is still not
+  // "never read": the list counts as read now, and nothing is carried from a
+  // document that cannot say how old its trains are.
+  const readable = (value: unknown): string | null =>
+    typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
+  const read = readable(previous.trains_read) ?? readable(previous.updated);
+  if (read === null) return { trains: [], members: [], read: now.toISOString() };
 
   // A stamp from the future is as untrustworthy as one too old, and treating
   // it as fresh would let a clock fault hold trains for as long as it lasted.
@@ -194,6 +205,13 @@ async function carriedTrains(store: ObjectStore, now: Date): Promise<Trains> {
     .map((satellite) => ({ ...satellite, objectId: null }));
   return { trains, members, read };
 }
+
+/**
+ * The least of the run's upstream time that must be left before the
+ * supplemental list is asked for. It is 1.8 megabytes; a healthy CelesTrak
+ * sends it in about two seconds, and fifteen leaves room for a slow one.
+ */
+const SUPPLEMENTAL_NEEDS_MILLIS = 15_000;
 
 /**
  * How far a change has to be past the last read before the list is asked for
@@ -342,7 +360,16 @@ export async function run(
           store,
           alerting,
           CELESTRAK_SOURCE,
-          { url: config.starlinkUrl, userAgent: config.userAgent },
+          {
+            url: config.starlinkUrl,
+            userAgent: config.userAgent,
+            // Not started without time to finish. It is the large one and the
+            // last, and a list cut off part way may already count, to
+            // CelesTrak, as downloaded: there would then be no trains and no
+            // record of the read, and the next run would ask again and be
+            // refused.
+            needsMillis: SUPPLEMENTAL_NEEDS_MILLIS,
+          },
           now(),
         );
         // Measured at the moment the document is being written, because each

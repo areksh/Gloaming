@@ -1105,6 +1105,72 @@ describe("run", () => {
       expect(changed.requests).toContain(config.starlinkUrl);
     });
 
+    /**
+     * A document that is there, and whole, but says nothing usable about when
+     * the list was read. It was still published by a run of this fetcher, and
+     * a `trains_read` of null is written by exactly the run whose request for
+     * the list was refused - which is proof the list had been downloaded from
+     * this address. None of these is "never read", and none may ask blind.
+     */
+    it("does not ask blind when a document is there with no usable stamp", async () => {
+      const stampless = [
+        { satellites: [], trains: [] },
+        { updated: 5, satellites: [], trains: [] },
+        { trains_read: "garbage", satellites: [], trains: [] },
+        { trains_read: null, updated: "2026-08-22T18:00:00.000Z", satellites: [], trains: [] },
+        {},
+      ];
+      for (const document of stampless) {
+        store.objects.set("v1/sats.json", { body: JSON.stringify(document), options: {} });
+        const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+        const result = await run(store, net.alerting, asking, later);
+
+        expect(net.requests, JSON.stringify(document)).toEqual([
+          config.stationsUrl,
+          config.visualUrl,
+          DIRECTORY_URL,
+        ]);
+        expect(result.published).toBe(true);
+        expect(typeof published().trains_read).toBe("string");
+      }
+    });
+
+    /** With only `updated` to go by, that is when the list counts as read. */
+    it("measures from when the document was published where that is all it says", async () => {
+      const document = { trains_read: null, updated: "2026-08-22T18:00:00.000Z", satellites: [], trains: [] };
+      store.objects.set("v1/sats.json", { body: JSON.stringify(document), options: {} });
+      const net = withDirectory({ body: directory("2026 Aug 22 19:30:00 UTC") });
+
+      await run(store, net.alerting, asking, later);
+
+      expect(net.requests).toContain(config.starlinkUrl);
+    });
+
+    /**
+     * The list is 1.8 megabytes and asked for last. Started with seconds left
+     * it is cut off part way, quite possibly after CelesTrak has counted it as
+     * downloaded: the fetcher then has no trains and no record of having read
+     * it, asks again next run, and is refused.
+     */
+    it("does not start on the list without time to finish it", async () => {
+      await readAtSix();
+      startRunBudget(Date.now() - UPSTREAM_BUDGET_MILLIS + 5_000);
+      try {
+        const net = withDirectory({ body: directory("2026 Aug 22 19:30:00 UTC") });
+
+        const result = await run(store, net.alerting, asking, later);
+
+        expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, DIRECTORY_URL]);
+        expect(result.published).toBe(true);
+        expect(result.error).toContain("too little time left");
+        expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+        expect(published().trains_read).toBe("2026-08-22T18:00:00.000Z");
+      } finally {
+        clearRunBudget();
+      }
+    });
+
     it("drops trains the list has not refreshed for longer than they keep", async () => {
       await readAtSix();
       const muchLater = () => new Date("2026-08-23T07:00:00Z");
