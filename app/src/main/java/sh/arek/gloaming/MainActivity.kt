@@ -226,26 +226,17 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         // Make sure a schedule exists, in case this is a first run, the app
-        // was force-stopped, or the chain was ever lost. Only when none does:
-        // a wake already pending is left as it is, because arming here - on
-        // every launch and every rotation - replaced a wake asked for two
-        // minutes out, to announce a pass, with one a quarter of an hour away.
+        // was force-stopped, or the chain was ever lost: armed again for the
+        // moment it was last armed for, so that a wake already set - asked for
+        // two minutes out, to announce a pass - is not moved a quarter of an
+        // hour away by every launch and rotation.
         //
         // And only when alerts are on. The settings switch cancels the alarm
         // and the boot receiver already declines to rearm it, so without this
         // the app would put back, on every launch, a wake somebody had
         // switched off - one that can only find alerts disabled and go back to
-        // sleep. See PollAlarm.armOnOpen for the whole rule.
-        val settings = Graph.settings(this).read()
-        if (PollAlarm.armOnOpen(
-                settings,
-                PollAlarm.isPending(this),
-                PollAlarm.lastArmed(this),
-                System.currentTimeMillis(),
-            )
-        ) {
-            PollAlarm.schedule(this, settings.pollIntervalMinutes)
-        }
+        // sleep. See PollAlarm.onOpen for the whole rule.
+        PollAlarm.armOnOpen(this, Graph.settings(this).read())
 
         // Only on a fresh start: after a rotation or process death the intent
         // is the original one, and its target has already been used.
@@ -453,8 +444,9 @@ private fun GloamingApp(
      * closed, and only the background receiver ever noticed. The note, when
      * there is one, is for a change the Location page has no other line for.
      *
-     * The background refresh alarm is put back here too if it has gone, since
-     * this already runs at first composition and on every return.
+     * The background refresh alarm is armed again here too, for the moment it
+     * was last armed for, so that one a force stop took is put back; this
+     * already runs at first composition and on every return.
      */
     fun reconcileGrants() {
         val grants = Graph.locationGrants(context)
@@ -469,15 +461,9 @@ private fun GloamingApp(
         }
         reconciled.note?.let { locationNote = it }
         // And the refresh alarm, which a force stop takes and nothing else
-        // puts back. Only when it has gone: see LocationRefresh.armOnOpen.
-        if (LocationRefresh.armOnOpen(
-                settings,
-                LocationAlarm.isPending(context),
-                System.currentTimeMillis(),
-            )
-        ) {
-            LocationAlarm.arm(context, settings)
-        }
+        // puts back, armed again for the moment it was last armed for: see
+        // LocationRefresh.onOpenAt.
+        LocationAlarm.armOnOpen(context, settings)
     }
 
     var shownAt by remember { mutableStateOf(System.currentTimeMillis()) }

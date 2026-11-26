@@ -9,10 +9,12 @@ import sh.arek.gloaming.Graph
 import sh.arek.gloaming.data.BootAware
 import sh.arek.gloaming.data.LocationCadence
 import sh.arek.gloaming.data.LocationMode
+import sh.arek.gloaming.data.wakePreferences
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,21 +87,29 @@ class SchedulingTest {
     }
 
     /**
-     * What the app itself can ask, having no alarm dump to read: opening the
-     * app arms a wake only when this says none is pending, so it has to agree
-     * with the alarm manager in both directions. Saying yes with no alarm
-     * behind it is the answer that leaves the phone asleep.
+     * Opening the app arms the wake again for the moment the last arming
+     * recorded, rather than asking whether one is pending - which a force
+     * stop's leftover PendingIntent answers yes to with no alarm behind it.
+     * Here the alarm is taken away with the record left in place, as a force
+     * stop leaves things, and opening the app has to put it back for the same
+     * moment.
      */
     @Test
-    fun isPendingAgreesWithTheAlarmManager() {
+    fun openingTheAppPutsBackAWakeThatWasTaken() {
+        val settings = Graph.settings(context).read().copy(alertsEnabled = true)
+        PollAlarm.schedule(context, intervalMinutes = 15)
+        val armed = PollAlarm.lastArmed(context)
         PollAlarm.cancel(context)
-        assertFalse("reported a wake pending after cancelling it", PollAlarm.isPending(context))
         assertFalse(hasRegisteredAlarm())
 
-        PollAlarm.schedule(context, intervalMinutes = 15)
+        PollAlarm.armOnOpen(context, settings)
 
-        assertTrue("did not see the wake it had just armed", PollAlarm.isPending(context))
-        assertTrue(hasRegisteredAlarm())
+        assertTrue("opening the app left the wake missing", hasRegisteredAlarm())
+        assertEquals(
+            "moved the wake it put back",
+            armed?.targetElapsedMillis,
+            PollAlarm.lastArmed(context)?.targetElapsedMillis,
+        )
     }
 
     /**
@@ -197,9 +207,11 @@ class SchedulingTest {
                 "no location alarm for every six hours",
                 hasRegisteredAlarm(LOCATION_RECEIVER),
             )
-            // What the app asks on being opened, which has to agree: it arms
-            // the refresh only when this says none is pending.
-            assertTrue("did not see the alarm it had just armed", LocationAlarm.isPending(context))
+            // What opening the app arms it again for.
+            assertNotNull(
+                "kept no record of the moment it armed",
+                WakeRecordStore(wakePreferences(context)).readLocationTarget(),
+            )
 
             val typed = every6.copy(locationMode = LocationMode.Manual)
             BootAware.saveSettings(context, typed)
@@ -209,9 +221,9 @@ class SchedulingTest {
                 "a location alarm outlived typing the position in",
                 hasRegisteredAlarm(LOCATION_RECEIVER),
             )
-            assertFalse(
-                "reported a refresh pending after cancelling it",
-                LocationAlarm.isPending(context),
+            assertNull(
+                "kept the moment of a refresh the settings no longer ask for",
+                WakeRecordStore(wakePreferences(context)).readLocationTarget(),
             )
         } finally {
             BootAware.saveSettings(context, saved)

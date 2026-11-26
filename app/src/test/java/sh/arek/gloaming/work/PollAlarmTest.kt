@@ -154,60 +154,103 @@ class PollAlarmTest {
 
     // --- opening the app ---
 
-    private val now = 1_800_000_000_000L
+    /** Elapsed realtime now, and the boot it belongs to. */
+    private val elapsed = 5 * 86_400_000L
+    private val boot = 1_800_000_000_000L - elapsed
 
-    /** Armed [minutesAgo] ago, asking for [asked] minutes, in this boot. */
-    private fun armed(minutesAgo: Int, asked: Int) = WakeRecord(
-        atMillis = now - minutesAgo * minute,
+    /** A wake armed asking for [asked] minutes, set for [dueInMillis] from now, in this boot. */
+    private fun armed(asked: Int, dueInMillis: Long, bootInstant: Long = boot) = WakeRecord(
+        atMillis = boot + elapsed - 60_000L,
         askedMinutes = asked,
         complete = true,
-        bootInstantMillis = now - 86_400_000L,
+        bootInstantMillis = bootInstant,
+        targetElapsedMillis = elapsed + dueInMillis,
     )
 
+    private fun onOpen(settings: UserSettings, record: WakeRecord?) =
+        PollAlarm.onOpen(settings, record, nowElapsedMillis = elapsed, bootInstantMillis = boot)
+
     /**
-     * Opening the app makes sure a wake exists, and that is all it is for.
-     * Arming one regardless replaced whatever was pending with the flat
-     * interval - and what was pending might be a wake asked for two minutes
-     * from now, to announce a pass half an hour before its peak. Every open,
-     * and every rotation, moved that to a quarter of an hour out or later.
+     * Opening the app makes sure a wake exists, and must not move one that
+     * does. Arming the flat interval on every open replaced a wake asked for
+     * two minutes from now, to announce a pass half an hour before its peak,
+     * with one a quarter of an hour out or later. Armed again for its own
+     * moment, it stays where it was.
      */
     @Test
-    fun `opening the app leaves a pending wake alone`() {
-        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 3, asked = 5), now))
+    fun `opening the app with a wake due in two minutes keeps it at two minutes`() {
+        assertEquals(
+            PollAlarm.OnOpen.At(elapsed + 2 * minute),
+            onOpen(located, armed(asked = 5, dueInMillis = 2 * minute)),
+        )
     }
 
-    /** First run, a force stop, a chain that was lost: the repair this is here for. */
+    /**
+     * A force stop takes the alarm and, on Android 14 and below, leaves its
+     * PendingIntent behind - so asking whether a wake was pending answered
+     * yes, nothing was armed, and the schedule stayed dead until an open long
+     * after the wake it missed. Nothing is asked any more: the record is
+     * there, the alarm is not, and the answer is to arm. All a JVM test can
+     * show is that the function says "arm at T"; that the alarm then exists is
+     * AlarmManager's part, which only a phone can show.
+     */
     @Test
-    fun `opening the app arms a wake when none is pending`() {
-        assertTrue(PollAlarm.armOnOpen(located, pending = false, armed(minutesAgo = 3, asked = 5), now))
-        assertTrue(PollAlarm.armOnOpen(located, pending = false, lastArmed = null, nowMillis = now))
+    fun `opening the app after a force stop arms the wake that was lost`() {
+        val record = armed(asked = 15, dueInMillis = 9 * minute)
+
+        assertEquals(PollAlarm.OnOpen.At(record.targetElapsedMillis!!), onOpen(located, record))
+    }
+
+    /**
+     * A wake whose moment has gone is overdue: the system is sitting on it -
+     * app standby has deferred one of this app's by a year - or it was taken
+     * by a force stop long ago. Either way it is armed for as soon as a wake
+     * may be.
+     */
+    @Test
+    fun `opening the app with a wake overdue arms it for half a minute from now`() {
+        assertEquals(
+            PollAlarm.OnOpen.At(elapsed + 30_000L),
+            onOpen(located, armed(asked = 30, dueInMillis = -200 * minute)),
+        )
+    }
+
+    /** First run, or a record from before targets were kept: as opening the app always did. */
+    @Test
+    fun `opening the app with no record arms the interval as before`() {
+        assertEquals(PollAlarm.OnOpen.Fresh(located.pollIntervalMinutes), onOpen(located, null))
+        assertEquals(
+            PollAlarm.OnOpen.Fresh(located.pollIntervalMinutes),
+            onOpen(located, armed(asked = 5, dueInMillis = 2 * minute).copy(targetElapsedMillis = null)),
+        )
+    }
+
+    /**
+     * Elapsed realtime starts again at zero on a reboot, so a target from the
+     * last boot means nothing - read in this one it could be days ahead, and
+     * arming for it would leave the schedule asleep for days.
+     */
+    @Test
+    fun `opening the app ignores a record from another boot`() {
+        val earlier = armed(asked = 5, dueInMillis = 3 * 86_400_000L, bootInstant = boot - 4 * 86_400_000L)
+
+        assertEquals(PollAlarm.OnOpen.Fresh(located.pollIntervalMinutes), onOpen(located, earlier))
+    }
+
+    /** And one whose target is further off than its own request could have put it. */
+    @Test
+    fun `opening the app ignores a target its own request could not have set`() {
+        assertEquals(
+            PollAlarm.OnOpen.Fresh(located.pollIntervalMinutes),
+            onOpen(located, armed(asked = 5, dueInMillis = 60 * minute)),
+        )
     }
 
     @Test
-    fun `opening the app arms nothing with alerts off, pending or not`() {
+    fun `opening the app arms nothing with alerts off`() {
         val off = located.copy(alertsEnabled = false)
 
-        assertFalse(PollAlarm.armOnOpen(off, pending = false, lastArmed = null, nowMillis = now))
-        assertFalse(PollAlarm.armOnOpen(off, pending = true, armed(minutesAgo = 3, asked = 5), now))
-    }
-
-    /**
-     * An alarm the system is sitting on is still listed as pending and looks
-     * healthy; app standby has deferred one of this app's by a year. Arming on
-     * every open used to dislodge it, by accident, and that part is kept on
-     * purpose: a pending wake that is long past when it was asked for - by the
-     * measure `WakeAudit` already uses for a late one - is replaced.
-     */
-    @Test
-    fun `opening the app replaces a pending wake that is long overdue`() {
-        assertTrue(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 200, asked = 30), now))
-    }
-
-    /** Late inside the band an inexact alarm ordinarily lands in is not overdue. */
-    @Test
-    fun `opening the app leaves a pending wake that is merely running late`() {
-        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 55, asked = 30), now))
-        // A one minute request delivered in three is twice over and unremarkable.
-        assertFalse(PollAlarm.armOnOpen(located, pending = true, armed(minutesAgo = 3, asked = 1), now))
+        assertEquals(PollAlarm.OnOpen.Nothing, onOpen(off, null))
+        assertEquals(PollAlarm.OnOpen.Nothing, onOpen(off, armed(asked = 5, dueInMillis = 2 * minute)))
     }
 }

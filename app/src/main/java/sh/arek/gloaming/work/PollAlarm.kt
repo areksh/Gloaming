@@ -91,51 +91,85 @@ object PollAlarm {
         return outcome?.nextWakeMinutes(settings.pollIntervalMinutes) ?: settings.pollIntervalMinutes
     }
 
+    /** What opening the app does about the wake. See [onOpen]. */
+    sealed interface OnOpen {
+        /** Alerts are off: nothing is armed. */
+        data object Nothing : OnOpen
+
+        /** Arm for this elapsed-realtime instant. */
+        data class At(val elapsedMillis: Long) : OnOpen
+
+        /** No usable record: arm the flat interval, as a first run does. */
+        data class Fresh(val minutes: Int) : OnOpen
+    }
+
     /**
-     * Whether opening the app should arm a wake.
+     * What opening the app should do about the wake.
      *
      * Opening the app is there to make sure a schedule exists - on a first
      * run, after a force stop, or wherever the chain was lost - and not to
-     * replace one that does. It used to arm the flat interval on every open
+     * push back one that does. It used to arm the flat interval on every open
      * and every rotation, and what that replaced could be a wake asked for two
      * minutes out to announce a pass: the alert moved to a quarter of an hour
      * later, or half an hour as inexact alarms land, and past the peak.
      *
-     * So a pending wake is left alone, with one exception. An alarm the system
-     * is sitting on is still listed as pending - app standby has deferred one
-     * of this app's by a year - and arming on every open used to dislodge it
-     * by accident. That is kept on purpose: a pending wake long past when it
-     * was asked for, by [WakeAudit.overdue], is replaced.
+     * So it arms again, every time, for the moment the last [schedule] asked
+     * for - or half a minute from now, if that moment has gone. Arming an
+     * alarm for the time it is already set for changes nothing, so a wake that
+     * is pending stays where it was; one that has gone, which nothing on the
+     * device can be asked about reliably, is put back; and one long past its
+     * time - an alarm app standby is sitting on, which it has deferred by a
+     * year - is brought back to now.
      *
-     * @param pending [isPending].
+     * Not "is a wake pending?" and arm only if not. The only way to ask is
+     * whether the alarm's PendingIntent exists, and on Android 14 and below a
+     * force stop takes the app's alarms and leaves those records behind: the
+     * very case this is for read as pending, and the schedule stayed dead.
+     *
+     * A record from before this boot is no use - elapsed realtime starts again
+     * at zero, and its target would read as days ahead - and neither is one
+     * whose target is further off than its own request could have put it. The
+     * boot receiver arms afresh after a reboot in any case, so either way the
+     * answer is the fresh interval, which is what opening the app always did.
+     *
      * @param lastArmed [lastArmed], the record every [schedule] leaves.
+     * @param nowElapsedMillis `SystemClock.elapsedRealtime()`.
+     * @param bootInstantMillis wall clock less elapsed realtime, now; see
+     *   [WakeRecord.bootInstantMillis].
      */
-    fun armOnOpen(
+    fun onOpen(
         settings: UserSettings,
-        pending: Boolean,
         lastArmed: WakeRecord?,
-        nowMillis: Long,
-    ): Boolean {
-        if (!wanted(settings)) return false
-        if (!pending) return true
-        return lastArmed != null && WakeAudit.overdue(lastArmed, nowMillis)
+        nowElapsedMillis: Long,
+        bootInstantMillis: Long,
+    ): OnOpen {
+        if (!wanted(settings)) return OnOpen.Nothing
+        val record = lastArmed ?: return OnOpen.Fresh(settings.pollIntervalMinutes)
+        val target = record.targetElapsedMillis ?: return OnOpen.Fresh(settings.pollIntervalMinutes)
+        val sameBoot =
+            kotlin.math.abs(bootInstantMillis - record.bootInstantMillis) <= WakeAudit.SAME_BOOT_MILLIS
+        val possible = target - nowElapsedMillis <= longestDelayMillis(record.askedMinutes)
+        if (!sameBoot || !possible) return OnOpen.Fresh(settings.pollIntervalMinutes)
+        return OnOpen.At(maxOf(target, nowElapsedMillis + MINIMUM_DELAY_MILLIS))
     }
 
-    /**
-     * Whether a poll alarm is armed now.
-     *
-     * Asked of the system rather than remembered, because the cases that
-     * matter are the ones where the app's own memory is wrong: a force stop
-     * removes the alarm and this with it, and so does a reboot. `FLAG_NO_CREATE`
-     * answers null when no such PendingIntent exists, and one exists for as
-     * long as the alarm holding it does - [cancel] takes both down together.
-     */
-    fun isPending(context: Context): Boolean = PendingIntent.getBroadcast(
-        BootAware.deviceContext(context),
-        REQUEST_CODE,
-        Intent(context.applicationContext, PollReceiver::class.java),
-        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-    ) != null
+    /** Does what [onOpen] says, from the clocks and the record as they are now. */
+    fun armOnOpen(context: Context, settings: UserSettings) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val lastArmed = lastArmed(context)
+        when (
+            val arm = onOpen(
+                settings,
+                lastArmed,
+                nowElapsed,
+                bootInstantMillis = System.currentTimeMillis() - nowElapsed,
+            )
+        ) {
+            OnOpen.Nothing -> Unit
+            is OnOpen.Fresh -> schedule(context, arm.minutes)
+            is OnOpen.At -> scheduleAt(context, arm.elapsedMillis, lastArmed)
+        }
+    }
 
     /** What the last [schedule] asked for and when, or null if that cannot be read. */
     fun lastArmed(context: Context): WakeRecord? =
@@ -167,7 +201,8 @@ object PollAlarm {
      *   nothing in flight, so the record it leaves is complete.
      */
     fun schedule(context: Context, intervalMinutes: Int, pollInFlight: Boolean = false) {
-        val triggerAt = SystemClock.elapsedRealtime() + delayMillis(intervalMinutes)
+        val elapsed = SystemClock.elapsedRealtime()
+        val triggerAt = elapsed + delayMillis(intervalMinutes)
 
         alarmManager(context)?.setAndAllowWhileIdle(
             AlarmManager.ELAPSED_REALTIME_WAKEUP,
@@ -181,7 +216,38 @@ object PollAlarm {
                 atMillis = now,
                 askedMinutes = intervalMinutes,
                 complete = !pollInFlight,
-                bootInstantMillis = now - SystemClock.elapsedRealtime(),
+                bootInstantMillis = now - elapsed,
+                targetElapsedMillis = triggerAt,
+            ),
+        )
+    }
+
+    /**
+     * Arms the wake for an instant [onOpen] chose.
+     *
+     * The record is left as it is when the instant is the one it already
+     * names: that is the same wake armed again, and the record is what the
+     * next poll measures its own lateness and completeness by. A new instant
+     * is a new wake, recorded as one.
+     */
+    private fun scheduleAt(context: Context, triggerAtElapsed: Long, lastArmed: WakeRecord?) {
+        alarmManager(context)?.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            triggerAtElapsed,
+            pendingIntent(context),
+        )
+        if (lastArmed?.targetElapsedMillis == triggerAtElapsed) return
+
+        val elapsed = SystemClock.elapsedRealtime()
+        val now = System.currentTimeMillis()
+        WakeRecordStore(wakePreferences(context)).write(
+            WakeRecord(
+                atMillis = now,
+                // Whole minutes, rounded up, which is what the record holds.
+                askedMinutes = ((triggerAtElapsed - elapsed + 59_999L) / 60_000L).toInt().coerceAtLeast(1),
+                complete = true,
+                bootInstantMillis = now - elapsed,
+                targetElapsedMillis = triggerAtElapsed,
             ),
         )
     }
@@ -207,13 +273,19 @@ object PollAlarm {
         return (period + random.nextLong(-spread, spread + 1)).coerceAtLeast(MINIMUM_DELAY_MILLIS)
     }
 
+    /** The furthest [delayMillis] can put a wake asked for [intervalMinutes]. */
+    private fun longestDelayMillis(intervalMinutes: Int): Long {
+        val period = intervalMinutes.coerceAtLeast(1) * 60_000L
+        val spread = (period / SPREAD_DIVISOR).coerceAtLeast(1)
+        return (period + spread).coerceAtLeast(MINIMUM_DELAY_MILLIS)
+    }
+
     /**
      * Takes the alarm down, and the PendingIntent with it.
      *
-     * The second half is for [isPending]. Cancelling the alarm alone leaves
-     * the PendingIntent in existence for as long as anything still refers to
-     * it, and "is a wake pending" would go on being answered yes with no alarm
-     * behind it - which is the one wrong answer that leaves the app asleep.
+     * Nothing asks whether that PendingIntent exists any more - see [onOpen]
+     * for why the answer cannot be trusted - but one left behind is still a
+     * record of a wake that will not come.
      */
     fun cancel(context: Context) {
         val pending = pendingIntent(context)

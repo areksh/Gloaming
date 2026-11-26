@@ -129,23 +129,41 @@ class LocationRefreshTest {
     }
 
     /**
-     * Opening the app puts the alarm back when it has gone: a force stop takes
-     * it, and nothing armed it again short of a reboot, an update or a change
-     * of cadence.
+     * Opening the app arms the refresh again for the moment it was last armed
+     * for. Pending, it is unchanged; taken by a force stop - whose leftover
+     * PendingIntent used to read as pending, so nothing was armed - it is
+     * back. The test can only show "arm at T"; that the alarm then exists is
+     * AlarmManager's part.
      */
     @Test
-    fun `opening the app arms the refresh when the cadence wants one and none is pending`() {
-        assertEquals(true, LocationRefresh.armOnOpen(due, pending = false, now = now))
+    fun `opening the app arms the refresh for the moment it was armed for`() {
+        val armedFor = now + 2 * hour
+
+        assertEquals(armedFor, LocationRefresh.onOpenAt(due, recordedAt = armedFor, now = now))
     }
 
     /**
-     * And leaves one that is there. Arming replaces the pending alarm, and for
-     * an overdue position asks for a quarter of an hour from now - so arming on
-     * every open would let somebody opening the app keep pushing it off.
+     * Not for a quarter of an hour from now, which is what an overdue position
+     * asks for afresh: arming that on every open let somebody who opens the
+     * app often keep pushing the refresh off.
      */
     @Test
-    fun `opening the app leaves a pending refresh alone`() {
-        assertEquals(false, LocationRefresh.armOnOpen(due, pending = true, now = now))
+    fun `opening the app again does not push a refresh further off`() {
+        val armedFor = now + 5 * 60_000L
+
+        assertEquals(armedFor, LocationRefresh.onOpenAt(due, recordedAt = armedFor, now = now))
+    }
+
+    /** Its moment gone and nothing delivered: as soon as a wake may be. */
+    @Test
+    fun `opening the app with the refresh overdue arms it for half a minute from now`() {
+        assertEquals(now + 30_000L, LocationRefresh.onOpenAt(due, recordedAt = now - hour, now = now))
+    }
+
+    /** No record - a first run, or an install from before one was kept: as before. */
+    @Test
+    fun `opening the app with no record arms the refresh as it always did`() {
+        assertEquals(LocationRefresh.nextAt(due, now), LocationRefresh.onOpenAt(due, recordedAt = null, now = now))
     }
 
     @Test
@@ -153,8 +171,8 @@ class LocationRefreshTest {
         val onOpen = due.copy(locationCadence = LocationCadence.OnOpen)
         val typed = due.copy(locationMode = LocationMode.Manual)
 
-        assertEquals(false, LocationRefresh.armOnOpen(onOpen, pending = false, now = now))
-        assertEquals(false, LocationRefresh.armOnOpen(typed, pending = false, now = now))
+        assertNull(LocationRefresh.onOpenAt(onOpen, recordedAt = now + hour, now = now))
+        assertNull(LocationRefresh.onOpenAt(typed, recordedAt = null, now = now))
     }
 
     // --- a save from a screen that has not seen the latest fix ---

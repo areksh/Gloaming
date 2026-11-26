@@ -161,7 +161,7 @@ fun devicePreferences(context: Context): SharedPreferences =
  * Separate from [devicePreferences] for one reason: it is written with
  * `commit` rather than `apply` - the whole point of the record is to survive a
  * process about to be killed, and `apply` writes on the thread that does not
- * get to finish - and a synchronous write wants to be a small one. Four keys
+ * get to finish - and a synchronous write wants to be a small one. A few keys
  * of its own cost a fraction of what rewriting the settings file would, and
  * cannot contend with a settings save.
  */

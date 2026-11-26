@@ -13,12 +13,17 @@ import android.content.SharedPreferences
  * @param bootInstantMillis wall clock minus uptime: the same number for every
  *   wake within one boot, and a different one after a reboot or a clock
  *   correction. See [WakeAudit.findings].
+ * @param targetElapsedMillis the elapsed-realtime instant the alarm was set
+ *   for, jitter and all, so that opening the app can arm it again for the
+ *   same moment; see `PollAlarm.onOpen`. Meaningful only in the boot that
+ *   wrote it. Null in a record written before it was kept.
  */
 data class WakeRecord(
     val atMillis: Long,
     val askedMinutes: Int,
     val complete: Boolean,
     val bootInstantMillis: Long,
+    val targetElapsedMillis: Long? = null,
 )
 
 /**
@@ -113,10 +118,7 @@ object WakeAudit {
      * ordinarily is: past [LATE_MULTIPLE] times what was asked, and by at
      * least [LATE_FLOOR_MILLIS].
      *
-     * One measure for two askers. A wake that arrives this late is worth a
-     * line in the journal, and a wake still pending this long after it was
-     * armed is one the system is sitting on - which is what `PollAlarm` needs
-     * to know when the app is opened.
+     * A wake that arrives this late is worth a line in the journal.
      */
     fun overdue(armed: WakeRecord, nowMillis: Long): Boolean {
         val since = nowMillis - armed.atMillis
@@ -143,6 +145,7 @@ class WakeRecordStore(private val prefs: SharedPreferences) {
             askedMinutes = prefs.getInt(KEY_ASKED, 0),
             complete = prefs.getBoolean(KEY_COMPLETE, true),
             bootInstantMillis = prefs.getLong(KEY_BOOT, 0L),
+            targetElapsedMillis = prefs.getLong(KEY_TARGET, UNSET).takeIf { it != UNSET },
         )
     }
 
@@ -160,6 +163,33 @@ class WakeRecordStore(private val prefs: SharedPreferences) {
             .putInt(KEY_ASKED, record.askedMinutes)
             .putBoolean(KEY_COMPLETE, record.complete)
             .putLong(KEY_BOOT, record.bootInstantMillis)
+            .apply {
+                val target = record.targetElapsedMillis
+                if (target == null) remove(KEY_TARGET) else putLong(KEY_TARGET, target)
+            }
+            .commit()
+    }
+
+    /**
+     * When the background location refresh was last armed for, by the wall
+     * clock, or null when none is.
+     *
+     * Kept here, beside the poll's record, and for the same reason: opening
+     * the app arms it again for that moment rather than asking whether it is
+     * pending, which cannot be trusted after a force stop. See
+     * `LocationRefresh.onOpenAt`. Wall clock rather than elapsed realtime,
+     * because the refresh is planned in it and a moment survives a reboot.
+     */
+    fun readLocationTarget(): Long? =
+        prefs.getLong(KEY_LOCATION_TARGET, UNSET).takeIf { it != UNSET }
+
+    /** With `commit`, as [write] is and for its reason. */
+    @Suppress("ApplySharedPref")
+    fun writeLocationTarget(atMillis: Long?) {
+        prefs.edit()
+            .apply {
+                if (atMillis == null) remove(KEY_LOCATION_TARGET) else putLong(KEY_LOCATION_TARGET, atMillis)
+            }
             .commit()
     }
 
@@ -168,5 +198,8 @@ class WakeRecordStore(private val prefs: SharedPreferences) {
         const val KEY_ASKED = "wake_asked_minutes"
         const val KEY_COMPLETE = "wake_complete"
         const val KEY_BOOT = "wake_boot_instant"
+        const val KEY_TARGET = "wake_target_elapsed"
+        const val KEY_LOCATION_TARGET = "location_wake_target"
+        const val UNSET = Long.MIN_VALUE
     }
 }

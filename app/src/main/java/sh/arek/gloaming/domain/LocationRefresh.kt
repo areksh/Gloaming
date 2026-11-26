@@ -83,22 +83,41 @@ object LocationRefresh {
     }
 
     /**
-     * Whether opening the app should arm the refresh alarm.
+     * The soonest opening the app may arm a refresh for: no sooner than it
+     * would arm the poll. See [onOpenAt].
+     */
+    private const val OPEN_MINIMUM_DELAY_MILLIS = 30_000L
+
+    /**
+     * When opening the app should arm the refresh alarm for, or null if the
+     * settings ask for none.
      *
-     * Only to put back one that has gone. A force stop takes the alarm with it,
+     * Opening the app puts back an alarm that has gone: a force stop takes it,
      * and so does the process dying part way through a refresh on a phone that
      * had not yet armed the next; nothing else put it back short of a reboot,
      * an update or a change of cadence, while the screen went on saying "every
-     * six hours". So: when the settings ask for a background refresh at all,
-     * which is [nextAt]'s question, and no alarm is [pending].
+     * six hours". There is no trustworthy way to ask whether it has gone - the
+     * PendingIntent a force stop leaves behind on Android 14 and below reads
+     * as pending - so it is armed every time, for the moment it was last armed
+     * for, [recordedAt]. Armed again for the same moment, a pending alarm is
+     * unchanged; a missing one is back.
      *
-     * A pending one is left alone, for the reason a save leaves it alone:
-     * arming replaces it, and for an overdue position asks for a quarter of an
-     * hour from now, so arming on every open would let somebody who opens the
-     * app often keep pushing the refresh off.
+     * Not for [nextAt] worked out afresh. For a position that is overdue that
+     * is a quarter of an hour from now, and arming it on every open let
+     * somebody who opens the app often keep pushing the refresh off. A moment
+     * already past is armed for half a minute from now instead: it was due,
+     * and whatever was meant to deliver it has not.
+     *
+     * @param recordedAt the wall-clock moment the alarm was last armed for, or
+     *   null when there is no record - a first run, or an install from before
+     *   it was kept - in which case it is [nextAt], as opening the app always
+     *   did.
      */
-    fun armOnOpen(settings: UserSettings, pending: Boolean, now: Long): Boolean =
-        !pending && nextAt(settings, now) != null
+    fun onOpenAt(settings: UserSettings, recordedAt: Long?, now: Long): Long? {
+        val planned = nextAt(settings, now) ?: return null
+        val recorded = recordedAt ?: return planned
+        return maxOf(recorded, now + OPEN_MINIMUM_DELAY_MILLIS)
+    }
 
     /**
      * What a save from the screen should write, given what is stored now.
