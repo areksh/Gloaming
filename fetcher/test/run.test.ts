@@ -768,6 +768,175 @@ describe("run", () => {
   });
 
   /**
+   * CelesTrak answers 403 to a second download of a list that has not changed
+   * since the first, and any refusal trips the breaker for two days. The
+   * Starlink list changes on a schedule of its own, so asking for it on every
+   * two-hourly run met that refusal again and again. CelesTrak publishes a
+   * directory saying when each supplemental file last changed, for exactly
+   * this, so the list is asked for only when the directory says it has.
+   */
+  describe("asking the directory before the supplemental list", () => {
+    const DIRECTORY_URL = "https://celestrak.org/NORAD/elements/supplemental/jsonDir.php";
+    const asking = { ...config, supplementalDirectoryUrl: DIRECTORY_URL };
+    const directory = (mtime: string) =>
+      JSON.stringify([
+        { FILE_NAME: "oneweb.csv", FILE_SIZE: 103272, FILE_MTIME: "2026 Aug 22 19:59:00 UTC" },
+        { FILE_NAME: "starlink.csv", FILE_SIZE: 1810519, FILE_MTIME: mtime },
+      ]);
+
+    /** As [perGroup], with the directory answered separately from the list. */
+    function withDirectory(answer: { status?: number; body: string }, starlinkStatus = 200) {
+      const requests: string[] = [];
+      const pushes: { title: string; body: string }[] = [];
+      const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {
+        const target = String(url);
+        if (target.includes("ntfy")) {
+          pushes.push({
+            title: new Headers(init?.headers).get("Title") ?? "",
+            body: String(init?.body ?? ""),
+          });
+          return new Response("ok");
+        }
+        requests.push(target);
+        if (target === DIRECTORY_URL) {
+          return new Response(answer.body, { status: answer.status ?? 200 });
+        }
+        if (target.includes("supplemental")) {
+          return new Response(groups.starlink, { status: starlinkStatus });
+        }
+        return new Response(target.includes("stations") ? groups.stations : groups.visual);
+      }) as unknown as typeof fetch;
+      return {
+        requests,
+        pushes,
+        alerting: { baseUrl: "https://ntfy.example", topic: "secret-topic", fetch: fetcher },
+      };
+    }
+
+    const published = () =>
+      JSON.parse(store.objects.get("v1/sats.json")!.body) as {
+        updated: string;
+        trains_read: string | null;
+        trains: unknown[];
+      };
+    const later = () => new Date("2026-08-22T20:00:00Z");
+
+    /** The list was read at 18:00; everything below happens at 20:00. */
+    const readAtSix = () => run(store, network(200, groups).alerting, config, now);
+
+    it("does not ask for the list when the directory says it has not changed", async () => {
+      await readAtSix();
+      const before = published();
+      const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+      const result = await run(store, net.alerting, asking, later);
+
+      expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, DIRECTORY_URL]);
+      expect(result).toMatchObject({ published: true, trains: 1 });
+      expect(result.error).toBeUndefined();
+      const after = published();
+      expect(after.updated).toBe("2026-08-22T20:00:00.000Z");
+      expect(after.trains).toEqual(before.trains);
+      // Still the time the list was really read, so the carry limit runs from then.
+      expect(after.trains_read).toBe("2026-08-22T18:00:00.000Z");
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+      expect((await health(store)).state).toBe("ok");
+      expect(net.pushes).toEqual([]);
+    });
+
+    it("asks for the list when the directory says it has changed since", async () => {
+      await readAtSix();
+      const net = withDirectory({ body: directory("2026 Aug 22 19:30:00 UTC") });
+
+      await run(store, net.alerting, asking, later);
+
+      expect(net.requests).toEqual([
+        config.stationsUrl,
+        config.visualUrl,
+        DIRECTORY_URL,
+        config.starlinkUrl,
+      ]);
+      expect(published().trains_read).toBe("2026-08-22T20:00:00.000Z");
+    });
+
+    /**
+     * A change stamped within minutes of the last read may be the very copy
+     * that read took: the two clocks are not the same clock, and the file can
+     * change between the directory being read and the list arriving. Asking
+     * again on the strength of it is how to earn the 403, so it waits for the
+     * next change.
+     */
+    it("does not ask for a change stamped around the time it last read the list", async () => {
+      await readAtSix();
+      const net = withDirectory({ body: directory("2026 Aug 22 18:03:00 UTC") });
+
+      await run(store, net.alerting, asking, later);
+
+      expect(net.requests).not.toContain(config.starlinkUrl);
+      expect(published().trains_read).toBe("2026-08-22T18:00:00.000Z");
+    });
+
+    it("asks without the directory when it has never read the list", async () => {
+      const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+      await run(store, net.alerting, asking, later);
+
+      expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, config.starlinkUrl]);
+      expect(published().trains).toHaveLength(1);
+    });
+
+    /**
+     * Unable to tell is not a reason to ask. The list is left alone, the
+     * stations go out with the trains already held, and the run is recorded
+     * as failed so that somebody looks: but nothing was refused, so the
+     * breaker stays closed and the next run asks the directory again.
+     */
+    it("does not ask on a guess when the directory cannot be read", async () => {
+      await readAtSix();
+      for (const body of ["<html>busy</html>", "[]", directory("yesterday")]) {
+        const net = withDirectory({ body });
+
+        const result = await run(store, net.alerting, asking, later);
+
+        expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, DIRECTORY_URL]);
+        expect(result.published).toBe(true);
+        expect(result.error).toContain("directory");
+        expect(published().trains).toHaveLength(1);
+        expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+        expect((await health(store)).state).toBe("failing");
+      }
+    });
+
+    it("treats a refused directory as any other refusal, with the stations still published", async () => {
+      await readAtSix();
+      const net = withDirectory({ status: 503, body: "" });
+
+      const result = await run(store, net.alerting, asking, later);
+
+      expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, DIRECTORY_URL]);
+      expect(result.published).toBe(true);
+      expect(result.error).toContain("HTTP 503");
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toMatchObject({
+        status: 503,
+        url: DIRECTORY_URL,
+      });
+      expect(published().updated).toBe("2026-08-22T20:00:00.000Z");
+    });
+
+    it("drops trains the list has not refreshed for longer than they keep", async () => {
+      await readAtSix();
+      const muchLater = () => new Date("2026-08-23T07:00:00Z");
+      const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+      const result = await run(store, net.alerting, asking, muchLater);
+
+      expect(net.requests).not.toContain(config.starlinkUrl);
+      expect(result).toMatchObject({ published: true, trains: 0 });
+      expect(result.error).toBeUndefined();
+    });
+  });
+
+  /**
    * The supplemental list is asked for last, so by the time it is refused the
    * two documents the app actually needs are already in hand. CelesTrak
    * answers 403 when nothing has changed since the last download, which is

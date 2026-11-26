@@ -374,6 +374,15 @@ the parser is reused unchanged; the two-hourly cap and the breaker cover it iden
 the line above already puts it under enforcement. It is fetched last of the three, so a
 breaker tripped by `stations` or `visual` stops it before it goes out.
 
+**It is not asked for on every run, as of 2026-11-26 (ADR-0018).** Being under enforcement
+means a second download of an unchanged list is answered 403, and this list changes on a
+schedule of its own that CelesTrak does not publish - so a request every two hours was
+refused whenever nothing had changed, and each refusal stopped every CelesTrak fetch for
+two days. The usage policy's own answer is the directory query,
+`https://celestrak.org/NORAD/elements/supplemental/jsonDir.php`, which says when each
+supplemental file last changed and may be asked once an hour. The fetcher asks it first and
+requests the list only when it has changed since the last read.
+
 The caveats, settled against the live document on 2026-08-24 - 11,051 objects, every one
 `SpaceX-E`:
 

@@ -149,12 +149,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Choosing another calendar moves your starred events to it.** They stayed
   in the old calendar and went on being updated there.
 
-- **A refused Starlink list no longer stops fresh station elements being
-  published.** The fetcher asks for the supplemental list last, and a refusal
-  of it threw away the station and bright-satellite elements already
-  downloaded; with the breaker then tripped, nothing was published for two
-  days. They are published now, with the trains it already had for up to
-  twelve hours. Needs the fetcher redeployed.
+- **The fetcher asks for the Starlink list only when it has changed, which
+  ends the two-day freezes of `sats.json`.** CelesTrak refuses a second
+  download of a list it has already served, and that list changes on a
+  schedule of its own, so asking every two hours was refused whenever nothing
+  had changed, and each refusal tripped the breaker and stopped every
+  satellite's elements for two days. The fetcher now asks CelesTrak's
+  directory when the list last changed and requests it only then (ADR-0018).
+  If it is refused all the same, the station and bright-satellite elements
+  already downloaded in that run are published instead of thrown away, though
+  the breaker still stops the runs after it. Needs the fetcher redeployed, and
+  the breaker cleared by hand if it is tripped at the time.
 
 - **Two crons republishing the manifest can no longer leave a body and a
   signature that disagree.** That would have left every install unable to

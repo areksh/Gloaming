@@ -20,6 +20,7 @@ import { upstreamSignal } from "./budget";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
 import { recordOutcome, reportFailure, type Alerting } from "./health";
 import type { ObjectStore } from "./store";
+import { supplementalFile, supplementalUpdatedAt } from "./supplemental";
 
 export const CELESTRAK_SOURCE = "celestrak";
 const SATS_KEY = "v1/sats.json";
@@ -47,6 +48,17 @@ export interface Config {
    * and the breaker apply to it identically.
    */
   starlinkUrl: string;
+  /**
+   * CelesTrak's directory of supplemental files, asked before the Starlink
+   * list so that the list is requested only when it has changed.
+   *
+   * CelesTrak refuses a second download of an unchanged list with a 403, and a
+   * refusal trips the breaker for two days; the directory is what its usage
+   * policy offers for knowing first. See `supplemental.ts`. Left out, the list
+   * is asked for on every run, which is what the fetcher did before; `main.ts`
+   * leaves it out when the environment says `off`.
+   */
+  supplementalDirectoryUrl?: string;
   userAgent: string;
 }
 
@@ -154,6 +166,65 @@ async function carriedTrains(store: ObjectStore, now: Date): Promise<Trains> {
 }
 
 /**
+ * How far a change has to be past the last read before the list is asked for
+ * again.
+ *
+ * The directory's time is CelesTrak's clock and the last read is this
+ * machine's, and the file can change between the directory being read and the
+ * list arriving. Either way a change stamped at about the moment of the last
+ * read may be the very copy that read took, and asking again for it is how to
+ * be refused. Five minutes covers any clock that is being kept at all; what it
+ * costs is that a change landing in those five minutes waits for the next one.
+ */
+const SUPPLEMENTAL_CHANGE_MARGIN_MILLIS = 5 * 60 * 1000;
+
+/**
+ * Whether the supplemental list is worth asking for this run.
+ *
+ * True when there is no directory configured (the old behaviour) and when the
+ * list has never been read, since there is nothing for it to be unchanged
+ * since. Otherwise the directory decides. A directory that answers but cannot
+ * be understood throws: unable to tell is not a reason to ask, and the run is
+ * recorded as failed so that somebody looks at what CelesTrak now sends. The
+ * directory goes through the breaker like every other request to CelesTrak, so
+ * a refusal of it stops the run as any refusal does.
+ */
+async function supplementalHasChanged(
+  store: ObjectStore,
+  alerting: Alerting,
+  config: Config,
+  lastRead: string | null,
+  now: () => Date,
+): Promise<boolean> {
+  const directoryUrl = config.supplementalDirectoryUrl;
+  if (directoryUrl === undefined || directoryUrl === "") return true;
+  const readAt = lastRead === null ? Number.NaN : Date.parse(lastRead);
+  if (!Number.isFinite(readAt)) return true;
+
+  const file = supplementalFile(config.starlinkUrl);
+  if (file === null) {
+    throw new Error(
+      `the supplemental URL names no FILE, so the directory cannot be asked about it: ${config.starlinkUrl}`,
+    );
+  }
+  const response = await fetchThroughBreaker(
+    store,
+    alerting,
+    CELESTRAK_SOURCE,
+    { url: directoryUrl, userAgent: config.userAgent },
+    now(),
+  );
+  const changed = supplementalUpdatedAt(await response.text(), file);
+  if (changed === null) {
+    throw new Error(
+      `the supplemental directory at ${directoryUrl} did not say when ${file} last changed, ` +
+        "so the list was not asked for",
+    );
+  }
+  return changed.getTime() > readAt + SUPPLEMENTAL_CHANGE_MARGIN_MILLIS;
+}
+
+/**
  * Records a failed run and tells the maintainer on the edge into failure.
  *
  * Returns what the run should report. Recording the failure can itself fail -
@@ -228,21 +299,30 @@ export async function run(
 
     let supplementalFailure: string | null = null;
     let trains: Trains;
+    // What the published document already holds, and when it was read: both
+    // what is carried forward when the list is not read this run, and what the
+    // directory's answer is measured against.
+    const held = await carriedTrains(store, now());
     try {
-      const starlink = await fetchThroughBreaker(
-        store,
-        alerting,
-        CELESTRAK_SOURCE,
-        { url: config.starlinkUrl, userAgent: config.userAgent },
-        now(),
-      );
-      // Measured at the moment the document is being written, because each
-      // satellite's elements are stated at an epoch of its own.
-      const at = now();
-      trains = { ...readTrains(await starlink.text(), at.getTime()), read: at.toISOString() };
+      if (await supplementalHasChanged(store, alerting, config, held.read, now)) {
+        const starlink = await fetchThroughBreaker(
+          store,
+          alerting,
+          CELESTRAK_SOURCE,
+          { url: config.starlinkUrl, userAgent: config.userAgent },
+          now(),
+        );
+        // Measured at the moment the document is being written, because each
+        // satellite's elements are stated at an epoch of its own.
+        const at = now();
+        trains = { ...readTrains(await starlink.text(), at.getTime()), read: at.toISOString() };
+      } else {
+        console.log("the supplemental Starlink list has not changed since it was last read; not asked for");
+        trains = held;
+      }
     } catch (error) {
       supplementalFailure = explainFailure(error);
-      trains = await carriedTrains(store, now());
+      trains = held;
     }
 
     // Only the two ends of each train, not the launch. Everything the app says

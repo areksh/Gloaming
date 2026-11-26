@@ -1,8 +1,9 @@
 # Orbital elements fetcher
 
-Fetches CelesTrak's `stations` and `visual` groups, plus the supplemental
-Starlink list, every two hours and publishes `sats.json` to R2, where the CDN
-serves it to every install.
+Fetches CelesTrak's `stations` and `visual` groups every two hours, plus the
+supplemental Starlink list whenever CelesTrak's directory says that list has
+changed, and publishes `sats.json` to R2, where the CDN serves it to every
+install.
 
 It exists because **Cloudflare's network cannot reach CelesTrak**. Three
 attempts from Workers, preview and production alike, each returned `HTTP 522`
@@ -184,6 +185,15 @@ override them, which exists for testing the breaker against a URL that is not
 CelesTrak's - a deliberate bad request to CelesTrak is precisely what their usage
 policy warns against. Nothing else should set them: they are also how somebody
 quietly points the fetch at the wrong thing.
+
+`CELESTRAK_SUPPLEMENTAL_DIRECTORY_URL` is the fourth, and also built in:
+CelesTrak's directory of supplemental files, which says when each last changed.
+The fetcher asks it before the Starlink list and asks for the list only when
+the directory shows a change since the list was last read (ADR-0018). Set it to
+`off` to ask for the list on every run instead, as the fetcher did before. That
+is for the day the directory's format moves and trains are wanted while the
+parser is put right, and for nothing else: asking every run is what earned a
+403, and with it two days of no elements at all.
 It is a secret in the sense that anyone who knows the topic name can read and
 post to it.
 
@@ -339,6 +349,23 @@ with no trains. Everything else is as for any other failure: a non-200 trips the
 breaker, the health record says `celestrak` is failing, and the maintainer is
 told. A `403` here usually means only that the list has not changed since it was
 last downloaded.
+
+Most runs do not ask for the supplemental list at all, and log `the
+supplemental Starlink list has not changed since it was last read; not asked
+for` before `published sats.json ...`, exiting 0. That is the ordinary case:
+the list changes on a schedule of its own, CelesTrak refuses a second download
+of a copy it has already served, and the directory is how the fetcher knows
+not to ask. The trains already published are carried forward under the same
+twelve-hour limit.
+
+If the directory answers but cannot be understood - not JSON, no `starlink.csv`
+entry, or a time not in the form `2026 Nov 26 17:43:31 UTC` - the run logs
+`published without fresh trains: the supplemental directory ... did not say
+when starlink last changed, so the list was not asked for` and exits 1. Nothing
+was refused, so the breaker stays closed and the next run asks again; but it
+will go on failing until `src/supplemental.ts` reads what CelesTrak now sends,
+and the trains lapse after twelve hours. A non-200 from the directory is a
+refusal like any other and trips the breaker.
 
 A run may also log `no trains this run: ...` and still exit 0. That means the
 supplemental document answered 200 but could not be parsed, which costs that

@@ -43,6 +43,11 @@ function optional(name: string, fallback: string): string {
   return value === undefined || value === "" ? fallback : value;
 }
 
+/** The directory's URL, or nothing when it has been switched off by name. */
+function directoryUrl(value: string): string | undefined {
+  return value.trim().toLowerCase() === "off" ? undefined : value;
+}
+
 async function main(): Promise<number> {
   ensureRuntime();
   // Every request is cut off in time for the run to end on its own, well
@@ -77,6 +82,17 @@ async function main(): Promise<number> {
     starlinkUrl: optional(
       "CELESTRAK_STARLINK_URL",
       "https://celestrak.org/NORAD/elements/supplemental/sup-gp.php?FILE=starlink&FORMAT=csv",
+    ),
+    // Asked before the Starlink list, so that the list is requested only when
+    // it has changed: CelesTrak refuses a second download of an unchanged list,
+    // and a refusal stops everything for two days. `off` asks for the list on
+    // every run, as the fetcher did before, for the day the directory's format
+    // moves and the list is wanted meanwhile.
+    supplementalDirectoryUrl: directoryUrl(
+      optional(
+        "CELESTRAK_SUPPLEMENTAL_DIRECTORY_URL",
+        "https://celestrak.org/NORAD/elements/supplemental/jsonDir.php",
+      ),
     ),
     userAgent: optional("USER_AGENT", "Gloaming/0.1 (+https://github.com/areksh/Gloaming)"),
   };
