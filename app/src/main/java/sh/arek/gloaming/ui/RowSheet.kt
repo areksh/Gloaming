@@ -204,13 +204,19 @@ internal fun describeDarkness(list: TonightList): List<String> = listOf(
 
 /**
  * The cloud now and the gap in it, in words, for a sheet and for "The night"
- * alike. The gap only where [report] holds a forecast for tonight: without
- * one, no clear spell is not knowing rather than there being none, and the
+ * alike.
+ *
+ * A clear spell is said wherever there is one: it is worked out from a
+ * forecast and from nothing else, so having one is having the forecast.
+ * *No* clear spell is said only where [report] holds a forecast for tonight.
+ * Without one, no spell is not knowing rather than there being none, and the
  * headline above is already saying it cannot tell.
  */
 internal fun describeCloudTonight(list: TonightList, tolerance: Int, report: OutlookReport?): List<String> = listOfNotNull(
     list.cloud?.let { describeCloud(it, overhead = true).replaceFirstChar { c -> c.uppercase() } + "." },
-    list.darkFrom?.takeIf { report?.forecastHeld == true }?.let { describeClearSpell(list.clearSpell, tolerance) },
+    list.darkFrom
+        ?.takeIf { list.clearSpell != null || report?.forecastHeld == true }
+        ?.let { describeClearSpell(list.clearSpell, tolerance) },
 )
 
 /**

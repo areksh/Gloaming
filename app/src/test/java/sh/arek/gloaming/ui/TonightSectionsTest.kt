@@ -180,6 +180,31 @@ class TonightSectionsTest {
         assertTrue(note, "cloud" !in note)
     }
 
+    /**
+     * A clear spell is itself the evidence of a forecast: it is worked out
+     * from one and from nothing else. So it is said whenever there is one,
+     * whatever became of the outlook - which can be missing altogether, when
+     * working it out failed, and was then taking the night's one useful
+     * sentence about the cloud with it.
+     */
+    @Test
+    fun `the night says when it clears wherever a clear spell is held, with or without an outlook`() {
+        val spell = sh.arek.gloaming.domain.ClearSpell(
+            from = sunset + 3 * 3_600_000L,
+            until = sunset + 5 * 3_600_000L,
+            underway = false,
+            allNight = false,
+        )
+        val clearing = list().copy(clearSpell = spell)
+
+        val unknown = TonightSections.everything(clearing, timeline(listOf(sunsetRow)), null, sunset, tolerance = 50).first().note!!
+        val cannotTell = OutlookReport(Outlook.CannotTell(forecastHeld = false, elementsStale = false), emptyList(), null, 50, Compass.North)
+        val refused = TonightSections.everything(clearing, timeline(listOf(sunsetRow)), cannotTell, sunset, tolerance = 50).first().note!!
+
+        assertTrue(unknown, "Clearer from about" in unknown)
+        assertTrue(refused, "Clearer from about" in refused)
+    }
+
     @Test
     fun `the night says there is no gap where a forecast is held and has none`() {
         val bare = list().copy(cloud = null, clearSpell = null)
