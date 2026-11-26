@@ -13,8 +13,10 @@
 import {
   buildManifest,
   importSigningKey,
+  importVerifyingKey,
   serialiseManifest,
   signManifest,
+  verifiesManifest,
   type Manifest,
 } from "./manifest";
 import { fetchOrExplain } from "./network";
@@ -102,11 +104,6 @@ async function republishStatus(env: Env, now: Date): Promise<void> {
   });
 }
 
-/** Whether two byte sequences are identical. */
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((byte, i) => byte === b[i]);
-}
-
 async function publishSignature(env: Env, signature: Uint8Array): Promise<void> {
   await publish(env.DATA, MANIFEST_SIG_KEY, signature, {
     cacheControl: CACHE_CONTROL["index.json"],
@@ -154,26 +151,46 @@ export async function ensureManifest(env: Env, now: () => Date = () => new Date(
   // through JSON.stringify, so the result comes out byte-identical to the
   // unstamped document and the guard would never arm itself.
   const current = await env.DATA.get(MANIFEST_KEY);
-  const publishedBody = current === null ? null : await current.text();
+  // The stored bytes as they are, because those are what the signature beside
+  // them covers; the text is only for reading the stamp and comparing.
+  const publishedBytes = current === null ? null : new Uint8Array(await current.arrayBuffer());
+  const publishedBody = publishedBytes === null ? null : new TextDecoder().decode(publishedBytes);
   const published = publishedBody === null ? null : (JSON.parse(publishedBody) as Manifest);
   const publishedAt = typeof published?.issued_at === "number" ? published.issued_at : null;
 
-  const key = await importSigningKey(env.MANIFEST_SIGNING_KEY);
+  // What the installed apps verify with. Every signature this writes is checked
+  // against it first: the signing key is a secret nobody can read back, used a
+  // few times a year, and nothing but this says it is still the right one.
+  const trusted = await importVerifyingKey(env.MANIFEST_PUBLIC_KEY);
+
+  /** Signs [body], and refuses to hand back a signature the app would reject. */
+  const sign = async (body: string | Uint8Array): Promise<Uint8Array> => {
+    const signature = await signManifest(await importSigningKey(env.MANIFEST_SIGNING_KEY), body);
+    if (!(await verifiesManifest(trusted, body, signature))) {
+      throw new Error(
+        "MANIFEST_SIGNING_KEY is not the key the app trusts (MANIFEST_PUBLIC_KEY): " +
+          "a manifest signed with it would be rejected by every install, so nothing was written",
+      );
+    }
+    return signature;
+  };
 
   if (
+    publishedBytes !== null &&
     publishedBody !== null &&
     publishedAt !== null &&
     serialiseManifest(build(publishedAt)) === publishedBody
   ) {
-    // Unchanged, so the body stays exactly as it is. Re-signing it gives the
-    // one signature that can be right, since Ed25519 is deterministic, and
-    // comparing against that needs no public key here.
-    const expected = await signManifest(key, publishedBody);
+    // Unchanged, so the body stays exactly as it is, and so does a signature
+    // the app accepts. That is asked of the public key and of nothing else:
+    // comparing against a fresh signature from the secret would overwrite a
+    // good one whenever the secret was wrong, and report success.
     const stored = await env.DATA.get(MANIFEST_SIG_KEY);
     const storedSignature = stored === null ? null : new Uint8Array(await stored.arrayBuffer());
-    if (storedSignature === null || !sameBytes(storedSignature, expected)) {
-      await publishSignature(env, expected);
+    if (storedSignature !== null && (await verifiesManifest(trusted, publishedBytes, storedSignature))) {
+      return;
     }
+    await publishSignature(env, await sign(publishedBytes));
     return;
   }
 
@@ -182,10 +199,16 @@ export async function ensureManifest(env: Env, now: () => Date = () => new Date(
   // refuses anything older than the copy it holds, and treats an equal stamp
   // as the same manifest, so a change always moves the stamp forward - even a
   // second change within one minute, or one after a clock that ran ahead.
-  const minute = Math.floor(now().getTime() / 60_000) * 60;
+  //
+  // From the clock when the time handed in is not one. The crons always pass
+  // their scheduled time; a manual trigger or a test may pass nothing usable,
+  // and a stamp that is not a number is one the app cannot read at all.
+  const given = now().getTime();
+  const millis = Number.isFinite(given) && given > 0 ? given : Date.now();
+  const minute = Math.floor(millis / 60_000) * 60;
   const issuedAt = publishedAt === null ? minute : Math.max(minute, publishedAt + 1);
   const body = serialiseManifest(build(issuedAt));
-  const signature = await signManifest(key, body);
+  const signature = await sign(body);
 
   // Signature first: a manifest briefly present without its signature would be
   // rejected by every app that fetched in between, whereas a stale signature

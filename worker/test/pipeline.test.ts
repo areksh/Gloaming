@@ -253,9 +253,18 @@ describe("ensureManifest", () => {
       "verify",
     ])) as CryptoKeyPair;
     const pkcs8 = (await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer;
+    const raw = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+    const publicHex = [...raw].map((byte) => byte.toString(16).padStart(2, "0")).join("");
     return {
-      env: { ...env, MANIFEST_SIGNING_KEY: toPem(new Uint8Array(pkcs8)) } as unknown as Env,
+      // The key the app trusts, in this test's world, is the pair made here.
+      env: {
+        ...env,
+        MANIFEST_SIGNING_KEY: toPem(new Uint8Array(pkcs8)),
+        MANIFEST_PUBLIC_KEY: publicHex,
+      } as unknown as Env,
       publicKey: pair.publicKey,
+      publicHex,
+      pem: toPem(new Uint8Array(pkcs8)),
     };
   }
 
@@ -491,6 +500,88 @@ describe("ensureManifest", () => {
     // The body is the one already published: only the signature is replaced,
     // so the stamp does not move and nothing looks like a new manifest.
     expect(await (await e.DATA.get("v1/index.json"))!.text()).toBe(body);
+  });
+
+  /**
+   * The signing key is a secret nobody can read back, and it is used only
+   * when the manifest changes, which is a few times a year. So the Worker
+   * cannot assume it is the key the app trusts - and a repair that did,
+   * re-signing with whatever the secret held, would replace a signature every
+   * install accepts with one none of them do, and report success. What the
+   * app trusts is public, so every signature is checked against that before
+   * anything is written.
+   */
+  it("leaves a signature the app accepts alone, whatever key the Worker holds", async () => {
+    const trusted = await cleanEnvWithKey();
+    await ensureManifest(trusted.env, () => new Date("2026-08-22T09:00:00Z"));
+    const signature = new Uint8Array(await (await trusted.env.DATA.get("v1/index.json.sig"))!.arrayBuffer());
+    // The secret has since been replaced by some other key.
+    const other = await envWithKey();
+    const drifted = { ...trusted.env, MANIFEST_SIGNING_KEY: other.pem } as unknown as Env;
+
+    await ensureManifest(drifted, () => new Date("2026-08-22T09:05:00Z"));
+
+    expect(new Uint8Array(await (await drifted.DATA.get("v1/index.json.sig"))!.arrayBuffer())).toEqual(signature);
+    expect(await publishedVerifies(drifted, trusted.publicKey)).toBe(true);
+  });
+
+  it("will not replace a broken signature with one the app would reject", async () => {
+    const trusted = await cleanEnvWithKey();
+    await ensureManifest(trusted.env, () => new Date("2026-08-22T09:00:00Z"));
+    const broken = new Uint8Array(64).fill(7);
+    await trusted.env.DATA.put("v1/index.json.sig", broken);
+    const other = await envWithKey();
+    const drifted = { ...trusted.env, MANIFEST_SIGNING_KEY: other.pem } as unknown as Env;
+
+    await expect(ensureManifest(drifted, () => new Date("2026-08-22T09:05:00Z"))).rejects.toThrow(
+      /not the key the app trusts/,
+    );
+
+    // Nothing written: a human has to put the right key in, and can see why.
+    expect(new Uint8Array(await (await drifted.DATA.get("v1/index.json.sig"))!.arrayBuffer())).toEqual(broken);
+  });
+
+  it("will not publish a changed manifest signed with a key the app would reject", async () => {
+    const trusted = await cleanEnvWithKey();
+    await ensureManifest(trusted.env, () => new Date("2026-08-22T09:00:00Z"));
+    const body = await (await trusted.env.DATA.get("v1/index.json"))!.text();
+    const other = await envWithKey();
+    const drifted = {
+      ...trusted.env,
+      MANIFEST_SIGNING_KEY: other.pem,
+      MIN_SUPPORTED_VERSION: 7,
+    } as unknown as Env;
+
+    await expect(ensureManifest(drifted, () => new Date("2026-08-22T09:05:00Z"))).rejects.toThrow(
+      /not the key the app trusts/,
+    );
+
+    expect(await (await drifted.DATA.get("v1/index.json"))!.text()).toBe(body);
+    expect(await publishedVerifies(drifted, trusted.publicKey)).toBe(true);
+  });
+
+  it("will not publish into an empty bucket with a key the app would reject", async () => {
+    const trusted = await cleanEnvWithKey();
+    const other = await envWithKey();
+    const drifted = { ...trusted.env, MANIFEST_SIGNING_KEY: other.pem } as unknown as Env;
+
+    await expect(ensureManifest(drifted, () => new Date("2026-08-22T09:00:00Z"))).rejects.toThrow(
+      /not the key the app trusts/,
+    );
+
+    expect(await drifted.DATA.get("v1/index.json")).toBeNull();
+    expect(await drifted.DATA.get("v1/index.json.sig")).toBeNull();
+  });
+
+  /** A scheduled time that is not a time must not become a stamp that is not a number. */
+  it("stamps from the clock when it is given no usable time", async () => {
+    const { env: e } = await cleanEnvWithKey();
+
+    await ensureManifest(e, () => new Date(Number.NaN));
+
+    const manifest = (await (await e.DATA.get("v1/index.json"))!.json()) as { issued_at: unknown };
+    expect(typeof manifest.issued_at).toBe("number");
+    expect(Math.abs((manifest.issued_at as number) - Date.now() / 1000)).toBeLessThan(120);
   });
 
   it("restores a missing signature without touching the body", async () => {

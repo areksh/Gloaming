@@ -107,11 +107,44 @@ export async function importSigningKey(pem: string): Promise<CryptoKey> {
   return crypto.subtle.importKey("pkcs8", der, { name: "Ed25519" }, false, ["sign"]);
 }
 
-export async function signManifest(key: CryptoKey, body: string): Promise<Uint8Array> {
-  const signature = await crypto.subtle.sign(
-    { name: "Ed25519" },
-    key,
-    new TextEncoder().encode(body),
-  );
+/** The bytes a signature covers: the body exactly as it is, or will be, stored. */
+function bytesOf(body: string | Uint8Array): Uint8Array {
+  return typeof body === "string" ? new TextEncoder().encode(body) : body;
+}
+
+export async function signManifest(key: CryptoKey, body: string | Uint8Array): Promise<Uint8Array> {
+  const signature = await crypto.subtle.sign({ name: "Ed25519" }, key, bytesOf(body));
   return new Uint8Array(signature);
+}
+
+/**
+ * The key the app verifies the manifest with, from its 64 hex characters.
+ *
+ * Public, and in the configuration rather than derived from the secret, so
+ * that it says what the installed apps trust and not merely what this Worker
+ * happens to hold. A test holds it equal to the constant in the APK's source.
+ */
+export async function importVerifyingKey(hex: string): Promise<CryptoKey> {
+  if (!/^[0-9a-fA-F]{64}$/.test(hex ?? "")) {
+    throw new Error("MANIFEST_PUBLIC_KEY is not 64 hex characters");
+  }
+  const raw = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) {
+    raw[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return crypto.subtle.importKey("raw", raw, { name: "Ed25519" }, false, ["verify"]);
+}
+
+/** Whether the app would accept [signature] over [body]. */
+export async function verifiesManifest(
+  key: CryptoKey,
+  body: string | Uint8Array,
+  signature: Uint8Array,
+): Promise<boolean> {
+  try {
+    return await crypto.subtle.verify({ name: "Ed25519" }, key, signature, bytesOf(body));
+  } catch {
+    // A signature of the wrong length is not a signature.
+    return false;
+  }
 }

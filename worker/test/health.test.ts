@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env as unset } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import {
   composeHealth,
@@ -10,6 +10,13 @@ import {
   reportFailure,
   reportStaleness,
 } from "../src/health";
+
+/**
+ * With a topic, which the test environment does not have: the topic is a
+ * secret, and with none set alerting is off. These tests used to pass only
+ * because an unset topic was spliced into the URL as the word "undefined".
+ */
+const env = { ...unset, NTFY_TOPIC: "test-topic" } as unknown as Env;
 
 const now = () => new Date("2026-08-05T01:00:00Z");
 const later = () => new Date("2026-08-05T01:05:00Z");
@@ -511,5 +518,27 @@ describe("notifyMaintainer", () => {
     });
 
     expect(called).toBe(false);
+  });
+
+  /**
+   * Unset is off too, not a topic called "undefined". The secret is absent in
+   * the test environment and on any deployment that has not set it, and an
+   * alert posted to ntfy.sh/undefined goes to a public topic anyone can read.
+   */
+  it("sends nothing when the topic was never set", async () => {
+    const calls: string[] = [];
+    const fetcher = (async (url: RequestInfo | URL) => {
+      calls.push(String(url));
+      return new Response("ok");
+    }) as unknown as typeof fetch;
+
+    const delivered = await notifyMaintainer(
+      { ...env, NTFY_TOPIC: undefined } as unknown as Env,
+      { fetch: fetcher, now },
+      { title: "t", body: "b" },
+    );
+
+    expect(calls).toEqual([]);
+    expect(delivered).toBe(true);
   });
 });

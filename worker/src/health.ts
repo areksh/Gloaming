@@ -340,7 +340,10 @@ export async function notifyMaintainer(
   deps: Deps,
   note: { title: string; body: string },
 ): Promise<boolean> {
-  if (env.NTFY_TOPIC === "") {
+  // Unset as well as empty. The topic is a secret, so it is simply absent
+  // wherever nobody has set it, and "undefined" spliced into the URL is a
+  // public topic of that name on ntfy.sh.
+  if (!env.NTFY_TOPIC) {
     return true;
   }
 

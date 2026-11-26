@@ -4,6 +4,7 @@ import type { Health } from "../src/health";
 import { AURORAWATCH_CRON, SWPC_CRON } from "../src/crons";
 import worker from "../src/index";
 import wranglerConfig from "../wrangler.jsonc?raw";
+import appEndpoints from "../../app/src/main/java/sh/arek/gloaming/data/GloamingEndpoints.kt?raw";
 import { toPem } from "../src/manifest";
 
 /**
@@ -99,7 +100,13 @@ describe("scheduled", () => {
     const pkcs8 = new Uint8Array(
       (await crypto.subtle.exportKey("pkcs8", pair.privateKey)) as ArrayBuffer,
     );
-    const keyed = { ...env, ...offline, MANIFEST_SIGNING_KEY: toPem(pkcs8) } as unknown as Env;
+    const raw = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+    const keyed = {
+      ...env,
+      ...offline,
+      MANIFEST_SIGNING_KEY: toPem(pkcs8),
+      MANIFEST_PUBLIC_KEY: [...raw].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+    } as unknown as Env;
     await keyed.DATA.delete(["v1/index.json", "v1/index.json.sig"]);
     const scheduledTime = Date.parse("2026-08-22T09:15:00Z");
 
@@ -180,6 +187,21 @@ describe("cron routing", () => {
     };
 
     expect([...config.triggers.crons].sort()).toEqual([AURORAWATCH_CRON, SWPC_CRON].sort());
+  });
+
+  /**
+   * The key the Worker checks its signatures against has to be the key the
+   * app checks them against, or the check is of nothing. The app's is a
+   * constant in the APK's source; this reads it from there.
+   */
+  it("checks signatures against the key compiled into the app", () => {
+    const config = JSON.parse(stripComments(wranglerConfig)) as {
+      vars: { MANIFEST_PUBLIC_KEY?: string };
+    };
+    const inTheApp = /MANIFEST_PUBLIC_KEY: ByteArray =\s*"([0-9a-f]{64})"/.exec(appEndpoints)?.[1];
+
+    expect(inTheApp).toBeDefined();
+    expect(config.vars.MANIFEST_PUBLIC_KEY).toBe(inTheApp);
   });
 
   it("refuses a schedule it has no handler for", async () => {

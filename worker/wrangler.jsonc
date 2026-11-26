@@ -58,6 +58,12 @@
     "PUBLIC_BASE_URL": "https://sky.arek.sh/v1",
     "OPEN_METEO_URL": "https://api.open-meteo.com/v1/forecast",
     // Kill switch: installs reporting a lower version are told to update.
+    // The Ed25519 public key compiled into the app (GloamingEndpoints.kt), as
+    // the same 64 hex characters. Public, and here on purpose: the Worker
+    // checks every manifest signature against it before writing one, so a
+    // signing secret that is not the app's key cannot publish a manifest no
+    // install would accept. A test holds this equal to the app's constant.
+    "MANIFEST_PUBLIC_KEY": "225e9e2dbb74f7daedc7ff9d9f5bda8714068a2ad7ecf27a312838fc6bc6d93d",
     "MIN_SUPPORTED_VERSION": 1,
     // Broadcast channel into a notification on every install. Empty means none.
     // Rendered as inert plain text by the app, never as a link.
