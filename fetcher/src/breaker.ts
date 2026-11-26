@@ -1,6 +1,6 @@
 import { notifyMaintainer, type Alerting } from "./health";
 import { explainFailure, fetchOrExplain } from "../../worker/src/network";
-import { runMillisLeft, upstreamSignal } from "./budget";
+import { runMillisLeft, upstreamMillisLeft, upstreamSignal } from "./budget";
 import type { ObjectStore } from "./store";
 
 /**
@@ -236,6 +236,18 @@ async function noticeResetByHand(
   });
 }
 
+/**
+ * Refuses to start a request to [url] once the run's upstream time is spent.
+ *
+ * Failed as a request that never connected is, because none was made: no
+ * response arrived, so a closed breaker stays closed. See `budget.ts`.
+ */
+function requireUpstreamTime(url: string): void {
+  if (upstreamMillisLeft() <= 0) {
+    throw new Error(`did not ask ${url}: no time left in the run`);
+  }
+}
+
 export interface BreakerQuery {
   url: string;
   userAgent: string;
@@ -272,10 +284,14 @@ export async function fetchThroughBreaker(
   // stops it at 180 seconds - and an attempt that left no record would let
   // the next run, two hours later, send another.
   let waiting: BreakerState | null = null;
+  if (tripped !== null && holds(tripped, now)) {
+    throw new BreakerTrippedError(tripped);
+  }
+  // Before the attempt is written, so a run out of time does not spend the
+  // two-day retry without sending it.
+  requireUpstreamTime(query.url);
   if (tripped === null) {
     await noticeResetByHand(store, alerting, source);
-  } else if (holds(tripped, now)) {
-    throw new BreakerTrippedError(tripped);
   } else {
     waiting = { ...tripped, attempted_at: now.toISOString() };
     await record(store, waiting);
@@ -289,6 +305,10 @@ export async function fetchThroughBreaker(
 
   let response: Response;
   try {
+    // Again, because writing the attempt and announcing it take time too. A
+    // retry that runs out here has been written down and is not sent, and is
+    // reported as getting no answer: it waits two days like one.
+    requireUpstreamTime(query.url);
     response = await fetchOrExplain(alerting.fetch, query.url, {
       headers: { "User-Agent": query.userAgent },
       redirect: "manual",

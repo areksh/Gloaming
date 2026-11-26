@@ -25,7 +25,8 @@
  * So after the upstream deadline at least 60 seconds remain to record what
  * happened, and every request is over by 150 seconds, leaving 30 seconds of
  * the 180 for Node to start and exit. A request cut off by either limit fails
- * exactly as one that never connected: no response arrived.
+ * exactly as one that never connected: no response arrived. So does one the
+ * upstream deadline has already passed, which is never started at all.
  *
  * The deadlines are set once, by the entry point, when the run starts. Until
  * then they are unbounded, so a test that never sets them has only the
@@ -61,6 +62,13 @@ export function clearRunBudget(): void {
  * the entry point starts the clock.
  */
 export const runMillisLeft = (): number => runBy - Date.now();
+
+/**
+ * How much of the run's time is left for upstream requests. A request is not
+ * started without some: its signal would abort it at once, but only after a
+ * connection had been opened to a host that was never going to be heard.
+ */
+export const upstreamMillisLeft = (): number => Math.min(upstreamBy, runBy) - Date.now();
 
 function within(limit: number, deadline: number): AbortSignal {
   return AbortSignal.timeout(Math.max(0, Math.min(limit, deadline - Date.now())));

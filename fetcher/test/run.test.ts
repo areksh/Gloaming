@@ -598,6 +598,47 @@ describe("run", () => {
       ]);
     });
 
+    /** A run whose upstream allowance is already spent. */
+    const outOfTime = () => startRunBudget(Date.now() - UPSTREAM_BUDGET_MILLIS - 1);
+
+    // A request with no time left is opened to celestrak.org and aborted at
+    // once: a connection to them that was never going to be answered.
+    it("starts no request with no time left, leaving a closed breaker closed", async () => {
+      outOfTime();
+      const net = network(200, groups);
+
+      const result = await run(store, net.alerting, config, now);
+
+      expect(net.requests).toEqual([]);
+      expect(result.error).toContain(`did not ask ${config.stationsUrl}: no time left in the run`);
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+      expect((await health(store)).state).toBe("failing");
+    });
+
+    // Checked before the attempt is written: a run out of time must not spend
+    // the two-day retry without sending it.
+    it("keeps the two-day retry for a run with time to send it", async () => {
+      await run(store, network(503).alerting, config, () => new Date("2026-08-20T18:00:00Z"));
+      outOfTime();
+      const net = network(200, groups);
+
+      const result = await run(store, net.alerting, config, now);
+
+      expect(net.requests).toEqual([]);
+      expect(result.error).toContain("no time left in the run");
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toEqual(
+        expect.not.objectContaining({ attempted_at: expect.anything() }),
+      );
+      expect(net.pushes.map((push) => push.title)).not.toContain(
+        "Gloaming: celestrak breaker trying again",
+      );
+
+      clearRunBudget();
+      const later = network(200, groups);
+      await run(store, later.alerting, config, now);
+      expect(later.requests).toHaveLength(3);
+    });
+
     it("puts a time limit on every request", async () => {
       const unlimited: string[] = [];
       const fetcher = (async (url: RequestInfo | URL, init?: RequestInit) => {

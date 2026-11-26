@@ -333,7 +333,10 @@ the list):
   tries again unaided. Usually the upstream is down; check whether the host can
   reach it at all before assuming it is this machine. On the breaker's two-day
   retry the attempt is written down before the request goes out, so it counts
-  even if the run is stopped while waiting.
+  even if the run is stopped while waiting. A request the run has no time
+  left for is not started at all, logs `did not ask <url>: no time left in
+  the run`, and is treated the same way. That is checked before a retry is
+  written down, so a run already out of time does not spend it.
 - **R2** - `R2 GET|PUT <key> returned <status>` when the bucket refused the
   request (check the credentials, the token's permissions and the bucket name),
   or `R2 <op> <key> could not be sent: <reason>` when it never left the host.
