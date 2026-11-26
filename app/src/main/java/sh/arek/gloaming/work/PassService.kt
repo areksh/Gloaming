@@ -14,10 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -59,7 +56,16 @@ import sh.arek.gloaming.satellites.TrainFinder
  */
 class PassService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /**
+     * Where the following is done. If it throws - the propagator, on elements
+     * that have gone bad - the tracker says so and stops, and the alert the
+     * user already has is what is left; unhandled, it took the whole process
+     * down. See [LiveFollow.scope].
+     */
+    private val scope = LiveFollow.scope { failure ->
+        Notes.w(applicationContext, TAG, "could not go on following the pass", failure)
+        stopSelf()
+    }
     private var following: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
