@@ -104,14 +104,20 @@ class PassPoller(
          * no suspension point for cancellation to land on, which is why the one
          * in `Refresh` never fired. This is the bound that actually holds.
          *
-         * Ten seconds: the pass stage's thirteen in `Refresh`, less the three
+         * Fourteen seconds: the pass stage's sixteen in `Refresh`, less the two
          * the forecast is allowed after it ([GateForecast.ALLOWANCE_MILLIS]),
          * so that a sweep which uses all of its time still leaves the forecast
-         * inside the stage. A whole horizon measured 7.4 seconds on a woken
-         * Pixel 8a, and the near three hours, which is the sweep that finds a
-         * pass about to be announced, a quarter of that.
+         * inside the stage.
+         *
+         * It has to cover the near three hours on a phone left idle, because
+         * that is the sweep that finds a pass about to be announced and that
+         * is the phone it is usually announced from. A whole horizon measured
+         * 7.4 seconds on a woken Pixel 8a and over 45 in Doze; the near hours
+         * are a quarter of it, so a little over eleven. Ten seconds, which
+         * this was for a day, ran out on every wake of a night in Doze and
+         * announced nothing. `RefreshBudgetTest` holds it above that cost.
          */
-        const val SCAN_BUDGET_MILLIS = 10_000L
+        const val SCAN_BUDGET_MILLIS = 14_000L
 
         /**
          * How soon to come back when this wake learned nothing.

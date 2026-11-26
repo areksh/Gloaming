@@ -384,8 +384,8 @@ class EventPoller(
          * limit and the kill took the reschedule, the bookmark and the next
          * poll's chance with it.
          *
-         * Fourteen seconds: the calendar stage's seventeen in `Refresh`, less
-         * the three the forecast is allowed after it
+         * Fourteen seconds: the calendar stage's sixteen in `Refresh`, less
+         * the two the forecast is allowed after it
          * ([GateForecast.ALLOWANCE_MILLIS]), so that a build which uses all of
          * its time still leaves the forecast inside the stage.
          *

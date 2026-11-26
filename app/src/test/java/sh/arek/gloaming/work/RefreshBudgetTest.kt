@@ -99,6 +99,24 @@ class RefreshBudgetTest {
         )
     }
 
+    /**
+     * And the sweep is still given what the near hours cost on a phone left
+     * idle, which is the phone a pass alert usually comes from. The whole
+     * twelve-hour horizon measures over 45 seconds in Doze, where the CPU is
+     * throttled, and the near three hours - the sweep that finds a pass about
+     * to be announced - a quarter of that. A budget under it runs out on every
+     * wake of the night, and no pass is announced at all.
+     */
+    @Test
+    fun `the sweep budget covers the measured cost of the near hours in Doze`() {
+        val wholeHorizonInDoze = 45_000L
+        val nearHours = wholeHorizonInDoze / 4
+        assertTrue(
+            "sweep ${PassPoller.SCAN_BUDGET_MILLIS}ms against ${nearHours}ms for the near hours in Doze",
+            PassPoller.SCAN_BUDGET_MILLIS >= nearHours + 2_000L,
+        )
+    }
+
     /** And the build is still given what a year of calendar measures. */
     @Test
     fun `the build budget covers the measured cost of a calendar`() {

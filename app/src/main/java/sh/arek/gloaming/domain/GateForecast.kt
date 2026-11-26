@@ -32,9 +32,12 @@ internal object GateForecast {
      * What the forecast may take, after the arithmetic and inside the stage.
      *
      * Open-Meteo answers in well under a second when it answers at all, so
-     * three seconds is room for a poor mobile connection and no more. A
+     * two seconds is room for a poor mobile connection and no more. A
      * forecast that takes longer is an unknown one, and unknown announces: a
      * notice sent without the gate is better than one lost to a slow server.
+     * Every second here is one the sweep and the build do not have, and the
+     * sweep in particular needs all it can be given: see
+     * `PassPoller.SCAN_BUDGET_MILLIS`.
      *
      * The pass sweep and the calendar build stop this much short of their
      * stage's share in `Refresh`, so that the forecast is asked for while the
@@ -42,7 +45,7 @@ internal object GateForecast {
      * `EventPoller` for the two deadlines, and `RefreshBudgetTest` for the
      * sums.
      */
-    const val ALLOWANCE_MILLIS: Long = 3_000L
+    const val ALLOWANCE_MILLIS: Long = 2_000L
 
     /**
      * The reading, or null for unknown: the gate is off, the forecast could not
@@ -55,7 +58,7 @@ internal object GateForecast {
      * client blocks until the server answers or its own twenty second deadline
      * passes, and a coroutine waits for everything it started. Run inside the
      * check, the allowance would have been twenty seconds whatever it said.
-     * Waited for from outside, it is three; a reading that arrives after that
+     * Waited for from outside, it is two; a reading that arrives after that
      * still lands in the forecast cache, where the next check finds it.
      *
      * And the wait is not cancellable. The arithmetic before it has no
