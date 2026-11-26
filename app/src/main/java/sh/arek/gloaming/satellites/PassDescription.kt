@@ -1,6 +1,11 @@
 package sh.arek.gloaming.satellites
 
+import kotlin.math.acos
+import kotlin.math.atan2
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import sh.arek.gloaming.astronomy.Compass
 
 /** How far up the sky a pass gets, in the terms someone outside would use. */
@@ -168,23 +173,6 @@ data class PassDescription(
         const val CLOSE_KM: Double = 700.0
 
         /**
-         * How much of its climb a pass dark at its peak has to have been lit
-         * for, before it is judged as the pass it was rather than as a glimpse.
-         *
-         * The pass carries when it went out but not how high it was then, so
-         * the share of the time from rise to peak is what there is. A low
-         * orbit crosses the sky at a steady angular rate as seen from the
-         * earth's centre, which puts most of the climb low down and the last
-         * of it steep: by three quarters of the way an overhead pass is about
-         * 33 degrees up and one peaking at 50 about 29. So a high pass lit for
-         * that much of its climb reached the middle of the sky in sunlight,
-         * which is what [Prominence.Good] promises - and no more than that,
-         * because it was out by the time it was closest. The same holds the
-         * other way round for a pass that lights up after its peak.
-         */
-        const val LIT_SHARE_FOR_GOOD: Double = 0.75
-
-        /**
          * @param observerIsDark whether the sun is far enough below the horizon
          *   where the observer stands, from
          *   [sh.arek.gloaming.astronomy.Twilight]. Passed in rather than
@@ -204,10 +192,11 @@ data class PassDescription(
             val prominence = when {
                 !observerIsDark -> Prominence.TooLight
                 !everSunlit -> Prominence.InShadow
-                // Dark at the peak, but judged by the part that was lit: it
-                // used to be Modest whatever that part was, so a pass bright
-                // all the way to 70 degrees that went out seconds before its
-                // peak was headlined low and ranked below lesser passes.
+                // Dark at the peak, so judged as if it peaked where it was
+                // last lit - and never striking, being out by the time it is
+                // closest. A pass bright to 70 degrees that went out seconds
+                // before its peak is a good one, and one lit only low down a
+                // glimpse, however high it then went in the shadow.
                 !pass.sunlitAtPeak -> if (isLitEnough(pass)) Prominence.Good else Prominence.Modest
                 height == Height.High && pass.rangeAtPeakKm <= CLOSE_KM -> Prominence.Striking
                 height != Height.Low -> Prominence.Good
@@ -228,32 +217,71 @@ data class PassDescription(
 
         /**
          * Whether enough of [pass] is in sunlight for it to be worth going out
-         * for: lit at its highest, or dark there but a good pass by the part
-         * that was lit (see [LIT_SHARE_FOR_GOOD]).
+         * for: lit at its highest, or dark there but lit up to at least
+         * [LOW_DEGREES] - the height that makes a pass lit at its peak a good
+         * one. See [litElevation].
          *
          * The one rule for it. The prominence, the outlook's sunlit gate, the
          * timeline's dimming and Sky all ask this, so a pass the notification
          * calls good is never one Tonight sets aside as in the shadow.
          */
         fun isLitEnough(pass: SatellitePass): Boolean =
-            pass.sunlitAtPeak ||
-                (pass.peakElevation >= HIGH_DEGREES && litShare(pass) >= LIT_SHARE_FOR_GOOD)
+            pass.sunlitAtPeak || litElevation(pass) >= LOW_DEGREES
 
         /**
-         * For a pass dark at its peak, the share of its climb it was lit for,
-         * or of its descent where it lights up after the peak. See
-         * [LIT_SHARE_FOR_GOOD].
+         * The highest the pass is seen in sunlight, in degrees: its peak where
+         * it is lit there, otherwise an estimate of its height where it goes
+         * into the shadow on the way up, or comes out of it on the way down,
+         * whichever is higher. Zero for a pass never lit.
+         *
+         * The pass carries when it went out but not how high it was then, so
+         * the height is worked out from that time. The estimate assumes a
+         * spherical earth of radius [EARTH_RADIUS_KM]; a circular orbit, at
+         * the height the range and elevation at the peak put it, crossed at a
+         * steady angular rate as seen from the earth's centre; and the pass
+         * rising and setting at the geometric horizon, with no refraction. On
+         * those terms the climb is mostly low down and its last part steep: a
+         * pass peaking overhead is about 33 degrees up three quarters of the
+         * way from rise to peak, one peaking at 50 about 29. Good to a degree
+         * or two for a low orbit, which is every pass that has a shadow
+         * crossing worth judging.
          */
-        private fun litShare(pass: SatellitePass): Double {
-            val entersShadowAt = pass.entersShadowAt
-            val leavesShadowAt = pass.leavesShadowAt
-            val climb = (pass.peaksAt - pass.risesAt).toDouble()
-            val descent = (pass.setsAt - pass.peaksAt).toDouble()
-            return maxOf(
-                if (entersShadowAt != null && climb > 0) (entersShadowAt - pass.risesAt) / climb else 0.0,
-                if (leavesShadowAt != null && descent > 0) (pass.setsAt - leavesShadowAt) / descent else 0.0,
-            )
+        fun litElevation(pass: SatellitePass): Double {
+            if (pass.sunlitAtPeak) return pass.peakElevation
+            val climb = pass.peaksAt - pass.risesAt
+            val descent = pass.setsAt - pass.peaksAt
+            val up = pass.entersShadowAt
+                ?.takeIf { climb > 0 }
+                ?.let { elevationAt(pass, (it - pass.risesAt).toDouble() / climb) }
+            val down = pass.leavesShadowAt
+                ?.takeIf { descent > 0 }
+                ?.let { elevationAt(pass, (pass.setsAt - it).toDouble() / descent) }
+            return maxOf(up ?: 0.0, down ?: 0.0)
         }
+
+        /**
+         * The estimated elevation [fraction] of the way from the horizon to
+         * the peak, by the model in [litElevation].
+         */
+        private fun elevationAt(pass: SatellitePass, fraction: Double): Double {
+            val f = fraction.coerceIn(0.0, 1.0)
+            val peak = Math.toRadians(pass.peakElevation)
+            val range = pass.rangeAtPeakKm
+            val radius = sqrt(EARTH_RADIUS_KM * EARTH_RADIUS_KM + range * range + 2 * EARTH_RADIUS_KM * range * sin(peak))
+            // The angle at the earth's centre between observer and satellite
+            // at the peak, the closest the ground track comes.
+            val closest = atan2(range * cos(peak), EARTH_RADIUS_KM + range * sin(peak))
+            val horizon = EARTH_RADIUS_KM / radius
+            val reach = horizon / cos(closest)
+            if (reach >= 1.0 || reach.isNaN()) return 0.0
+            // Along the track from the peak, back towards where it rose.
+            val along = acos(reach) * (1 - f)
+            val apart = acos(cos(closest) * cos(along))
+            return Math.toDegrees(atan2(cos(apart) - horizon, sin(apart))).coerceAtLeast(0.0)
+        }
+
+        /** The earth's mean radius, in kilometres. */
+        private const val EARTH_RADIUS_KM: Double = 6371.0
     }
 }
 

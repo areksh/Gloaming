@@ -273,6 +273,23 @@ class PassPlannerTest {
         assertEquals(brilliant.peaksAt, chosen?.peaksAt)
     }
 
+    /**
+     * A 70 degree pass that goes into the shadow about 33 degrees up shows no
+     * higher than that, so a pass lit all the way to 49 degrees is the better
+     * one. Ranked by peak height, the 70 degree pass won.
+     */
+    @Test
+    fun `prefers a pass lit higher to one that peaks higher in the shadow`() {
+        val outEarly = pass(peaksAt = peak, elevation = 70.0, sunlitAtPeak = false, entersShadowAt = peak - 4 * 60_000L + 182_400L)
+        val litThroughout = pass(peaksAt = peak + 20 * 60_000L, elevation = 49.0, rangeKm = 544.0)
+
+        val chosen = PassPlanner.chooseNext(
+            listOf(outEarly, litThroughout), peak - 2 * hour, settings, AlertState(),
+        )
+
+        assertEquals(litThroughout.peaksAt, chosen?.peaksAt)
+    }
+
     /** But it does not hold out for something better beyond the window. */
     @Test
     fun `takes what is in the window over something better outside it`() {

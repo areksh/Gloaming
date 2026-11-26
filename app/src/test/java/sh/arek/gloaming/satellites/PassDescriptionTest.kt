@@ -165,6 +165,21 @@ class PassDescriptionTest {
         assertTrue(described.headline, described.headline.contains("faint"))
     }
 
+    /**
+     * Lit to within a few degrees of its 49 degree peak, it is as good as a
+     * fully lit pass of that height. It was faint, because only a pass
+     * peaking above 50 degrees could be judged by its lit part at all.
+     */
+    @Test
+    fun `judges a middling pass lit for nearly all its climb by the height it reached lit`() {
+        val described = PassDescription.of(
+            pass(peakElevation = 49.0, rangeKm = 544.0, sunlitAtPeak = false, entersShadowAt = 1_190_000L),
+            true,
+        )
+
+        assertEquals(Prominence.Good, described.prominence)
+    }
+
     /** Going out mid-sky is the thing people ask about afterwards. */
     @Test
     fun `mentions the satellite going out part-way across`() {

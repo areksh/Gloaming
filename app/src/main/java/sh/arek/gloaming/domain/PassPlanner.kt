@@ -202,10 +202,11 @@ object PassPlanner {
             val opens = maxOf(now, free)
             val window = eligible.filter { it.peaksAt <= opens + intervalMillis(channel, settings) }
             // Ranked by what a person standing outside would notice, then by
-            // how high it gets. Prominence rather than a second set of
-            // criteria, so "good pass" means one thing in this app.
+            // how high it gets while it can be seen - not how high it goes on
+            // in the shadow. Prominence rather than a second set of criteria,
+            // so "good pass" means one thing in this app.
             (window.ifEmpty { eligible }).maxWithOrNull(
-                compareBy({ rank(it) }, { it.peakElevation }),
+                compareBy({ rank(it) }, { PassDescription.litElevation(it) }),
             )
         }
         .minByOrNull { it.peaksAt }
