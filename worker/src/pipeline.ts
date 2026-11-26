@@ -221,7 +221,8 @@ export async function ensureManifest(env: Env, now: () => Date = () => new Date(
 }
 
 /**
- * How long SWPC may serve one observation before the source counts as failing.
+ * How long SWPC may serve one grid - the same observation and forecast times -
+ * before the source counts as failing.
  *
  * The grid normally moves every few minutes. The same hour after which
  * `status.json` stops repeating the space-weather fields, so the maintainer is
@@ -238,26 +239,36 @@ export async function refreshSpaceWeather(env: Env, deps: Deps): Promise<void> {
   const gridResponse = await fetchOk(deps, env.SWPC_OVATION_URL, agent);
   const grid = parseOvation(await gridResponse.json());
 
-  // When this observation was first seen. A 200 whose grid never moves passes
-  // every other check, and installed apps decide from the grid itself, so this
-  // is the only thing that can tell a human SWPC has stood still.
+  // When this grid was first seen. A 200 whose grid never moves passes every
+  // other check, and installed apps decide from the grid itself, so this is
+  // the only thing that can tell a human SWPC has stood still.
   // A partial that cannot be read counts as none, as it did before this read
   // existed: the write below replaces it, where throwing here never would.
   const previous = await readPartial<SpacePartial>(env.DATA, SPACE_PARTIAL_KEY).catch(
     () => null,
   );
   const now = deps.now();
-  const observationSince =
-    previous !== null && previous.observationTime === grid.observationTime
-      ? (previous.observationSince ?? previous.updated)
-      : now.toISOString();
+  // Standing still means both of the grid's times have, since it is not known
+  // that SWPC never holds the observation time while the forecast moves. A
+  // time the feed did not send parses to an empty string, which always equals
+  // itself, so it is no evidence of anything: the clock starts again, and a
+  // grid is never called frozen on the strength of a field it lacks.
+  const stoodStill =
+    previous !== null &&
+    grid.observationTime !== "" &&
+    grid.forecastTime !== "" &&
+    previous.observationTime === grid.observationTime &&
+    previous.forecastTime === grid.forecastTime;
+  const observationSince = stoodStill
+    ? (previous.observationSince ?? previous.updated)
+    : now.toISOString();
   const still = now.getTime() - Date.parse(observationSince);
   if (still > GRID_FROZEN_AFTER_MILLIS) {
     // Thrown before anything is written, so the partial keeps the moment the
     // grid stopped and the next run fails the same way until it moves.
     throw new Error(
       `SWPC's aurora grid is frozen: it has served the observation of ` +
-        `${grid.observationTime} since ${observationSince}`,
+        `${grid.observationTime}, forecast for ${grid.forecastTime}, since ${observationSince}`,
     );
   }
 

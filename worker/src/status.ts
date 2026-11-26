@@ -32,9 +32,10 @@ export interface SpacePartial {
   updated: string;
   observationTime: string;
   /**
-   * When this Worker first saw the grid at [observationTime]. Absent from a
-   * partial written before it existed. Advances with every new observation, so
-   * its age is how long SWPC's grid has stood still.
+   * When this Worker first saw the grid at [observationTime] and
+   * [forecastTime]. Absent from a partial written before it existed. Advances
+   * whenever either time moves, or either is missing, so its age is how long
+   * SWPC's grid has stood still.
    */
   observationSince?: string;
   forecastTime: string;
@@ -88,7 +89,8 @@ export const UK_READING_EXPIRES_MILLIS = 60 * 60 * 1000;
 
 /**
  * How long the space-weather fields may go without a successful fetch, or
- * without the grid's observation moving, before they are left out.
+ * without the grid's observation or forecast time moving, before they are left
+ * out.
  *
  * An hour: twelve missed five-minute cycles, and the same hour after which the
  * Worker's own staleness alert calls the source stopped. Left out, the document
@@ -127,8 +129,8 @@ function liveUk(uk: UkPartial | null, now: string): UkPartial | null {
 
 /**
  * The space partial, or null once it is too old to repeat: either nothing has
- * fetched it for an hour, or SWPC has gone on serving one observation for that
- * long.
+ * fetched it for an hour, or SWPC has gone on serving one grid, the same
+ * observation and forecast times, for that long.
  */
 function liveSpace(space: SpacePartial | null, now: string): SpacePartial | null {
   if (space === null) {

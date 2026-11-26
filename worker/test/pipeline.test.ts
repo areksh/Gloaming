@@ -192,6 +192,75 @@ describe("a frozen grid", () => {
     await expect(refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"))).resolves.toBeUndefined();
   });
 
+  /** A run at [iso] whose grid carries the given times, or omits them when undefined. */
+  const serving = (iso: string, times: { observation?: string; forecast?: string }) => {
+    const routes = spaceRoutes(73);
+    return {
+      fetch: stubFetch({
+        ...routes,
+        ovation_aurora_latest: () => {
+          const body: Record<string, unknown> = ovationBody(73);
+          delete body["Observation Time"];
+          delete body["Forecast Time"];
+          if (times.observation !== undefined) body["Observation Time"] = times.observation;
+          if (times.forecast !== undefined) body["Forecast Time"] = times.forecast;
+          return Response.json(body);
+        },
+      }).fetcher,
+      now: () => new Date(iso),
+    };
+  };
+
+  // It is not known that SWPC never holds the observation time while the
+  // forecast moves, and a forecast that moves is a grid that moves.
+  it("does not call a grid frozen while its forecast time advances", async () => {
+    await forget();
+    const observation = "2026-08-04T21:26:00Z";
+    await refreshSpaceWeather(
+      env,
+      serving("2026-08-04T21:40:00Z", { observation, forecast: "2026-08-04T22:32:00Z" }),
+    );
+    await refreshSpaceWeather(
+      env,
+      serving("2026-08-04T22:10:00Z", { observation, forecast: "2026-08-04T23:02:00Z" }),
+    );
+
+    await expect(
+      refreshSpaceWeather(
+        env,
+        serving("2026-08-04T22:41:00Z", { observation, forecast: "2026-08-04T23:33:00Z" }),
+      ),
+    ).resolves.toBeUndefined();
+  });
+
+  it("calls a grid frozen when neither of its times has advanced for over an hour", async () => {
+    await forget();
+    const times = { observation: "2026-08-04T21:26:00Z", forecast: "2026-08-04T22:32:00Z" };
+    await refreshSpaceWeather(env, serving("2026-08-04T21:40:00Z", times));
+
+    await expect(refreshSpaceWeather(env, serving("2026-08-04T22:41:00Z", times))).rejects.toThrow(
+      /frozen/,
+    );
+  });
+
+  // A missing field reads as an empty string, which always equals itself: a
+  // feed that stopped sending it would otherwise be frozen an hour later
+  // whatever its data did.
+  it("does not call a grid frozen on the strength of a time it does not carry", async () => {
+    await forget();
+    const forecast = "2026-08-04T22:32:00Z";
+    await refreshSpaceWeather(env, serving("2026-08-04T21:40:00Z", { forecast }));
+
+    await expect(
+      refreshSpaceWeather(env, serving("2026-08-04T22:41:00Z", { forecast })),
+    ).resolves.toBeUndefined();
+
+    await forget();
+    await refreshSpaceWeather(env, serving("2026-08-04T21:40:00Z", {}));
+
+    await expect(refreshSpaceWeather(env, serving("2026-08-04T22:41:00Z", {}))).resolves.toBeUndefined();
+  });
+
   it("counts from when the observation was first seen, not from the last fetch", async () => {
     await forget();
     await refreshSpaceWeather(env, at("2026-08-04T21:40:00Z"));
