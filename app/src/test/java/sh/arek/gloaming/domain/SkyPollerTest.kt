@@ -188,6 +188,9 @@ class SkyPollerTest {
         gridCell: Pair<Int, Int> = 56 to 357,
         cache: Cache = Cache(),
         now: () -> Long = { nowMillis },
+        // The repository's own clock, which on a phone is read after the
+        // network has answered and so is never the instant the poll began at.
+        arrival: () -> Long = { nowMillis },
     ): SkyPoller {
         val http = Fetcher(
             mapOf(
@@ -200,7 +203,7 @@ class SkyPollerTest {
         )
         return SkyPoller(
             manifests = ManifestRepository(http, Manifests(null), publicKey, manifestUrl),
-            sky = SkyRepository(http, cache, now = { nowMillis }),
+            sky = SkyRepository(http, cache, now = arrival),
             weather = weather,
             settings = settings,
             state = state,
@@ -382,6 +385,55 @@ class SkyPollerTest {
         assertEquals(42, state.value.lastProbability)
         assertEquals(nowMillis, state.value.lastPollAt)
         assertNull(state.value.lastError)
+    }
+
+    /**
+     * The ordinary poll on a real phone: the poll notes the time, then the
+     * network takes a second or two, then the reading arrives. Its arrival is
+     * therefore after the instant the poll began, and a reading that has just
+     * arrived is the freshest there can be, not one from the future.
+     *
+     * Every other test here hands the poller and the repository one frozen
+     * clock, under which the two instants are equal. That hid a comparison
+     * the wrong way round, which on a phone threw out every fresh reading as
+     * too old to go by, so that no aurora alert could be sent at all.
+     */
+    @Test
+    fun `a reading that arrives after the poll began is fresh, and is alerted on`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+        var clock = nowMillis
+        val ticking = { clock.also { clock += 1_500 } }
+
+        val result = poller(70, settingsAt(), state, notifier, now = ticking, arrival = ticking).poll()
+
+        assertEquals(PollOutcome.Notified(70), result.outcome)
+        assertEquals(listOf(70), notifier.notified)
+        assertNull(state.value.lastError)
+    }
+
+    /**
+     * A reading set aside as too old must not come to look new by being set
+     * aside. State from before readings were dated has only the time of the
+     * poll to go by, and moving that on while leaving the reading undated made
+     * the old figure read as just taken.
+     */
+    @Test
+    fun `a reading set aside as too old keeps the age it had`() = runTest {
+        val takenAt = nowMillis - 5 * 3_600_000L
+        val state = State(AlertState(lastPollAt = takenAt, lastProbability = 55))
+
+        val result = poller(
+            70, settingsAt(), state, Notifier(),
+            failing = setOf(statusUrl, ovalUrl),
+            // Held, with nothing to say when it arrived.
+            cache = Cache(status = statusBody to "etag", g = CachedGrid("e1", grid(70))),
+        ).poll()
+
+        assertTrue(result.outcome.toString(), result.outcome is PollOutcome.TooOld)
+        assertEquals(55, state.value.lastProbability)
+        assertEquals(takenAt, state.value.readingAt)
+        assertEquals(nowMillis, state.value.lastPollAt)
     }
 
     /**

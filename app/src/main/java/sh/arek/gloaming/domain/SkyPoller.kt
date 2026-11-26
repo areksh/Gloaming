@@ -179,7 +179,13 @@ class SkyPoller(
         // device clock says arrived in the future, is not one to wake anybody
         // on either. No status is handed on: the schedule should not keep the
         // storm cadence for a storm that may be long over.
-        val age = receivedAt?.let { at - it }
+        //
+        // Against the clock as it reads now, after the fetch, and not against
+        // [at]. [at] is when the poll began, and a reading that has just come
+        // in arrived after that: measured from there every fresh reading had a
+        // negative age, was taken for one from the future, and was set aside,
+        // so that no poll that reached the network could ever alert.
+        val age = receivedAt?.let { now() - it }
         if (age == null || age < 0 || age > READING_MAX_AGE_MILLIS) {
             val minutes = age?.takeIf { it >= 0 }?.let { it / 60_000L }
             return Attempt(PollOutcome.TooOld(minutes), readingAt = receivedAt)
@@ -398,9 +404,15 @@ class SkyPoller(
             // The reading on the screen stays, at its real age where that is
             // known, so it is shown as old rather than as just checked. The
             // error is what puts the trouble line under it.
+            //
+            // Dated before the poll time moves on. State from before readings
+            // were dated has only the poll to go by (readingAt falls back to
+            // it), so advancing the poll and leaving the reading undated made
+            // the old figure read as just taken - the thing this is here to
+            // stop. A stamp from the future is no better than none.
             is PollOutcome.TooOld -> previous.copy(
+                lastReadingAt = attempt.readingAt?.takeIf { it <= timestamp } ?: previous.readingAt,
                 lastPollAt = timestamp,
-                lastReadingAt = attempt.readingAt ?: previous.lastReadingAt,
                 lastError = outcome.sentence(),
             )
 
