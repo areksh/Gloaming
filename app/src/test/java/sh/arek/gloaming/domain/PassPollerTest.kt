@@ -261,6 +261,149 @@ class PassPollerTest {
         )
     }
 
+    // --- a phone too slow for the whole horizon ---
+
+    /**
+     * A clock that moves on [perReadingMillis] every time it is read.
+     *
+     * The sweep reads it once per object and once at the end of each window,
+     * so this is what a throttled phone looks like from inside the check: the
+     * same work, at a cost per step.
+     */
+    private class Charging(start: Long, private val perReadingMillis: Long) : () -> Long {
+        var time = start
+            private set
+
+        override fun invoke(): Long = time.also { time += perReadingMillis }
+    }
+
+    /** A cache that says how often the elements were read, which is how often a sweep began. */
+    private class CountingCache(body: String) : SatelliteCache {
+        private val stored = body
+        var reads = 0
+            private set
+
+        override fun read(): Pair<String, String?> { reads++; return stored to null }
+        override fun write(body: String, etag: String?) = Unit
+        override fun writtenAt(): Long? = null
+    }
+
+    /** As in the test above: one pass inside the near window, in daylight, and the one that counts after it. */
+    private val beforeTheNearPass = 1637712000000L - 4 * 60 * 60_000L
+    private val darkFrom = beforeTheNearPass + 185 * 60_000L
+    private val darkLate = { _: Double, _: Double, at: Long -> at >= darkFrom }
+
+    /**
+     * Measured on a Pixel 8a, the near three hours take about eleven seconds
+     * in Doze and the far nine about thirty-four, against a sweep budget of
+     * fourteen. A near sweep that finds nothing worth choosing used to go on
+     * into a far sweep that could not finish, say "ran out of time", write no
+     * bookmark and ask for fifteen minutes - where it did the same again, all
+     * night and all day.
+     *
+     * Four seconds a reading: the near sweep here ends eight seconds into the
+     * check, and three times what it took does not fit in the six left.
+     */
+    @Test
+    fun `a near sweep with nothing in it is an answer for the next three hours`() = runTest {
+        val settings = settings()
+        val state = State()
+        val cache = CountingCache(document)
+        val clock = Charging(beforeTheNearPass, perReadingMillis = 4_000L)
+
+        val result = PassPoller(
+            manifests = ManifestRepository(
+                http = Offline,
+                store = FileManifestStore(java.io.File("build/tmp/passpoller-test")),
+                publicKey = ByteArray(32),
+                manifestUrl = "https://sky.arek.sh/v1/index.json",
+            ),
+            satellites = SatelliteRepository(Offline, cache, clock),
+            weather = NoWeather,
+            settings = settings,
+            state = state,
+            notifier = Notifier(),
+            now = clock,
+            darkness = DarknessAt(darkLate),
+            localMinuteOfDay = { 2 * 60 },
+        ).poll()
+
+        val bookmark = beforeTheNearPass + PassPlanner.FRESHEN_BEFORE_MILLIS - PassPoller.SEAM_MARGIN_MILLIS
+        assertEquals("${result.failure}", PassPlanner.Decision.Resting, result.decision)
+        assertEquals(null, result.failure)
+        assertEquals(bookmark, result.nextWakeAtMillis)
+        assertEquals(bookmark, state.value.nextPassCheckAt)
+        assertEquals(BookmarkFingerprint.passes(settings.value, salt = ""), state.value.passCheckFingerprint)
+
+        // And the wakes before it are not checks: nothing is swept.
+        val readsBefore = cache.reads
+        val next = poller(settings, state, Notifier(), Cache(document, 600_000L), bookmark - 60_000L).poll()
+        assertEquals(PassPlanner.Decision.Resting, next.decision)
+        assertEquals(bookmark, next.nextWakeAtMillis)
+        assertEquals(readsBefore, cache.reads)
+    }
+
+    /**
+     * On a phone that is awake the whole horizon fits, and the far hours are
+     * swept as they always were: the same answer as a clock that never moves.
+     */
+    @Test
+    fun `a phone with the time for the whole horizon still sweeps it`() = runTest {
+        val still = poller(
+            settings(), State(), Notifier(), Cache(document, 600_000L), { beforeTheNearPass }, darkLate,
+        ).poll()
+
+        val woken = poller(
+            settings(), State(), Notifier(), Cache(document, 600_000L),
+            Charging(beforeTheNearPass, perReadingMillis = 500L), darkLate,
+        ).poll()
+
+        assertTrue(still.decision.toString(), still.decision is PassPlanner.Decision.TooSoon)
+        assertEquals(still, woken)
+    }
+
+    /**
+     * What the early bookmark is for: a pass that rises just after the near
+     * window ends, found on the wake the bookmark asks for, still gets the
+     * whole of its lead. The longest lead offered, and every alarm landing as
+     * late as an inexact one is allowed to - twice what was asked.
+     */
+    @Test
+    fun `a pass rising just past the near window still gets its whole lead`() = runTest {
+        val settings = settings()
+        settings.value = settings.value.copy(passAlertLeadMinutes = UserSettings.PASS_LEAD_CHOICES.max())
+        val lead = settings.value.passAlertLeadMillis
+        val state = State()
+        val notifier = Notifier()
+        val nearEnd = beforeTheNearPass + PassPlanner.FRESHEN_BEFORE_MILLIS
+        val seamPass = PassPlanner.visible(
+            PassFinder.passes(iss, latitude, longitude, nearEnd, nearEnd + PassPlanner.HORIZON_MILLIS),
+        ) { it >= darkFrom }.first()
+        assertTrue("the pass has to rise just after the window", seamPass.risesAt - nearEnd < 15 * 60_000L)
+
+        var at = beforeTheNearPass
+        var announcedAt: Long? = null
+        repeat(10) {
+            if (announcedAt != null) return@repeat
+            val result = poller(
+                settings, state, notifier, Cache(document, 600_000L),
+                Charging(at, perReadingMillis = 4_000L), darkLate,
+            ).poll()
+            assertEquals(null, result.failure)
+            if (result.decision is PassPlanner.Decision.Announce) announcedAt = at
+            // As late as an inexact alarm may land.
+            at += 2 * (result.nextWakeAtMillis - at)
+        }
+
+        val told = announcedAt
+        assertTrue("never announced", told != null)
+        assertEquals(seamPass.catalogue, notifier.announced.single().catalogue)
+        assertTrue(
+            "announced ${(seamPass.peaksAt - told!!) / 60_000}m before the peak against a lead of ${lead / 60_000}m",
+            seamPass.peaksAt - told >= lead - 1_000L,
+        )
+    }
+
     /**
      * The same distinction the calendar draws. A pass check that threw does not
      * know the sky is empty; it knows it failed to look. Six hours of silence

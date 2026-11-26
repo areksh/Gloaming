@@ -92,6 +92,12 @@ class PassPoller(
         private val NEAR_HORIZON_MILLIS = PassPlanner.FRESHEN_BEFORE_MILLIS
 
         /**
+         * How many times the near window the far one is: nine hours to three.
+         * Swept at the same step, it costs about that many times as much.
+         */
+        private val FAR_TO_NEAR = (PassPlanner.HORIZON_MILLIS - NEAR_HORIZON_MILLIS) / NEAR_HORIZON_MILLIS
+
+        /**
          * What the sweep may spend before it gives up its turn, counted from
          * the start of the check.
          *
@@ -130,6 +136,41 @@ class PassPoller(
          * hours of passes with it, silently.
          */
         private const val RETRY_AFTER_NO_ANSWER_MILLIS = 15 * 60_000L
+
+        /** The longest notice the settings offer before a pass's peak. */
+        private val LONGEST_LEAD_MILLIS = UserSettings.PASS_LEAD_CHOICES.max() * 60_000L
+
+        /**
+         * How far short of the near window's end the next check is asked for,
+         * when the near hours were swept and held nothing worth choosing but
+         * the far hours could not be swept in the time left.
+         *
+         * The near sweep is still an answer: nothing in the next three hours
+         * will be announced. What it does not know is the pass that rises just
+         * after them, so the next check has to come in time for that one. It
+         * peaks after the window ends, so its alert falls due no earlier than
+         * the window's end less the lead - sixty minutes at the longest the
+         * settings offer. The check that finds it is also the one that
+         * freshens the elements for it, being within
+         * [PassPlanner.FRESHEN_BEFORE_MILLIS] of its rise, and the one that
+         * asks for the alert's wake through [Delivery].
+         *
+         * The bookmark is an inexact alarm, and one may land as late as twice
+         * the interval asked for ([Delivery.SLACK_DIVISOR]). So it asks for
+         * half of what there is before that alert: (180 - 60) / 2 = 60
+         * minutes after this check, which is 180 - 60 = 120 minutes before
+         * the window's end. At the latest, 120 minutes after this check, it
+         * lands on the alert itself, and a pass rising any later is later
+         * still. Below the eighty minutes where the alarm's window stops
+         * growing (see [Delivery]) the system's own slack is three quarters
+         * of the hour, so in practice it lands by 105.
+         *
+         * In Doze that is a near sweep of eleven seconds or so every hour or
+         * two, where it was fourteen seconds of sweep that finished nothing
+         * every fifteen to thirty minutes.
+         */
+        val SEAM_MARGIN_MILLIS: Long =
+            NEAR_HORIZON_MILLIS - (NEAR_HORIZON_MILLIS - LONGEST_LEAD_MILLIS) / Delivery.SLACK_DIVISOR
     }
 
     suspend fun poll(): PassPollResult {
@@ -174,6 +215,19 @@ class PassPoller(
             held = held,
             deadline = at + SCAN_BUDGET_MILLIS,
         )
+
+        // The near hours swept to the end with nothing in them worth choosing,
+        // and no time for the rest: that is an answer for the near hours, and
+        // the next check is asked for in time to sweep the ones after them.
+        // See SEAM_MARGIN_MILLIS.
+        val nearEnd = scan.nothingChosenBefore
+        if (!scan.complete && nearEnd != null) {
+            val back = nearEnd - SEAM_MARGIN_MILLIS
+            state.update { current ->
+                current.copy(nextPassCheckAt = back, passCheckFingerprint = inputs)
+            }
+            return PassPollResult(PassPlanner.Decision.Resting, back)
+        }
 
         // A sweep that ran out of time says nothing, rather than saying what it
         // managed to see. Half a catalogue is not a quiet sky: announcing from
@@ -271,8 +325,23 @@ class PassPoller(
      * not known yet, which is a different thing from knowing there is nothing -
      * and the caller has to keep them apart, because one of them is a reason to
      * sleep for six hours.
+     *
+     * @param nothingChosenBefore set on an incomplete scan whose near hours
+     *   were swept to the end and held nothing the planner would choose: the
+     *   end of those hours, before which nothing will be announced. Null on
+     *   every other scan.
+     * @param tookMillis on a complete scan, how long the sweep took, by the
+     *   clock readings it took anyway: what the next sweep of the same kind
+     *   can be expected to cost.
+     * @param endedAt on a complete scan, the last of those readings.
      */
-    private data class Scan(val passes: List<SatellitePass>, val complete: Boolean)
+    private data class Scan(
+        val passes: List<SatellitePass>,
+        val complete: Boolean,
+        val nothingChosenBefore: Long? = null,
+        val tookMillis: Long = 0L,
+        val endedAt: Long = 0L,
+    )
 
     private suspend fun predictions(
         at: Long,
@@ -336,6 +405,17 @@ class PassPoller(
      * DORMANT_INTERVAL_MILLIS is six hours against a twelve hour horizon, and
      * that margin is what makes the whole scheme safe: the app only commits to
      * a long sleep having seen the full horizon, never the near window alone.
+     *
+     * The far window is three times the near one at the same step, so it
+     * costs about three times what the near sweep just took, and it is not
+     * started when that would not fit before [deadline]: on a phone in Doze
+     * the near hours take about eleven seconds of the fourteen and the far
+     * ones would take thirty-four, so starting them only spent the rest of
+     * the budget on a sweep that could not finish. Skipped, or started and
+     * cut off all the same, the scan is incomplete but carries the end of the
+     * near window, before which it knows nothing will be chosen - an answer
+     * the check turns into an early bookmark rather than throwing away. On a
+     * woken phone the whole horizon fits and is swept as it always was.
      */
     private fun staged(
         document: SatellitesDocument,
@@ -360,10 +440,19 @@ class PassPoller(
         )
         if (choosable != null) return near
 
+        val nearOnly = Scan(near.passes, complete = false, nothingChosenBefore = nearEnd)
+        if (near.endedAt + FAR_TO_NEAR * near.tookMillis > deadline) return nearOnly
+
         val far = predict(
             document, latitude, longitude, nearEnd, at + PassPlanner.HORIZON_MILLIS, bar, deadline,
         )
-        return Scan(near.passes + far.passes, far.complete)
+        if (!far.complete) return nearOnly
+        return Scan(
+            near.passes + far.passes,
+            complete = true,
+            tookMillis = near.tookMillis + far.tookMillis,
+            endedAt = far.endedAt,
+        )
     }
 
     /**
@@ -390,17 +479,24 @@ class PassPoller(
         // Checked between objects rather than inside the sweep of one, which
         // keeps PassFinder free of a clock it has no business knowing about.
         // One object is a fraction of a second even throttled, so the grain is
-        // fine enough to stop well short of the sixty a broadcast gets.
+        // fine enough to stop well short of the sixty a broadcast gets. The
+        // same readings time the sweep, first to last.
+        var first: Long? = null
         for (satellite in document.satellites) {
-            if (now() >= deadline) return Scan(found, complete = false)
+            val reading = now()
+            if (first == null) first = reading
+            if (reading >= deadline) return Scan(found, complete = false)
             if (satellite.catalogue in ends) continue
             found += PassFinder.passes(satellite, latitude, longitude, from, until, bar)
         }
 
-        if (now() >= deadline) return Scan(found, complete = false)
+        val last = now()
+        if (last >= deadline) return Scan(found, complete = false)
         return Scan(
             found + TrainFinder.passes(document, latitude, longitude, from, until, bar),
             complete = true,
+            tookMillis = last - (first ?: last),
+            endedAt = last,
         )
     }
 
