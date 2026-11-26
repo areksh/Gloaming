@@ -58,9 +58,20 @@ class ManifestRepository(
         val attempt = runCatching { fetchAndVerify() }
         val fetched = attempt.getOrNull()
 
-        if (fetched != null && !isRollback(fetched.manifest, cached) && !isAhead(fetched.manifest)) {
-            store.write(fetched.cached)
-            return fetched.manifest
+        if (fetched != null && !isRollback(fetched.manifest, cached)) {
+            if (!isAhead(fetched.manifest)) {
+                store.write(fetched.cached)
+                return fetched.manifest
+            }
+            // Stamped more than a day ahead of this phone's clock. Either the
+            // stamp is wrong, and keeping it would make every later manifest a
+            // rollback for good; or the clock is, which a phone with no network
+            // time or a battery that died can be by years. Not kept, either
+            // way. But its signature is good, so with nothing held it is used:
+            // refusing it would leave a new install on a slow clock with no
+            // manifest, and so with no data at all. With a copy held, that
+            // copy goes on being used, as the comparison it protects intends.
+            if (cached == null) return fetched.manifest
         }
         return cached ?: cachedOrThrow(attempt.exceptionOrNull())
     }

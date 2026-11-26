@@ -469,6 +469,27 @@ class ManifestRepositoryTest {
         assertArrayEquals(current, store.stored!!.body)
     }
 
+    /**
+     * The refusal above protects the copy held. With no copy held there is
+     * nothing to protect, and refusing would leave a phone whose clock is days
+     * slow - no network time, a battery that died - with no manifest and so no
+     * data at all, on a fresh install, for a manifest whose signature is good.
+     * It is used and not kept: a stamp that may be wrong never becomes the one
+     * every later manifest has to beat.
+     */
+    @Test
+    fun `with nothing held, a manifest ahead of the device clock is used and not kept`() = runTest {
+        val signer = Signer()
+        val ahead = manifestBody(now / 1000 + 5 * 24 * 3600, "https://sky.arek.sh/v1/status.json")
+        val store = FakeStore(null)
+
+        val manifest = ManifestRepository(serving(signer, ahead), store, signer.publicKey, manifestUrl, now = { now })
+            .refresh()
+
+        assertEquals("https://sky.arek.sh/v1/status.json", manifest.endpoints["status"])
+        assertNull(store.stored)
+    }
+
     @Test
     fun `accepts a manifest a little ahead of a slow device clock`() = runTest {
         val signer = Signer()
