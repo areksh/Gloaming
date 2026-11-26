@@ -6,7 +6,6 @@ import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.comets.Comets
 import sh.arek.gloaming.data.AlertStateStore
 import sh.arek.gloaming.data.CometRepository
-import sh.arek.gloaming.data.CloudCover
 import sh.arek.gloaming.data.ManifestRepository
 import sh.arek.gloaming.data.SettingsStore
 import sh.arek.gloaming.data.UserSettings
@@ -146,19 +145,6 @@ class EventPoller(
             .getOrElse { comets.cached() }
         val byComet = Comets.byComet(published, latitude, longitude, user, at)
 
-        // The forecast now, before the calendar is built rather than once
-        // something is known to be due tonight. A year of calendar is twelve
-        // seconds of arithmetic that no budget can interrupt, against the
-        // fifteen this check is given; when it runs past them, everything
-        // after it happens in a cancelled coroutine, where a fetch fails at
-        // once. Fetched afterwards, the reading could not be had on exactly
-        // those nights; "no forecast" announces, so the cloud gate was skipped
-        // whenever the phone was slow. The reading is cached for an hour, so
-        // asking on every check that gets this far is still at most one
-        // request an hour. Nothing from here to the end of the check suspends,
-        // so a build that overruns its budget still ends in a decision.
-        val cloud = cloudCover(user, latitude, longitude)
-
         // Tonight's noctilucent prompt is merged in here rather than coming
         // from the calendar, because it is a condition rather than a dated
         // occasion: it holds most clear nights for three months, and ninety
@@ -178,6 +164,19 @@ class EventPoller(
                 followed = byComet.filterKeys { it in held.announcedComets }.values,
             ),
         )
+        val pending = EventPlanner.due(events, at, user, known)
+
+        // The forecast is only worth a request when something is about to be
+        // announced for tonight, which is the same reason the other two
+        // pollers leave it until last. A heads-up two days out is not
+        // cloud-gated at all, so it never costs one. Under a clock of its own,
+        // inside the time the build's deadline leaves for it: see
+        // GateForecast.
+        val cloud = if (pending?.second == EventPlanner.Phase.Tonight) {
+            GateForecast.cloudCover(manifests, weather, user, latitude, longitude)
+        } else {
+            null
+        }
 
         val decision = EventPlanner.decide(
             events = events,
@@ -268,19 +267,6 @@ class EventPoller(
         }
     }
 
-    private suspend fun cloudCover(
-        user: UserSettings,
-        latitude: Double,
-        longitude: Double,
-    ): CloudCover? {
-        if (!user.cloudGateEnabled) return null
-        val endpoint = runCatchingUnlessCancelled {
-            manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
-        }.getOrNull() ?: return null
-        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
-            .getOrNull()
-    }
-
     private fun dormant(at: Long) = EventPollResult(
         decision = EventPlanner.Decision.Nothing,
         nextWakeAtMillis = at + EventPlanner.DORMANT_INTERVAL_MILLIS,
@@ -303,19 +289,25 @@ class EventPoller(
         }
 
         /**
-         * What one calendar build may spend before it gives up its turn.
+         * What one calendar build may spend before it gives up its turn,
+         * counted from the start of the check.
          *
          * The poll lives inside a broadcast Android kills at sixty seconds, and
          * a year of calendar measures 11.6 on a woken Pixel 8a and 12.5 in
-         * Doze. That fits, and fitting by three seconds is not the same as
-         * being bounded - which is what the satellite sweep proved when a
-         * throttled phone pushed it past the limit and the kill took the
-         * reschedule, the bookmark and the next poll's chance with it.
+         * Doze. Fitting is not the same as being bounded - which is what the
+         * satellite sweep proved when a throttled phone pushed it past the
+         * limit and the kill took the reschedule, the bookmark and the next
+         * poll's chance with it.
+         *
+         * Fourteen seconds: the calendar stage's seventeen in `Refresh`, less
+         * the three the forecast is allowed after it
+         * ([GateForecast.ALLOWANCE_MILLIS]), so that a build which uses all of
+         * its time still leaves the forecast inside the stage.
          *
          * SkyCalendar.Interrupted comes back through the poller's own catch as
          * a failure, which now retries in fifteen minutes rather than sleeping
          * the dormant half day.
          */
-        const val BUILD_BUDGET_MILLIS = 20_000L
+        const val BUILD_BUDGET_MILLIS = 14_000L
     }
 }

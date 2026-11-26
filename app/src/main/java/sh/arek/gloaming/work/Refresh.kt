@@ -130,15 +130,31 @@ object Refresh {
      *
      * The astronomy is a tight loop with no suspension point at all, so a stage
      * that is computing cannot be interrupted and simply runs to the end of its
-     * work. That is why the pollers fetch their forecast *before* they compute:
-     * anything fetched after an overrun is fetched in a cancelled coroutine,
-     * which is to say not at all.
+     * work. That is why the pass sweep and the calendar build carry deadlines
+     * of their own, and stop [sh.arek.gloaming.domain.GateForecast.ALLOWANCE_MILLIS]
+     * - three seconds - short of their stage's share: the cloud forecast is
+     * asked for after them, only when they have found something to announce,
+     * and it gets those three seconds inside the stage, by a clock of its own.
+     * So the pass stage is the sweep's ten seconds and the forecast's three,
+     * and the calendar stage the build's fourteen and the forecast's three.
      *
      * Measured on a Pixel 8a, one complete poll: the pass check took 7.45s
      * against its twelve, and the calendar check took 11.64s against an earlier
      * budget of eight - over it, uncancelled, and completing anyway. The eight
      * was a guess, and an unenforceable guess reads in the source as a
-     * guarantee. Fifteen is what the work actually costs.
+     * guarantee. The build is given fourteen, and the forecast three more.
+     *
+     * The aurora stage gave up three seconds to make room for that, eighteen
+     * to fifteen. It is a fetch, and its share does not cut a fetch under way
+     * short; what it bounds is the start of the next one.
+     *
+     * Together: fifteen, thirteen and seventeen are the forty-five of
+     * [POLL_BUDGET_MILLIS], and with the six seconds of process start that is
+     * fifty-one against the broadcast's sixty. The forecast cannot add to it:
+     * its wait is the allowance, inside the stage. A check whose arithmetic
+     * overran its stage anyway still waits out the allowance before it
+     * decides, so that is the most a stage can run past its share on the
+     * forecast's account.
      *
      * So the compute is bounded by the work rather than by these, at around
      * twenty seconds for both checks together. What keeps that from becoming
@@ -146,9 +162,9 @@ object Refresh {
      * wake in PollAlarm, which makes a killed poll cost one cycle instead of
      * looping.
      */
-    const val AURORA_MILLIS: Long = 18_000L
-    const val PASSES_MILLIS: Long = 12_000L
-    const val EVENTS_MILLIS: Long = 15_000L
+    const val AURORA_MILLIS: Long = 15_000L
+    const val PASSES_MILLIS: Long = 13_000L
+    const val EVENTS_MILLIS: Long = 17_000L
 
     /**
      * What a stage actually gets: its share, or whatever is left of the budget,
@@ -164,7 +180,7 @@ object Refresh {
     /**
      * The stage budgets apply to the button as much as to the alarm, and that
      * is a deliberate small loss: pressing "check now" on a slow network now
-     * gives the aurora fetch twenty seconds where it used to give forty-five.
+     * gives the aurora fetch fifteen seconds where it used to give forty-five.
      * One set of numbers for both callers is what stops them drifting - the
      * same reason `everything` exists at all - and the constrained caller is
      * the one that has to set the bar.

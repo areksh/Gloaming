@@ -3,6 +3,9 @@ package sh.arek.gloaming.work
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import sh.arek.gloaming.domain.EventPoller
+import sh.arek.gloaming.domain.GateForecast
+import sh.arek.gloaming.domain.PassPoller
 
 /**
  * The poll runs inside a broadcast, and a broadcast that overruns is killed.
@@ -70,6 +73,38 @@ class RefreshBudgetTest {
         assertTrue(
             "events ${Refresh.EVENTS_MILLIS}ms against 11.64s measured",
             Refresh.EVENTS_MILLIS >= 11_640L,
+        )
+    }
+
+    /**
+     * The pass sweep and the calendar build are arithmetic no budget can cut
+     * short, and the cloud forecast is asked for after them. Each stops short
+     * of its stage's share by the forecast's allowance, so that one which uses
+     * all of its time still leaves the forecast its turn inside the stage -
+     * rather than the forecast's time coming out of the arithmetic's, which on
+     * a slow Open-Meteo left neither finishing.
+     */
+    @Test
+    fun `the sweep and the build leave the forecast its allowance inside their stages`() {
+        val forecast = GateForecast.ALLOWANCE_MILLIS
+        assertTrue(
+            "sweep ${PassPoller.SCAN_BUDGET_MILLIS}ms + forecast ${forecast}ms " +
+                "against a ${Refresh.PASSES_MILLIS}ms stage",
+            PassPoller.SCAN_BUDGET_MILLIS + forecast <= Refresh.PASSES_MILLIS,
+        )
+        assertTrue(
+            "build ${EventPoller.BUILD_BUDGET_MILLIS}ms + forecast ${forecast}ms " +
+                "against a ${Refresh.EVENTS_MILLIS}ms stage",
+            EventPoller.BUILD_BUDGET_MILLIS + forecast <= Refresh.EVENTS_MILLIS,
+        )
+    }
+
+    /** And the build is still given what a year of calendar measures. */
+    @Test
+    fun `the build budget covers the measured cost of a calendar`() {
+        assertTrue(
+            "build ${EventPoller.BUILD_BUDGET_MILLIS}ms against 12.5s measured in Doze",
+            EventPoller.BUILD_BUDGET_MILLIS >= 12_500L,
         )
     }
 

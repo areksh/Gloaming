@@ -53,6 +53,26 @@ class CheckBudget {
 }
 
 /**
+ * A forecast that takes [takesMillis] to arrive, in virtual time, as Open-Meteo
+ * does on a bad night. [asked] counts the fetches started.
+ */
+class SlowSky(private val takesMillis: Long, private val cover: CloudCover) : WeatherSource {
+
+    var asked = 0
+        private set
+
+    override suspend fun cloudCover(baseUrl: String, latitude: Double, longitude: Double): CloudCover {
+        asked++
+        kotlinx.coroutines.delay(takesMillis)
+        return cover
+    }
+
+    override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = null
+
+    override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
+}
+
+/**
  * A forecast that is fetched, as the real one is: by a suspending call, which
  * a cancelled coroutine cannot make. [asked] counts the fetches that ran.
  */

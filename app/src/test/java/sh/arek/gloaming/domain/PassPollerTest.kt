@@ -480,9 +480,17 @@ class PassPollerTest {
         weather: WeatherSource,
         now: Long,
         duringSweep: () -> Unit = {},
+    ) = gatedPoller(state, notifier, weather, { now }, duringSweep)
+
+    private fun gatedPoller(
+        state: State,
+        notifier: Notifier,
+        weather: WeatherSource,
+        clock: () -> Long,
+        duringSweep: () -> Unit = {},
     ) = PassPoller(
         manifests = SignedManifest.repository(),
-        satellites = SatelliteRepository(Offline, Cache(document, 600_000L)) { now },
+        satellites = SatelliteRepository(Offline, Cache(document, 600_000L), clock),
         weather = weather,
         settings = Settings(
             UserSettings(
@@ -494,20 +502,69 @@ class PassPollerTest {
         ),
         state = state,
         notifier = notifier,
-        now = { now },
+        now = clock,
         darkness = DarknessAt { _, _, _ -> duringSweep(); true },
         localMinuteOfDay = { 2 * 60 },
     )
 
     /**
+     * Open-Meteo slow or hanging is a night like any other, and it used to cost
+     * every pass alert. The forecast was fetched before the sweep, so the
+     * eighteen seconds it took came out of the sweep's own allowance, the
+     * sweep gave up, and the check said "ran out of time" - on every wake
+     * until the forecast came back.
+     *
+     * Asked for after the sweep, and given only its own few seconds, a slow
+     * forecast is an unknown one, and unknown announces.
+     */
+    @Test
+    fun `a forecast that takes eighteen seconds does not cost the alert the sweep earned`() = runTest {
+        val from = 1637712000000L
+        val start = firstVisiblePass(from).peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val weather = SlowSky(takesMillis = 18_000L, cover = overcast)
+
+        val result = gatedPoller(
+            State(), notifier, weather, clock = { start + testScheduler.currentTime },
+        ).poll()
+
+        assertTrue(
+            "${result.decision}: ${result.failure}",
+            result.decision is PassPlanner.Decision.Announce,
+        )
+        assertEquals(1, notifier.announced.size)
+    }
+
+    /**
+     * The forecast is a request to a third party carrying the position, and it
+     * is only worth making when a pass is close enough to speak about. Asked
+     * on every check, it was eight to fourteen requests a day instead of one
+     * to three, in daylight too.
+     */
+    @Test
+    fun `asks for no forecast when no pass is close enough to speak about`() = runTest {
+        val from = 1637712000000L
+        val now = firstVisiblePass(from).peaksAt - 3 * 60 * 60_000L
+        val notifier = Notifier()
+        val weather = FetchedSky(overcast)
+
+        gatedPoller(State(), notifier, weather, now).poll()
+
+        assertTrue(notifier.announced.isEmpty())
+        assertEquals("forecasts asked for", 0, weather.asked)
+    }
+
+    /**
      * The check runs under a budget, and the sweep is arithmetic the budget
      * cannot interrupt. On a slow phone it runs past it, and everything after
      * the sweep then happens in a cancelled coroutine, where a fetch fails at
-     * once. The forecast used to be fetched after the sweep, so on exactly
-     * those nights it could not be had, "no forecast" means announce, and the
-     * cloud gate was skipped without a word.
+     * once. Fetched there, the forecast could not be had on exactly those
+     * nights, "no forecast" means announce, and the cloud gate was skipped
+     * without a word.
      *
-     * Fetched first, the reading is in hand before the budget can run out.
+     * The sweep stops short of the budget to leave the forecast its time, and
+     * when it overruns all the same the forecast is still waited for, for that
+     * time and no longer, so the gate holds.
      */
     @Test
     fun `a sweep that outlasts the budget still has the cloud to judge by`() {

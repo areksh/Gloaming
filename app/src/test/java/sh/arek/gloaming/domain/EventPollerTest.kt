@@ -305,16 +305,77 @@ class EventPollerTest {
     )
 
     /**
-     * The check runs under a fifteen second budget and a year of calendar
-     * takes twelve of them to build, with nothing in it the budget can
-     * interrupt. When the build runs past it, everything after happens in a
-     * cancelled coroutine, where a fetch fails at once. The forecast used to
-     * be fetched after the build, so on a slow night it could not be had, "no
-     * forecast" means announce, and the cloud gate was skipped without a word.
+     * Open-Meteo slow or hanging used to cost every calendar notice. The
+     * forecast was fetched before the build, so the eighteen seconds it took
+     * came out of the build's allowance, and a year of calendar - twelve
+     * seconds of arithmetic on a woken Pixel 8a - could no longer finish in
+     * what was left. The build stopped itself and the check failed, on every
+     * wake until the forecast came back.
      *
-     * Fetched first, the reading is in hand before the budget can run out -
-     * and the notice still goes out or is held on that wake, rather than the
-     * whole check being thrown away each time the phone is slow.
+     * Here the build costs its twelve seconds on a clock it shares with the
+     * forecast's, and stops itself as the real one does when told to.
+     */
+    @Test
+    fun `a forecast that takes eighteen seconds does not cost the notice the build earned`() = runTest {
+        val notifier = Notifier()
+        val weather = SlowSky(takesMillis = 18_000L, cover = CloudCover(total = 100, low = 100, mid = 0, high = 0))
+        val start = at("2027-08-02T07:41:11Z")
+        var computing = 0L
+        val poller = EventPoller(
+            calendar = { _, _, _, shouldStop ->
+                computing += 12_000L
+                if (shouldStop()) throw IllegalStateException("the build ran out of time")
+                listOf(eclipse)
+            },
+            comets = CometRepository(Offline, EmptyComets),
+            manifests = SignedManifest.repository(),
+            weather = weather,
+            settings = Settings(located.copy(cloudGateEnabled = true, cloudTolerance = 50)),
+            state = State(),
+            notifier = notifier,
+            now = { start + testScheduler.currentTime + computing },
+            localMinuteOfDay = { 12 * 60 },
+        )
+
+        val result = poller.poll()
+
+        assertTrue(
+            "${result.decision}: ${result.failure}",
+            result.decision is EventPlanner.Decision.Announce,
+        )
+        assertEquals(1, notifier.told.size)
+    }
+
+    /**
+     * And nothing due tonight asks for no forecast at all: it is a request to
+     * a third party carrying the position, worth making only for a notice it
+     * could hold back.
+     */
+    @Test
+    fun `asks for no forecast when nothing is due tonight`() = runTest {
+        val notifier = Notifier()
+        val weather = FetchedSky(CloudCover(total = 100, low = 100, mid = 0, high = 0))
+
+        // Midwinter, months before the eclipse, and too dark for noctilucent cloud.
+        gatedPoller(State(), notifier, weather, at("2027-01-15T12:00:00Z")).poll()
+
+        assertTrue(notifier.told.toString(), notifier.told.isEmpty())
+        assertEquals("forecasts asked for", 0, weather.asked)
+    }
+
+    /**
+     * The check runs under a budget and a year of calendar takes twelve
+     * seconds to build, with nothing in it the budget can interrupt. When the
+     * build runs past it, everything after happens in a cancelled coroutine,
+     * where a fetch fails at once. Fetched there, the forecast could not be
+     * had on a slow night, "no forecast" means announce, and the cloud gate
+     * was skipped without a word.
+     *
+     * The build stops short of the budget to leave the forecast its time, and
+     * when it overruns all the same the forecast is still waited for, for that
+     * time and no longer - so the notice still goes out or is held on that
+     * wake, rather than the whole check being thrown away each time the phone
+     * is slow.
      */
     @Test
     fun `a build that outlasts the budget still has the cloud to judge by`() {

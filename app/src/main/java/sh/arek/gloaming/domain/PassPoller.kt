@@ -5,7 +5,6 @@ import kotlinx.coroutines.isActive
 import sh.arek.gloaming.astronomy.Twilight
 import sh.arek.gloaming.data.AlertState
 import sh.arek.gloaming.data.AlertStateStore
-import sh.arek.gloaming.data.CloudCover
 import sh.arek.gloaming.data.ManifestRepository
 import sh.arek.gloaming.data.SatelliteRepository
 import sh.arek.gloaming.data.SettingsStore
@@ -82,7 +81,7 @@ class PassPoller(
     private val bookmarkSalt: () -> String = { "" },
 ) {
 
-    private companion object {
+    companion object {
         /**
          * How far ahead the first sweep looks.
          *
@@ -90,10 +89,11 @@ class PassPoller(
          * pass is close enough to be worth spending a fetch on", because it is
          * the same judgement: near enough to act on.
          */
-        val NEAR_HORIZON_MILLIS = PassPlanner.FRESHEN_BEFORE_MILLIS
+        private val NEAR_HORIZON_MILLIS = PassPlanner.FRESHEN_BEFORE_MILLIS
 
         /**
-         * What the sweep may spend before it gives up its turn.
+         * What the sweep may spend before it gives up its turn, counted from
+         * the start of the check.
          *
          * The poll runs in a broadcast Android kills at sixty seconds, and the
          * kill takes the reschedule with it - no bookmark written, no alarm
@@ -103,8 +103,15 @@ class PassPoller(
          * A timeout around the call cannot help: the sweep is a tight loop with
          * no suspension point for cancellation to land on, which is why the one
          * in `Refresh` never fired. This is the bound that actually holds.
+         *
+         * Ten seconds: the pass stage's thirteen in `Refresh`, less the three
+         * the forecast is allowed after it ([GateForecast.ALLOWANCE_MILLIS]),
+         * so that a sweep which uses all of its time still leaves the forecast
+         * inside the stage. A whole horizon measured 7.4 seconds on a woken
+         * Pixel 8a, and the near three hours, which is the sweep that finds a
+         * pass about to be announced, a quarter of that.
          */
-        const val SCAN_BUDGET_MILLIS = 18_000L
+        const val SCAN_BUDGET_MILLIS = 10_000L
 
         /**
          * How soon to come back when this wake learned nothing.
@@ -116,7 +123,7 @@ class PassPoller(
          * sky that really is empty - so one transient fault at dusk took six
          * hours of passes with it, silently.
          */
-        const val RETRY_AFTER_NO_ANSWER_MILLIS = 15 * 60_000L
+        private const val RETRY_AFTER_NO_ANSWER_MILLIS = 15 * 60_000L
     }
 
     suspend fun poll(): PassPollResult {
@@ -150,17 +157,6 @@ class PassPoller(
             return PassPollResult(PassPlanner.Decision.Resting, due)
         }
 
-        // The forecast first, before the sweep rather than once a pass is known
-        // to be close enough to need it. The sweep is seconds of arithmetic
-        // that no budget can interrupt, and when it outlasts the one this
-        // check runs under, everything after it happens in a cancelled
-        // coroutine, where a fetch fails at once. Fetched afterwards, the
-        // reading could not be had on exactly those nights; "no forecast"
-        // announces, so the cloud gate was skipped whenever the phone was
-        // slow. The reading is cached for an hour, so asking on every check
-        // that gets this far is still at most one request an hour.
-        val cloud = cloudCover(user, latitude, longitude)
-
         val isDarkAt = { instant: Long -> darkness.isDark(latitude, longitude, instant) }
         val scan = predictions(
             at = at,
@@ -187,6 +183,18 @@ class PassPoller(
         }
 
         val upcoming = PassPlanner.visible(passes = scan.passes, isDarkAt = isDarkAt)
+
+        val next = PassPlanner.chooseNext(upcoming, at, user, held)
+        // The forecast is only worth a request once a pass is close enough to
+        // speak about, which is the same reason the aurora poll leaves it
+        // until last. Under a clock of its own, inside the time the sweep's
+        // deadline leaves for it: see GateForecast.
+        val closeEnough = next != null && at >= next.peaksAt - user.passAlertLeadMillis
+        val cloud = if (closeEnough) {
+            GateForecast.cloudCover(manifests, weather, user, latitude, longitude)
+        } else {
+            null
+        }
 
         val decision = PassPlanner.decide(
             passes = upcoming,
@@ -388,19 +396,6 @@ class PassPoller(
             found + TrainFinder.passes(document, latitude, longitude, from, until, bar),
             complete = true,
         )
-    }
-
-    private suspend fun cloudCover(
-        user: UserSettings,
-        latitude: Double,
-        longitude: Double,
-    ): CloudCover? {
-        if (!user.cloudGateEnabled) return null
-        val endpoint = runCatchingUnlessCancelled {
-            manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
-        }.getOrNull() ?: return null
-        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
-            .getOrNull()
     }
 
     private fun dormant(at: Long) = PassPollResult(
