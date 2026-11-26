@@ -452,6 +452,9 @@ private fun GloamingApp(
      * Either grant can be withdrawn in Android's settings while the app is
      * closed, and only the background receiver ever noticed. The note, when
      * there is one, is for a change the Location page has no other line for.
+     *
+     * The background refresh alarm is put back here too if it has gone, since
+     * this already runs at first composition and on every return.
      */
     fun reconcileGrants() {
         val grants = Graph.locationGrants(context)
@@ -465,6 +468,16 @@ private fun GloamingApp(
             saveSettings(settings)
         }
         reconciled.note?.let { locationNote = it }
+        // And the refresh alarm, which a force stop takes and nothing else
+        // puts back. Only when it has gone: see LocationRefresh.armOnOpen.
+        if (LocationRefresh.armOnOpen(
+                settings,
+                LocationAlarm.isPending(context),
+                System.currentTimeMillis(),
+            )
+        ) {
+            LocationAlarm.arm(context, settings)
+        }
     }
 
     var shownAt by remember { mutableStateOf(System.currentTimeMillis()) }

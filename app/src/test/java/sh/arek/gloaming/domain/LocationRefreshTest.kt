@@ -111,6 +111,52 @@ class LocationRefreshTest {
         assertNull(LocationRefresh.nextAt(due.copy(locationMode = LocationMode.Manual), now))
     }
 
+    // --- keeping the alarm alive ---
+
+    /**
+     * The receiver arms this before it does any work, and replaces it with the
+     * real one when it finishes. A wake only fires for a position that is due,
+     * and for a due position the rule already answers a quarter of an hour: so
+     * a refresh that dies part way - the process killed, the broadcast timed
+     * out - is tried again then, where it used to leave no alarm at all and
+     * the screen saying "every six hours" until the next reboot.
+     */
+    @Test
+    fun `the alarm armed before a refresh runs is a quarter of an hour out`() {
+        assertNull("this position is not due, so the test is about nothing", skip(due))
+
+        assertEquals(now + 15 * 60_000L, LocationRefresh.nextAt(due, now))
+    }
+
+    /**
+     * Opening the app puts the alarm back when it has gone: a force stop takes
+     * it, and nothing armed it again short of a reboot, an update or a change
+     * of cadence.
+     */
+    @Test
+    fun `opening the app arms the refresh when the cadence wants one and none is pending`() {
+        assertEquals(true, LocationRefresh.armOnOpen(due, pending = false, now = now))
+    }
+
+    /**
+     * And leaves one that is there. Arming replaces the pending alarm, and for
+     * an overdue position asks for a quarter of an hour from now - so arming on
+     * every open would let somebody opening the app keep pushing it off.
+     */
+    @Test
+    fun `opening the app leaves a pending refresh alone`() {
+        assertEquals(false, LocationRefresh.armOnOpen(due, pending = true, now = now))
+    }
+
+    @Test
+    fun `opening the app arms nothing for a cadence the background does not answer`() {
+        val onOpen = due.copy(locationCadence = LocationCadence.OnOpen)
+        val typed = due.copy(locationMode = LocationMode.Manual)
+
+        assertEquals(false, LocationRefresh.armOnOpen(onOpen, pending = false, now = now))
+        assertEquals(false, LocationRefresh.armOnOpen(typed, pending = false, now = now))
+    }
+
     // --- a save from a screen that has not seen the latest fix ---
 
     /** What the screen held when it last read the settings: a fix from yesterday. */

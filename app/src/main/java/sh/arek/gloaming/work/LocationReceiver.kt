@@ -44,6 +44,17 @@ class LocationReceiver : BroadcastReceiver() {
         // phone is locked. Nothing is re-armed either - see the class comment.
         if (!UserManagerCompat.isUserUnlocked(application)) return
 
+        // The next alarm is armed before anything else and replaced when the
+        // refresh completes, as PollReceiver does and for its reason: the
+        // alarm that delivered this is spent, and a process death or a stall
+        // between here and the `finally` below would otherwise end the
+        // refreshes until a reboot, an update or a change of cadence, with the
+        // screen still saying "every six hours". By the ordinary rule, which
+        // for the due position that brought this wake is a quarter of an hour
+        // - and for settings that want no refresh, no alarm at all.
+        runCatching { LocationAlarm.arm(application, Graph.settings(application).read()) }
+            .onFailure { Log.w(TAG, "could not arm the provisional location refresh", it) }
+
         val pending = goAsync()
 
         // An optimisation, as in PollReceiver: without it the fix may be lost

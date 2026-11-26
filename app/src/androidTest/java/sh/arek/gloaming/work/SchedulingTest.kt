@@ -197,6 +197,9 @@ class SchedulingTest {
                 "no location alarm for every six hours",
                 hasRegisteredAlarm(LOCATION_RECEIVER),
             )
+            // What the app asks on being opened, which has to agree: it arms
+            // the refresh only when this says none is pending.
+            assertTrue("did not see the alarm it had just armed", LocationAlarm.isPending(context))
 
             val typed = every6.copy(locationMode = LocationMode.Manual)
             BootAware.saveSettings(context, typed)
@@ -205,6 +208,10 @@ class SchedulingTest {
             assertFalse(
                 "a location alarm outlived typing the position in",
                 hasRegisteredAlarm(LOCATION_RECEIVER),
+            )
+            assertFalse(
+                "reported a refresh pending after cancelling it",
+                LocationAlarm.isPending(context),
             )
         } finally {
             BootAware.saveSettings(context, saved)

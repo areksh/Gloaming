@@ -83,6 +83,24 @@ object LocationRefresh {
     }
 
     /**
+     * Whether opening the app should arm the refresh alarm.
+     *
+     * Only to put back one that has gone. A force stop takes the alarm with it,
+     * and so does the process dying part way through a refresh on a phone that
+     * had not yet armed the next; nothing else put it back short of a reboot,
+     * an update or a change of cadence, while the screen went on saying "every
+     * six hours". So: when the settings ask for a background refresh at all,
+     * which is [nextAt]'s question, and no alarm is [pending].
+     *
+     * A pending one is left alone, for the reason a save leaves it alone:
+     * arming replaces it, and for an overdue position asks for a quarter of an
+     * hour from now, so arming on every open would let somebody who opens the
+     * app often keep pushing the refresh off.
+     */
+    fun armOnOpen(settings: UserSettings, pending: Boolean, now: Long): Boolean =
+        !pending && nextAt(settings, now) != null
+
+    /**
      * What a save from the screen should write, given what is stored now.
      *
      * The screen holds the copy it read when it was last brought forward, and

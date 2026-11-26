@@ -50,9 +50,28 @@ object LocationAlarm {
         )
     }
 
+    /**
+     * Takes the alarm down, and the PendingIntent with it, so that [isPending]
+     * does not go on answering yes for an alarm that is no longer there. See
+     * `PollAlarm.cancel`, which does the same for the same reason.
+     */
     fun cancel(context: Context) {
-        alarmManager(context)?.cancel(pendingIntent(context))
+        val pending = pendingIntent(context)
+        alarmManager(context)?.cancel(pending)
+        pending.cancel()
     }
+
+    /**
+     * Whether a refresh alarm is armed now, asked of the system: a force stop
+     * removes the alarm and this with it, which is the case opening the app
+     * has to notice. See `LocationRefresh.armOnOpen`.
+     */
+    fun isPending(context: Context): Boolean = PendingIntent.getBroadcast(
+        context.applicationContext,
+        REQUEST_CODE,
+        Intent(context.applicationContext, LocationReceiver::class.java),
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+    ) != null
 
     private fun alarmManager(context: Context): AlarmManager? =
         context.getSystemService(AlarmManager::class.java)
