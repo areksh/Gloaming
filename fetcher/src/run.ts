@@ -130,20 +130,50 @@ interface Trains {
  * Read from the bucket, never from CelesTrak, so carrying them forward sends
  * nothing further to a host that has just refused a request. A document from
  * before `trains_read` existed counts as read when it was published, which is
- * when it was. One that is missing or cannot be read means no trains: a train
- * is an addition, and losing it must not cost the elements underneath.
+ * when it was. With no document at all there are no trains and the list has
+ * never been read.
+ *
+ * Neither of those is the same as not being able to tell, and "cannot tell"
+ * must never be taken for "never read": the stamp is what decides whether the
+ * list may be asked for again, and asking for it blind is what CelesTrak
+ * refuses, which stops everything for two days.
+ *
+ * - **The bucket could not be asked** (the read failed or timed out): this
+ *   throws. The document is probably fine and holds trains this run cannot
+ *   see, so the run asks CelesTrak for nothing and publishes nothing over it,
+ *   and the next one tries again.
+ * - **The document is there and is not one** (damaged): there is nothing to
+ *   carry and nothing to protect, so the run goes on and replaces it - but
+ *   with the list counted as read just now. It is then asked for only once
+ *   the directory shows a change after this moment, never on a guess.
  */
 async function carriedTrains(store: ObjectStore, now: Date): Promise<Trains> {
   const none: Trains = { trains: [], members: [], read: null };
 
+  let stored: string | null;
+  try {
+    stored = await store.get(SATS_KEY);
+  } catch (error) {
+    throw new Error(
+      `the published ${SATS_KEY} could not be read, so nothing was asked of CelesTrak ` +
+        `and nothing was published over it: ${explainFailure(error)}`,
+    );
+  }
+  if (stored === null) return none;
+
   let previous: Partial<SatellitesDocument>;
   try {
-    const stored = await store.get(SATS_KEY);
-    if (stored === null) return none;
-    previous = JSON.parse(stored) as Partial<SatellitesDocument>;
+    const parsed: unknown = JSON.parse(stored);
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      throw new Error("it is not a satellites document");
+    }
+    previous = parsed as Partial<SatellitesDocument>;
   } catch (error) {
-    console.warn(`no trains carried forward: ${explainFailure(error)}`);
-    return none;
+    console.warn(
+      `the published ${SATS_KEY} is damaged and will be replaced, with no trains ` +
+        `carried forward: ${explainFailure(error)}`,
+    );
+    return { trains: [], members: [], read: now.toISOString() };
   }
 
   const stamp = "trains_read" in previous ? previous.trains_read : previous.updated;
@@ -284,6 +314,13 @@ export async function run(
   now: () => Date = () => new Date(),
 ): Promise<RunResult> {
   try {
+    // What the published document already holds, and when the supplemental
+    // list was last read: what is carried forward when the list is not read
+    // this run, and what the directory's answer is measured against. First,
+    // before anything is asked of CelesTrak, because a run that cannot read
+    // it must not ask.
+    const held = await carriedTrains(store, now());
+
     const parsed: ParsedSatellite[] = [];
 
     for (const url of [config.stationsUrl, config.visualUrl]) {
@@ -299,10 +336,6 @@ export async function run(
 
     let supplementalFailure: string | null = null;
     let trains: Trains;
-    // What the published document already holds, and when it was read: both
-    // what is carried forward when the list is not read this run, and what the
-    // directory's answer is measured against.
-    const held = await carriedTrains(store, now());
     try {
       if (await supplementalHasChanged(store, alerting, config, held.read, now)) {
         const starlink = await fetchThroughBreaker(

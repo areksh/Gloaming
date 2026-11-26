@@ -923,6 +923,63 @@ describe("run", () => {
       expect(published().updated).toBe("2026-08-22T20:00:00.000Z");
     });
 
+    /**
+     * Not knowing when the list was last read is not the same as never having
+     * read it. A read of the published document that fails - R2 slow, or the
+     * document damaged - used to be taken for "never", and the list was then
+     * asked for with no directory consulted: the blind request this whole
+     * arrangement exists to prevent, and a 403 with two days behind it.
+     * Nothing is asked of CelesTrak at all, and what is published is left be.
+     */
+    it("asks nothing of CelesTrak when the published document cannot be read", async () => {
+      await readAtSix();
+      const before = store.objects.get("v1/sats.json")!.body;
+      const flaky = Object.create(store) as MemoryStore;
+      flaky.get = async (key: string) => {
+        if (key === "v1/sats.json") throw new Error("R2 GET v1/sats.json could not be sent: timeout");
+        return store.get(key);
+      };
+      const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+      const result = await run(flaky, net.alerting, asking, later);
+
+      expect(net.requests).toEqual([]);
+      expect(result.published).toBe(false);
+      expect(result.error).toContain("could not be read");
+      expect(store.objects.get("v1/sats.json")!.body).toBe(before);
+      expect(await readBreaker(store, CELESTRAK_SOURCE)).toBeNull();
+    });
+
+    /**
+     * A damaged document is different: there is nothing in it to protect, and
+     * a fetcher that would not replace it could never mend it. It is replaced,
+     * with the list counted as read at this moment, so that the next request
+     * for it waits for the directory to show a change after now. The one thing
+     * it must not do is conclude the list was never read, and ask.
+     */
+    it("replaces a damaged document without asking for the list on a guess", async () => {
+      for (const body of ["null", "[]", "42", "{not json"]) {
+        store.objects.set("v1/sats.json", { body, options: {} });
+        const net = withDirectory({ body: directory("2026 Aug 22 17:40:00 UTC") });
+
+        const result = await run(store, net.alerting, asking, later);
+
+        expect(net.requests).toEqual([config.stationsUrl, config.visualUrl, DIRECTORY_URL]);
+        expect(result).toMatchObject({ published: true, trains: 0 });
+        expect(published().trains_read).toBe("2026-08-22T20:00:00.000Z");
+      }
+
+      // And the run after it asks only once the directory shows a later change.
+      const next = () => new Date("2026-08-22T22:00:00Z");
+      const unchanged = withDirectory({ body: directory("2026 Aug 22 19:50:00 UTC") });
+      await run(store, unchanged.alerting, asking, next);
+      expect(unchanged.requests).not.toContain(config.starlinkUrl);
+
+      const changed = withDirectory({ body: directory("2026 Aug 22 21:30:00 UTC") });
+      await run(store, changed.alerting, asking, next);
+      expect(changed.requests).toContain(config.starlinkUrl);
+    });
+
     it("drops trains the list has not refreshed for longer than they keep", async () => {
       await readAtSix();
       const muchLater = () => new Date("2026-08-23T07:00:00Z");
