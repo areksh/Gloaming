@@ -322,6 +322,7 @@ class SkyPoller(
             probability = probability,
             darkness = darkness.at(latitude, longitude, at),
             cloud = weather.lastKnown(latitude, longitude),
+            cloudMatters = user.cloudGateEnabled,
         )
     }
 

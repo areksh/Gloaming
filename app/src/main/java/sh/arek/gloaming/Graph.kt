@@ -47,6 +47,7 @@ import sh.arek.gloaming.domain.EventPoller
 import sh.arek.gloaming.domain.LocationGrantSource
 import sh.arek.gloaming.domain.PassPoller
 import sh.arek.gloaming.domain.SkyPoller
+import sh.arek.gloaming.domain.WatchCloud
 import sh.arek.gloaming.net.HttpFetcher
 import sh.arek.gloaming.net.OkHttpFetcher
 import sh.arek.gloaming.net.ReportingFetcher
@@ -236,6 +237,20 @@ object Graph {
             state = alertState(application),
             notifier = AndroidAuroraNotifier(application),
             stormRunning = { StormService.running },
+        )
+    }
+
+    /**
+     * What a live watch refreshes its cloud reading through: the same manifest,
+     * the same forecast cache and the same settings [poller] reads, so the
+     * reading it fetches is the one the watch's own polls then find.
+     */
+    fun watchCloud(context: Context): WatchCloud {
+        val application = context.applicationContext
+        return WatchCloud(
+            manifests = manifests(application),
+            weather = weather(application),
+            settings = effectiveSettings(application, BootAware.pollSettings(application)),
         )
     }
 

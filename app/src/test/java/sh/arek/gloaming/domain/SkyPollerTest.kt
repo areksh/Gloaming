@@ -918,6 +918,59 @@ class SkyPollerTest {
         assertFalse(result.storm)
     }
 
+    /**
+     * Somebody who has switched the cloud gate off has said cloud is not to
+     * decide anything for them, and with it off no forecast is ever fetched in
+     * the background. Storm mode went on requiring a recent one all the same,
+     * so for them it could never start on its own - whatever was overhead.
+     */
+    @Test
+    fun `calls for storm mode on an unknown sky when the cloud gate is off`() = runTest {
+        val settings = settingsAt()
+        settings.value = settings.value.copy(cloudGateEnabled = false)
+
+        val result = poller(
+            StormMode.ENTER_PROBABILITY + 10,
+            settings,
+            State(),
+            Notifier(),
+            weather = Weather(known = null),
+        ).poll()
+
+        assertTrue(result.storm)
+    }
+
+    /** Off means off: a reading the screen happened to fetch does not count either. */
+    @Test
+    fun `calls for storm mode under known cloud when the cloud gate is off`() = runTest {
+        val settings = settingsAt()
+        settings.value = settings.value.copy(cloudGateEnabled = false)
+
+        val result = poller(
+            StormMode.ENTER_PROBABILITY + 10,
+            settings,
+            State(),
+            Notifier(),
+            weather = Weather(known = CloudCover(100, 100, 0, 0)),
+        ).poll()
+
+        assertTrue(result.storm)
+    }
+
+    /** With the gate on, nothing about this has changed: no reading, no start. */
+    @Test
+    fun `still waits for a forecast before storm mode when the cloud gate is on`() = runTest {
+        val result = poller(
+            StormMode.ENTER_PROBABILITY + 10,
+            settingsAt(),
+            State(),
+            Notifier(),
+            weather = Weather(known = null),
+        ).poll()
+
+        assertFalse(result.storm)
+    }
+
     @Test
     fun `falls back to the flat interval when there is nowhere to compute a schedule for`() =
         runTest {

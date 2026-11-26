@@ -168,10 +168,18 @@ class StormService : Service() {
 
     /** The loop itself is [StormWatch.run]; this is what it needs from Android. */
     private suspend fun watch(capMillis: Long) {
+        // For the life of this watch: it counts its own hour between requests.
+        val cloud = Graph.watchCloud(applicationContext)
         val ended = StormWatch.run(
             capMillis = capMillis,
             now = System::currentTimeMillis,
             poll = {
+                // The cloud first, so the poll judges the watch against the sky
+                // as it is now and not as it was when the watch began. This is
+                // what lets cloud end a watch at all; see WatchCloud. Not for
+                // a watch the user started, which no reading can end: there
+                // is nothing to ask the forecast for.
+                if (!manual) cloud.refresh()
                 // A watch that is stopped while its poll is in flight is
                 // cancelled, not failed: the cancellation goes on up and ends
                 // the loop, where caught it would have gone round again in a

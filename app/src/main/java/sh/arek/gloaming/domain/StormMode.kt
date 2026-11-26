@@ -48,19 +48,28 @@ object StormMode {
      *   against a service running all night on a sky nobody has confirmed. Once
      *   running, though, a lost forecast does not end an event that is
      *   otherwise still going.
+     * @param cloudMatters the user's cloud gate. Switched off, cloud is no
+     *   condition of this at all, known or unknown. Somebody who has said that
+     *   cloud is not to decide anything for them has also, by the same switch,
+     *   stopped every forecast being fetched in the background - so a rule
+     *   that went on asking for a recent reading meant that for them storm
+     *   mode could never start by itself, whatever was overhead.
      */
     fun shouldRun(
         running: Boolean,
         probability: Int,
         darkness: Darkness,
         cloud: CloudCover?,
+        cloudMatters: Boolean = true,
     ): Boolean {
         // Nothing to stand outside for. Ends it immediately, whatever else is
         // true, because the whole justification is somebody being out there.
         if (darkness !is Darkness.Now) return false
 
-        if (cloud != null && cloud.total > CLOUD_LIMIT) return false
-        if (!running && cloud == null) return false
+        if (cloudMatters) {
+            if (cloud != null && cloud.total > CLOUD_LIMIT) return false
+            if (!running && cloud == null) return false
+        }
 
         return if (running) {
             probability >= LEAVE_PROBABILITY
