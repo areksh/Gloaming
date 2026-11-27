@@ -15,16 +15,17 @@ import sh.arek.gloaming.runCatchingUnlessCancelled
  * does not, or fails.
  *
  * For a fetch a check can do without, waited for under a clock of its own:
- * the cloud forecast a notice is gated on ([GateForecast]), and the comet
- * document the calendar is built with ([EventPoller]).
+ * the cloud forecast a notice is gated on ([GateForecast]), the comet
+ * document the calendar is built with ([EventPoller]), and the fresh elements
+ * a pass found from held ones would be swept again with ([PassPoller]).
  *
  * The fetch is started apart from the check and waited for, rather than run
- * inside it, because a fetch under way cannot be cut short: the HTTP client
- * blocks until the server answers or its own twenty second deadline passes,
- * and a coroutine waits for everything it started. Run inside the check, the
- * allowance would have been twenty seconds whatever it said. Waited for from
- * outside, it is the allowance; an answer that arrives after that still lands
- * in its cache, where the next check finds it.
+ * inside it, so that the wait is bounded and the fetch is not. A fetch ends
+ * when the coroutine waiting on it is cancelled (see `OkHttpFetcher.get`), so
+ * run inside the check, giving up the wait would give up the answer on its
+ * way too. Waited for from outside, the check waits the allowance and no
+ * more, and an answer that arrives after that still lands in its cache,
+ * where the next check finds it.
  *
  * And the wait is not cancellable. The arithmetic before it has no suspension
  * point, so on a phone slow enough to run it past the stage's budget the check

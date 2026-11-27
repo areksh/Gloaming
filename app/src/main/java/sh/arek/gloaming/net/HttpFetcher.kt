@@ -2,8 +2,9 @@ package sh.arek.gloaming.net
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -37,6 +38,8 @@ interface HttpFetcher {
      * @param etag the ETag of the copy already held, or null to fetch
      *   unconditionally.
      * @throws IOException on any transport failure or unsuccessful status.
+     *   Not when the caller is cancelled: that ends the fetch, and surfaces
+     *   as the cancellation it is.
      */
     suspend fun get(url: String, etag: String? = null): HttpResult
 }
@@ -66,7 +69,22 @@ class OkHttpFetcher(
     private val cleartextAllowed: Boolean = false,
 ) : HttpFetcher {
 
-    override suspend fun get(url: String, etag: String?): HttpResult = withContext(Dispatchers.IO) {
+    /**
+     * Cancellable, which a blocking `execute()` was not: a coroutine waiting
+     * on one could be cancelled but the call ran on regardless, until the
+     * server answered or [CALL_TIMEOUT_SECONDS] passed, so a check's stage
+     * could not end a fetch it had started. Here the call is enqueued and
+     * cancelled with the coroutine, which ends it wherever it is - connecting,
+     * waiting for headers, or part way through the body - and the caller sees
+     * the cancellation itself rather than a failed fetch, so that nothing
+     * above takes it for one and carries on with the cache.
+     *
+     * The body is read in OkHttp's callback, on its own threads, and closed
+     * there on every path: a cancellation that lands during the read fails
+     * the read, and the answer, which nobody is waiting for any more, is
+     * dropped.
+     */
+    override suspend fun get(url: String, etag: String?): HttpResult {
         // Every endpoint but the manifest's own comes from the manifest, and
         // Android before 9 allows cleartext, so the scheme is checked here,
         // where every fetch passes, rather than trusted.
@@ -79,27 +97,49 @@ class OkHttpFetcher(
             .apply { if (etag != null) header("If-None-Match", etag) }
             .build()
 
-        try {
-            client.newCall(request).execute().use { response ->
-                when {
-                    response.code == HTTP_NOT_MODIFIED -> HttpResult.NotModified
-                    response.isSuccessful ->
-                        HttpResult.Ok(bounded(url, response), response.header("ETag"))
-                    else -> throw Refusal("GET $url returned ${response.code}")
-                }
-            }
-        } catch (refused: Refusal) {
-            // Already says which URL and what came back.
-            throw refused
-        } catch (cause: IOException) {
-            // Everything else is the transport: a name that will not resolve, a
-            // refused connection, a handshake, a call that ran out of time.
-            // Those arrive naming neither this URL nor, in the worst of them,
-            // anything beyond an address - and what catches this records the
-            // message as the reason tonight's check failed.
-            throw IOException("GET $url failed: ${cause.describe()}", cause)
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        continuation.resumeWith(Result.failure(transport(url, e)))
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val outcome = try {
+                            Result.success(response.use { answer(url, it) })
+                        } catch (refused: Refusal) {
+                            // Already says which URL and what came back.
+                            Result.failure(refused)
+                        } catch (cause: IOException) {
+                            Result.failure(transport(url, cause))
+                        } catch (other: Throwable) {
+                            Result.failure(other)
+                        }
+                        continuation.resumeWith(outcome)
+                    }
+                },
+            )
         }
     }
+
+    /** What a response that arrived says. */
+    private fun answer(url: String, response: Response): HttpResult = when {
+        response.code == HTTP_NOT_MODIFIED -> HttpResult.NotModified
+        response.isSuccessful -> HttpResult.Ok(bounded(url, response), response.header("ETag"))
+        else -> throw Refusal("GET $url returned ${response.code}")
+    }
+
+    /**
+     * Everything else is the transport: a name that will not resolve, a
+     * refused connection, a handshake, a call that ran out of time. Those
+     * arrive naming neither this URL nor, in the worst of them, anything
+     * beyond an address - and what catches this records the message as the
+     * reason tonight's check failed.
+     */
+    private fun transport(url: String, cause: IOException): IOException =
+        IOException("GET $url failed: ${cause.describe()}", cause)
 
     /** A response this refused, which already carries its URL and its reason. */
     private class Refusal(message: String) : IOException(message)

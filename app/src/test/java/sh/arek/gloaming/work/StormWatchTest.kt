@@ -174,4 +174,29 @@ class StormWatchTest {
 
         assertNull(result)
     }
+
+    /**
+     * The watch polls holding the one lock every check takes, and its fetches
+     * used to run as long as the network kept them waiting - so the alarm's
+     * check could wait out its whole budget behind one and skip everything.
+     * A poll now gets no longer than a check's own aurora stage would.
+     */
+    @Test
+    fun `a poll that hangs gives the lock back within the aurora stage's share`() = runTest {
+        val lock = CheckLock()
+        val failures = mutableListOf<String>()
+
+        val result = lock.ifFree {
+            StormWatch.pollOnce(
+                refreshCloud = null,
+                poll = { kotlinx.coroutines.delay(10 * 60_000L); reading(70, storm = true) },
+                onFailure = { what, _ -> failures += what },
+            )
+        }
+
+        assertNull(result)
+        assertEquals(Refresh.AURORA_MILLIS, testScheduler.currentTime)
+        assertEquals(listOf("storm poll timed out"), failures)
+        assertEquals("the lock was not given back", 1, lock.ifFree { 1 })
+    }
 }

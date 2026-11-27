@@ -1,9 +1,15 @@
 package sh.arek.gloaming.net
 
 import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -244,6 +250,88 @@ class OkHttpFetcherTest {
 
         assertTrue("expected an IOException, got $error", error is IOException)
         assertEquals(0, server.requestCount)
+    }
+
+    // --- a fetch whose caller has gone ---
+
+    /**
+     * How a fetch ended, run on a real thread against a real clock and
+     * cancelled from outside once [cancelWhen] says so.
+     */
+    private class Ended(val threw: Throwable?, val returned: HttpResult?, val millisAfterCancel: Long)
+
+    private fun cancelledFetch(fetcher: HttpFetcher, cancelWhen: () -> Unit): Ended = runBlocking {
+        var threw: Throwable? = null
+        var returned: HttpResult? = null
+        val fetch = launch(Dispatchers.Default) {
+            try {
+                returned = fetcher.get(url())
+            } catch (failure: Throwable) {
+                threw = failure
+                throw failure
+            }
+        }
+        cancelWhen()
+        val cancelledAt = System.nanoTime()
+        fetch.cancel()
+        fetch.join()
+        Ended(threw, returned, (System.nanoTime() - cancelledAt) / 1_000_000)
+    }
+
+    /**
+     * A stage's budget is a timeout, and a timeout is a cancellation. The
+     * fetch used to be a blocking call nothing could interrupt, so a request
+     * started with seconds of a stage left ran on for up to the client's
+     * twenty-second deadline, and could carry the poll past the broadcast's
+     * sixty-second kill with nothing recorded. Cancelled, it ends now - as a
+     * cancellation, so that nothing above takes it for a failed fetch and
+     * carries on with the cache.
+     */
+    @Test
+    fun `a request the server never answers ends when its caller is cancelled`() {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+
+        val ended = cancelledFetch(fetcher) { server.takeRequest() }
+
+        assertTrue("took ${ended.millisAfterCancel}ms to end", ended.millisAfterCancel < 2_000L)
+        assertTrue("ended as ${ended.threw}", ended.threw is CancellationException)
+        assertNull(ended.returned)
+
+        // And the fetcher is none the worse for it.
+        server.enqueue(MockResponse().setResponseCode(200).setBody("after"))
+        val next = runBlocking { fetcher.get(url()) } as HttpResult.Ok
+        assertEquals("after", String(next.body))
+    }
+
+    /**
+     * Cancelled half way through the body, the read is ended too, the body
+     * closed and the connection let go - and what had arrived is not passed
+     * off as the document.
+     */
+    @Test
+    fun `a body cut off by cancellation is closed and not taken for the document`() {
+        val client = OkHttpFetcher.defaultClient()
+        val fetching = OkHttpFetcher(client, cleartextAllowed = true)
+        server.enqueue(
+            MockResponse().setResponseCode(200)
+                .setBody("x".repeat(64 * 1024))
+                .throttleBody(1024, 100, TimeUnit.MILLISECONDS),
+        )
+
+        val ended = cancelledFetch(fetching) {
+            server.takeRequest()
+            Thread.sleep(300)
+        }
+
+        assertTrue("took ${ended.millisAfterCancel}ms to end", ended.millisAfterCancel < 2_000L)
+        assertTrue("ended as ${ended.threw}", ended.threw is CancellationException)
+        assertNull(ended.returned)
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (client.dispatcher.runningCallsCount() > 0 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        assertEquals("calls still running", 0, client.dispatcher.runningCallsCount())
+        assertEquals("connections still held", 0, client.connectionPool.connectionCount())
     }
 
     /** An https endpoint answering with a redirect to http is not followed down. */

@@ -390,17 +390,20 @@ class PassPoller(
 
         if (!PassPlanner.shouldFreshen(age, soonest)) return fromHeld
 
-        // With the check's budget already spent there is no fetch to be had:
-        // one started now is refused before it begins. That is the same as a
-        // fetch that failed, and the answer to it is the same - the held
-        // elements, which were good enough to find the pass with. Asked for
-        // regardless, the refusal would end the check here, after the sweep
-        // and before the alert it was about to send, on every wake the phone
-        // was that slow.
+        // With the check's budget already spent there is no time to wait for
+        // a fetch, and the answer is the one a fetch that failed would get -
+        // the held elements, which were good enough to find the pass with.
         if (!coroutineContext.isActive) return fromHeld
 
-        val fresh = runCatchingUnlessCancelled { satellites.refresh(manifests.refresh()) }
-            .getOrNull()
+        // Waited for until the sweep's deadline and no longer, apart from the
+        // check (see awaitApart), leaving the forecast its time after it. A
+        // fetch ends with its stage, and one still under way when the stage
+        // ran out took the check down with it, and the alert the sweep had
+        // just found. Elements that come later land in the cache for the
+        // next check.
+        val fresh = awaitApart((deadline - now()).coerceAtLeast(0L)) {
+            satellites.refresh(manifests.refresh())
+        }
         if (fresh == null || fresh == document) return fromHeld
 
         // The same windows again, at about the cost of the first time.

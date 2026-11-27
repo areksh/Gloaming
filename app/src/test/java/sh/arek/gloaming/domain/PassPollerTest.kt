@@ -425,9 +425,15 @@ class PassPollerTest {
             HttpResult.Ok(body.toByteArray(), "fresh")
     }
 
-    private fun freshening(cache: HeldSince, clock: () -> Long, state: State, notifier: Notifier) = PassPoller(
+    private fun freshening(
+        cache: HeldSince,
+        clock: () -> Long,
+        state: State,
+        notifier: Notifier,
+        upstream: HttpFetcher = Upstream(republished),
+    ) = PassPoller(
         manifests = SignedManifest.naming(mapOf("sats" to "https://sky.arek.sh/v1/sats.json")),
-        satellites = SatelliteRepository(Upstream(republished), cache, clock),
+        satellites = SatelliteRepository(upstream, cache, clock),
         weather = NoWeather,
         settings = settings(),
         state = state,
@@ -462,9 +468,35 @@ class PassPollerTest {
 
         assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
         assertEquals(1, notifier.announced.size)
-        // From the elements that found it, and the fresh ones kept for the next check.
+        // From the elements that found it, and the fresh ones kept for the
+        // next check: fetched apart from this one, they land when they come.
         assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(document, start)) < 1_000L)
+        testScheduler.advanceUntilIdle()
         assertEquals(republished, cache.stored)
+    }
+
+    /**
+     * A fetch now ends when its stage does, and the elements are fetched
+     * between the sweep that found the pass and the alert. Waited for in the
+     * ordinary way, a fetch still hanging when the pass stage ran out took the
+     * whole check with it - the alert the sweep had found included - where a
+     * fetch nothing could interrupt used to come back and let it go out late.
+     * Waited for only until the sweep's deadline, it costs the alert nothing.
+     */
+    @Test
+    fun `fresh elements that never come do not cost the alert`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince(document, writtenAt = start - 150 * 60_000L)
+        val notifier = Notifier()
+        val hanging = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult = kotlinx.coroutines.awaitCancellation()
+        }
+        val poller = freshening(cache, { start + testScheduler.currentTime }, State(), notifier, hanging)
+
+        val result = kotlinx.coroutines.withTimeoutOrNull(sh.arek.gloaming.work.Refresh.PASSES_MILLIS) { poller.poll() }
+
+        assertTrue("${result?.decision}", result?.decision is PassPlanner.Decision.Announce)
+        assertEquals(1, notifier.announced.size)
     }
 
     /** Where there is the time for it, the pass is still worked out again from the fresh elements. */

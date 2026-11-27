@@ -117,16 +117,19 @@ object Refresh {
      * What these numbers do and do not bind, because the first guess at them
      * was wrong in a way only a measurement showed.
      *
-     * A timeout cancels at suspension points, and neither kind of work inside
-     * a stage has one where it counts.
+     * A timeout cancels at suspension points, and only one of the two kinds
+     * of work inside a stage has them.
      *
-     * A fetch under way is not cut off. `OkHttpFetcher` makes a blocking call,
-     * which cancellation does not interrupt: it returns when the server answers
-     * or when the client's own deadline passes, twenty seconds for a whole call
-     * (see `OkHttpFetcher.defaultClient`). What the stage's budget does stop is
-     * the *next* fetch, which is refused before it starts - so a stage of
-     * several requests on a dead network costs one call's deadline past its
-     * budget, not one for each.
+     * A fetch under way is cut off. `OkHttpFetcher` cancels its call when the
+     * coroutine waiting on it is cancelled, so a stage's share ends the fetch
+     * in flight as well as refusing the next one. It used to make a blocking
+     * call nothing could interrupt, which ran on until the server answered or
+     * the client's own twenty-second deadline passed: a fetch started with
+     * seconds of a stage left could carry the poll past the broadcast's sixty,
+     * 45 + 20 + 6 = 71. The fetches a check can do without - the forecast,
+     * the comets, freshened elements - are waited for under allowances of
+     * their own, apart from the check, so that a stage's end costs them the
+     * wait and not the answer (see `awaitApart`).
      *
      * The astronomy is a tight loop with no suspension point at all, so a stage
      * that is computing cannot be interrupted and simply runs to the end of its
@@ -151,11 +154,11 @@ object Refresh {
      * The aurora stage gave up five seconds to make room for that, eighteen
      * to thirteen, and two more for the comets' allowance, to eleven. It is
      * three small fetches that take a second or two between them, and its
-     * share does not cut a fetch under way short; what it bounds is the start
-     * of the next one. The time went to the sweep, which is arithmetic that
-     * cannot be hurried and on an idle phone needs over eleven seconds for the
-     * near hours alone, and to the calendar stage, so that a slow comet fetch
-     * no longer comes out of the build's time.
+     * share is the most they may take together, a slow one included. The
+     * time went to the sweep, which is arithmetic that cannot be hurried and
+     * on an idle phone needs over eleven seconds for the near hours alone,
+     * and to the calendar stage, so that a slow comet fetch no longer comes
+     * out of the build's time.
      *
      * Together: eleven, sixteen and eighteen are the forty-five of
      * [POLL_BUDGET_MILLIS], and with the six seconds of process start that is

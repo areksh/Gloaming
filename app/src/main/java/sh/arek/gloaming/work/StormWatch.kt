@@ -1,8 +1,10 @@
 package sh.arek.gloaming.work
 
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import sh.arek.gloaming.domain.PollResult
 import sh.arek.gloaming.domain.StormMode
 import sh.arek.gloaming.runCatchingUnlessCancelled
@@ -82,22 +84,35 @@ internal object StormWatch {
      * live display. A forecast that cannot be had costs only the forecast,
      * and the poll goes ahead on the reading already held.
      *
+     * And never longer than a check's aurora stage, [Refresh.AURORA_MILLIS],
+     * the two halves together. It runs holding [CheckLock], and the alarm's
+     * check waits for that lock out of its own budget: a poll whose fetches
+     * hung - which, before a fetch could be cut short, they could for as long
+     * as the network kept them waiting - held every check back with it, and a
+     * check that waits out its budget skips everything. Cut off, it is a poll
+     * that came back with nothing; the next is two minutes off.
+     *
      * @param refreshCloud null for a watch the user started, which no reading
      *   can end, so there is nothing to ask the forecast for.
      * @param onFailure told what failed, for the log.
-     * @return the poll's reading, or null when it failed.
+     * @return the poll's reading, or null when it failed or ran out of time.
      */
     suspend fun pollOnce(
         refreshCloud: (suspend () -> Unit)?,
         poll: suspend () -> PollResult,
         onFailure: (String, Throwable) -> Unit,
-    ): PollResult? {
-        if (refreshCloud != null) {
-            runCatchingUnlessCancelled { refreshCloud() }
-                .onFailure { onFailure("storm forecast failed", it) }
+    ): PollResult? = try {
+        withTimeout(Refresh.AURORA_MILLIS) {
+            if (refreshCloud != null) {
+                runCatchingUnlessCancelled { refreshCloud() }
+                    .onFailure { onFailure("storm forecast failed", it) }
+            }
+            runCatchingUnlessCancelled { poll() }
+                .onFailure { onFailure("storm poll failed", it) }
+                .getOrNull()
         }
-        return runCatchingUnlessCancelled { poll() }
-            .onFailure { onFailure("storm poll failed", it) }
-            .getOrNull()
+    } catch (timedOut: TimeoutCancellationException) {
+        onFailure("storm poll timed out", timedOut)
+        null
     }
 }
