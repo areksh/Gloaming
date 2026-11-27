@@ -33,6 +33,21 @@ class RefreshOutcomeTest {
         assertEquals(30, outcome.nextWakeMinutes(fallbackMinutes = 15))
     }
 
+    /**
+     * A refresh that waited out its whole budget for another check's lock
+     * runs nothing without it. It used to go on to its stages and leave them
+     * to find no time left - which a clock stepped back while it waited would
+     * have given them, to run unlocked beside the check that held it.
+     */
+    @Test
+    fun `a refresh that never had its turn skips every stage and asks for the retry`() {
+        val outcome = Refresh.withoutTurn(retryMinutes = 15)
+
+        assertEquals(null, outcome.aurora)
+        assertEquals(listOf("aurora poll", "pass check", "calendar check"), outcome.timedOut)
+        assertEquals(15, outcome.nextWakeMinutes(fallbackMinutes = 60))
+    }
+
     @Test
     fun `takes the calendar wake when it is the soonest`() {
         val outcome = RefreshOutcome(aurora(60), passWakeMinutes = 45, eventWakeMinutes = 5)

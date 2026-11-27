@@ -201,9 +201,9 @@ object Refresh {
      * already running - "check now" behind the alarm's, or the other way
      * round - and the wait comes out of its budget, so that a poll in a
      * broadcast still ends inside the broadcast's sixty seconds. One that
-     * waits out its whole budget runs no stage at all: each is skipped for
-     * want of time, says so, and asks for the retry wake. The check it waited
-     * on was doing the same work.
+     * waits out its whole budget runs no stage at all, by [withoutTurn]: each
+     * is skipped, and asks for the retry wake. The check it waited on was
+     * doing the same work.
      *
      * @param budgetMillis a backstop on the whole refresh, over and above the
      *   per-stage shares. It only bites when a stage overruns its own, or the
@@ -217,11 +217,45 @@ object Refresh {
         val deadline = System.currentTimeMillis() + budgetMillis
         return CheckLock.CHECKS.within(budgetMillis) { held ->
             if (!held) {
-                Notes.w(context.applicationContext, tag, "another check ran for the whole poll budget")
+                val application = context.applicationContext
+                Notes.w(application, tag, "another check ran for the whole poll budget; every stage skipped")
+                return@within withoutTurn(retryMinutes(application))
             }
             everythingBy(context, tag, deadline)
         }
     }
+
+    /**
+     * What a refresh that never had its turn answers: every stage skipped,
+     * and each asking for the retry wake, as a stage skipped for want of time
+     * does.
+     *
+     * Answered at once, without the stages, rather than by going on to them
+     * and leaving each to find no time left: the time left is read off the
+     * wall clock, and a clock stepped back while the refresh waited would
+     * have given them some, to run without the lock beside the check that
+     * held it.
+     */
+    fun withoutTurn(retryMinutes: Int): RefreshOutcome = RefreshOutcome(
+        aurora = null,
+        passWakeMinutes = retryMinutes,
+        eventWakeMinutes = retryMinutes,
+        timedOut = listOf(AURORA_STAGE, PASS_STAGE, CALENDAR_STAGE),
+    )
+
+    /** What the journal calls each stage. */
+    private const val AURORA_STAGE = "aurora poll"
+    private const val PASS_STAGE = "pass check"
+    private const val CALENDAR_STAGE = "calendar check"
+
+    /**
+     * What a check that ran out of time asks for: the wake a poll that never
+     * finished falls back on, and for the same reason.
+     */
+    private fun retryMinutes(application: Context): Int = PollAlarm.provisionalMinutes(
+        runCatching { BootAware.pollSettings(application).read().pollIntervalMinutes }
+            .getOrDefault(0),
+    )
 
     /** [everything], once it has its turn, with what is left until [deadline]. */
     private suspend fun everythingBy(context: Context, tag: String, deadline: Long): RefreshOutcome {
@@ -248,15 +282,10 @@ object Refresh {
             }
         }
 
-        // What a check that ran out of time asks for: the wake a poll that
-        // never finished falls back on, and for the same reason.
-        val retryMinutes = PollAlarm.provisionalMinutes(
-            runCatching { BootAware.pollSettings(application).read().pollIntervalMinutes }
-                .getOrDefault(0),
-        )
+        val retryMinutes = retryMinutes(application)
 
         val aurora = answerOf(
-            "aurora poll",
+            AURORA_STAGE,
             stage(stageTimeout(remaining(), AURORA_MILLIS)) { Graph.poller(application).poll() },
         )
 
@@ -288,7 +317,7 @@ object Refresh {
         val passes = stage(stageTimeout(remaining(), PASSES_MILLIS)) {
             Graph.passPoller(application).poll()
         }
-        answerOf("pass check", passes)?.let {
+        answerOf(PASS_STAGE, passes)?.let {
             // The failure is said out loud rather than dropped. A sweep that
             // ran out of time used to look exactly like a quiet sky from the
             // journal, which is the one record kept for the morning after a
@@ -304,7 +333,7 @@ object Refresh {
         val events = stage(stageTimeout(remaining(), EVENTS_MILLIS)) {
             Graph.eventPoller(application).poll()
         }
-        answerOf("calendar check", events)?.let {
+        answerOf(CALENDAR_STAGE, events)?.let {
             Notes.i(application, tag, JournalLines.calendarCheck(it, minutesUntil(it.nextWakeAtMillis)))
         }
         val eventWake = wakeMinutes(events.map { minutesUntil(it.nextWakeAtMillis) }, retryMinutes)

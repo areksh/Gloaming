@@ -22,9 +22,10 @@ import kotlinx.coroutines.sync.withLock
  * Given back on a throw and on a cancellation alike, by `withLock` and by the
  * `finally` in [ifFree].
  */
-class CheckLock {
-
-    private val mutex = Mutex()
+class CheckLock(
+    /** A lock of the tests' own, for the one race no real lock shows on demand. */
+    private val mutex: Mutex = Mutex(),
+) {
 
     /** Runs [block] once no other check is running, waiting for its turn. */
     suspend fun <T> taking(block: suspend () -> T): T = mutex.withLock { block() }
@@ -33,13 +34,23 @@ class CheckLock {
      * Takes the lock for [block], waiting at most [millis] for it; or, if it
      * cannot be had in that time, runs [block] without it, with [held] false
      * so that it knows to do nothing that needs it.
+     *
+     * The lock is taken for an owner of this call's own, and asked after when
+     * the wait comes back empty. A timed wait can take the lock at the instant
+     * its timeout fires and still come back as though it had not - the race
+     * the coroutines documentation warns of for exactly this pattern - and a
+     * lock taken that way and reported as not had was never given back: every
+     * later check waited out its budget and skipped everything, and the live
+     * watch never polled again, for the life of the process.
      */
     suspend fun <T> within(millis: Long, block: suspend (held: Boolean) -> T): T {
-        val held = millis > 0 && kotlinx.coroutines.withTimeoutOrNull(millis) { mutex.lock() } != null
+        val owner = Any()
+        val held = millis > 0 &&
+            (kotlinx.coroutines.withTimeoutOrNull(millis) { mutex.lock(owner) } != null || mutex.holdsLock(owner))
         try {
             return block(held)
         } finally {
-            if (held) mutex.unlock()
+            if (held) mutex.unlock(owner)
         }
     }
 
