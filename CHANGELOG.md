@@ -195,15 +195,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A connection that hangs can no longer get a check killed.** A request
   under way could not be stopped, and one started near the end of a check ran
   it past the sixty seconds Android allows, losing whatever it had found.
-  Requests now end with the check that made them. The aurora part of a check
-  has eleven seconds for its fetches, and says "timed out" past that; the
-  forecast an aurora alert waits for has two seconds of its own after them,
-  as it has for a pass or a calendar notice.
+  A request a check is waiting on now ends with it. The aurora part of a
+  check has eleven seconds for its fetches, and says "timed out" past that;
+  the forecast an aurora alert waits for has two seconds of its own after
+  them, as it has for a pass or a calendar notice.
 
 - **A slow comet list no longer stops the calendar check,** and old
   satellite elements no longer cost a pass check its time while new ones are
-  awaited. Each is waited for two seconds; later than that it is there for
-  the next check.
+  awaited. The comet list is waited for two seconds, and new elements only
+  for whatever the sweep leaves; later than that, each is there for the next
+  check.
 
 - **A download cut short no longer leaves a copy that cannot be read.** The
   satellite elements, comet list, forecast and aurora data were each written

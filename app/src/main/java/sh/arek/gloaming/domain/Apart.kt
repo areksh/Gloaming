@@ -16,9 +16,10 @@ import sh.arek.gloaming.runCatchingUnlessCancelled
  * does not, or fails.
  *
  * For a fetch a check can do without, waited for under a clock of its own:
- * the cloud forecast a notice is gated on ([GateForecast]), the comet
- * document the calendar is built with ([EventPoller]), and the fresh elements
- * a pass found from held ones would be swept again with ([PassPoller]).
+ * the cloud forecast a notice is gated on ([GateForecast]) and the comet
+ * document the calendar is built with ([EventPoller]). The pass check's
+ * elements are fetched with the two halves of this, [startApart] and
+ * [awaitWithin], so that the fetch can run while the sky is swept.
  *
  * The fetch is started apart from the check and waited for, rather than run
  * inside it, so that the wait is bounded and the fetch is not. A fetch ends

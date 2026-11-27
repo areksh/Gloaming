@@ -369,17 +369,23 @@ is a file replacement.
   calendar 18 s. One check runs at a time (`work.CheckLock`); a check that
   waits out its budget for another skips every stage. Two kinds of work
   spend a share and they are bounded differently. A fetch is cancelled with
-  the coroutine waiting on it (`OkHttpFetcher.get`), so a share is the most a
-  stage's fetches take. The astronomy is a tight loop no timeout can
+  the coroutine waiting on it (`OkHttpFetcher.get`), so a share is the most
+  the fetches a stage waits on take. The astronomy is a tight loop no timeout can
   interrupt, so the pass sweep and the calendar build carry deadlines of
   their own (`PassPoller.SCAN_BUDGET_MILLIS`, `EventPoller.BUILD_BUDGET_MILLIS`,
   14 s each), sized to what they measure on an idle phone, where the CPU is
   throttled: about 11 s for the near three hours of passes, 12.5 s for a
-  year of calendar. A fetch a check can do without - the cloud forecast,
-  the comet document, newer elements - is started apart from the check and
-  waited for two seconds (`domain.awaitApart`), so that the wait is bounded
-  and a late answer still lands in its cache; none of them comes out of the
-  arithmetic's time. Each cache file is replaced whole or not at all
+  year of calendar. A fetch a check can do without is started apart from
+  the check (`domain.awaitApart`), so that the wait is bounded, the fetch is
+  not, and a late answer still lands in its cache. The cloud forecast, for
+  an aurora alert as for a pass or a calendar notice, is waited for two
+  seconds after everything else, which is the most a stage runs past its
+  share; the comet document two seconds before the build, whose deadline
+  counts from after it. Newer satellite elements are asked for before the
+  sweep where the ones held are a day old, and after it where a pass is
+  near, and collected only in what the sweep's deadline has left; with none
+  held at all they are waited for in the sweep's time, there being nothing
+  to sweep without them. Each cache file is replaced whole or not at all
   (`data.replaceWith`), since such a fetch can be writing when the process
   ends. `RefreshBudgetTest` holds the sums.
 

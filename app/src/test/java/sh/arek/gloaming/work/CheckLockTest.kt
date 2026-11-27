@@ -46,7 +46,6 @@ class CheckLockTest {
         assertEquals("never given back", 7, lock.ifFree { 7 })
     }
 
-    /** One that really was not had is reported as not had, and nothing is given back that was not taken. */
     /**
      * The same instant, reached another way: "Check now" cancelled - the
      * screen left, the phone turned - just as the lock is handed to it. The
@@ -68,6 +67,7 @@ class CheckLockTest {
         assertFalse("kept the lock", mutex.isLocked)
     }
 
+    /** One that really was not had is reported as not had, and nothing is given back that was not taken. */
     @Test
     fun `a lock another check holds throughout is reported as not held`() = runTest {
         val lock = CheckLock()
