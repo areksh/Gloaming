@@ -1069,7 +1069,7 @@ class ScreensTest {
 
         compose.onNodeWithText("Alert before unlock").performScrollTo().assertExists()
         compose.onNodeWithText("exactly as you typed it", substring = true).assertExists()
-        compose.onNodeWithText("Only the whole degree is stored", substring = true)
+        compose.onNodeWithText("stored only to the whole degree", substring = true)
             .assertDoesNotExist()
     }
 
@@ -1078,7 +1078,17 @@ class ScreensTest {
         show(settings = located.copy(alertsBeforeUnlock = true))
 
         compose.onNodeWithText("Alert before unlock").performScrollTo().assertExists()
-        compose.onNodeWithText("Only the whole degree is stored", substring = true).assertExists()
+        compose.onNodeWithText("stored only to the whole degree", substring = true).assertExists()
+        // And that the record which comes across with it is not all so coarse.
+        compose.onNodeWithText("worked out at your exact position", substring = true).assertExists()
+    }
+
+    /** Either way the card owns up to the record of what has been announced coming too. */
+    @Test
+    fun saysThatWhatHasBeenAnnouncedIsCopiedWithTheLocation() {
+        show(settings = located.copy(alertsBeforeUnlock = true))
+        compose.onNodeWithText("Alert before unlock").performScrollTo().assertExists()
+        compose.onNodeWithText("already told you and put in your calendar", substring = true).assertExists()
     }
 
     /**

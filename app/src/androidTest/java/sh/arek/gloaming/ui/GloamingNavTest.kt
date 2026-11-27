@@ -303,6 +303,13 @@ class GloamingNavTest {
         compose.onNodeWithTag(Section.Find.tag).performClick()
         compose.waitForIdle()
 
+        // Once the bar has finished changing. Its selected item's colours are
+        // animated from the day palette to red, and a capture taken a frame
+        // or two short of the end found a red with a tenth of the day's pink
+        // still in it, one part in 255 over the limit: twice in three full
+        // runs, never when this class ran alone. What is asserted is where
+        // the bar ends up, and that it gets there promptly.
+        compose.waitUntil(SETTLED_WITHIN_MILLIS) { bar().notRedOnBlack() == null }
         assertNull(bar().notRedOnBlack())
     }
 
@@ -807,5 +814,10 @@ class GloamingNavTest {
         compose.onNodeWithTag(shareTag(elsewhere)).performScrollTo().performClick()
 
         assertEquals(listOf(elsewhere), shared)
+    }
+
+    private companion object {
+        /** Long for a colour animation of a tenth of a second; short for anything stuck. */
+        const val SETTLED_WITHIN_MILLIS = 3_000L
     }
 }
