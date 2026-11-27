@@ -28,7 +28,7 @@ object PollAlarm {
     private const val REQUEST_CODE = 1
 
     /** How far either side of the requested interval a wake may land. */
-    private const val SPREAD_DIVISOR = sh.arek.gloaming.domain.Delivery.JITTER_DIVISOR
+    private const val SPREAD_DIVISOR = 8
 
     /** However short the request, the wake is still in the future. */
     private const val MINIMUM_DELAY_MILLIS = 30_000L

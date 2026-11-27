@@ -156,24 +156,22 @@ class PassPoller(
          * [PassPlanner.FRESHEN_BEFORE_MILLIS] of its rise, and the one that
          * asks for the alert's wake through [Delivery].
          *
-         * The bookmark is an inexact alarm. One may land as late as twice the
-         * interval asked for ([Delivery.SLACK_DIVISOR]), and the alarm is
-         * armed with a spread that can put it an eighth later before that
-         * ([Delivery.JITTER_DIVISOR]): two and a quarter times, at the worst
-         * of both. So it asks for what there is before that alert divided by
-         * that: (180 - 60) x 8 / (2 x 9), fifty-three minutes after this
-         * check, which is a hundred and twenty-seven before the window's end.
-         * At the latest it then lands a hundred and twenty minutes after
-         * this check, on the alert itself, and a pass rising any later is
-         * later still.
+         * The bookmark is an inexact alarm, and one may land as late as twice
+         * the interval asked for ([Delivery.SLACK_DIVISOR]). So it asks for
+         * half of what there is before that alert: (180 - 60) / 2 = 60
+         * minutes after this check, which is 180 - 60 = 120 minutes before
+         * the window's end. At the latest, 120 minutes after this check, it
+         * lands on the alert itself, and a pass rising any later is later
+         * still. Below the eighty minutes where the alarm's window stops
+         * growing (see [Delivery]) the system's own slack is three quarters
+         * of the hour, so in practice it lands by 105.
          *
          * In Doze that is a near sweep of eleven seconds or so every hour or
          * two, where it was fourteen seconds of sweep that finished nothing
          * every fifteen to thirty minutes.
          */
-        val SEAM_MARGIN_MILLIS: Long = NEAR_HORIZON_MILLIS -
-            (NEAR_HORIZON_MILLIS - LONGEST_LEAD_MILLIS) * Delivery.JITTER_DIVISOR /
-            (Delivery.SLACK_DIVISOR * (Delivery.JITTER_DIVISOR + 1))
+        val SEAM_MARGIN_MILLIS: Long =
+            NEAR_HORIZON_MILLIS - (NEAR_HORIZON_MILLIS - LONGEST_LEAD_MILLIS) / Delivery.SLACK_DIVISOR
     }
 
     suspend fun poll(): PassPollResult {

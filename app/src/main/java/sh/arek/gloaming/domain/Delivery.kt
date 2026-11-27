@@ -15,7 +15,10 @@ package sh.arek.gloaming.domain
  * quarters of the interval asked for and fires near the end of it. Measured over
  * thirteen consecutive overnight wakes on a Pixel 8a, exempt and in the active
  * bucket, every one landed between 1.25 and 1.99 times the interval requested,
- * median 1.78:
+ * median 1.78. Requested is the interval before `PollAlarm` spreads it - that
+ * is what the wake record keeps and what lateness is told from - so the
+ * spread of up to an eighth either side is inside these figures and is not to
+ * be allowed for a second time:
  *
  *   requested 42m -> delivered 82m      requested 28m -> delivered 54m
  *   requested 26m -> delivered 47m      requested 16m -> delivered 32m
@@ -70,19 +73,6 @@ object Delivery {
      * what you asked for".
      */
     const val SLACK_DIVISOR = 2
-
-    /**
-     * The spread `PollAlarm` puts on every wake it arms: up to this fraction
-     * of the interval asked for, either side, so that installs do not all
-     * wake on the same boundary.
-     *
-     * Kept here, with the other half of what stands between an instant asked
-     * for and the instant delivered, because arithmetic that has to land
-     * before a moment has to allow for both. [askAt] does not: the spread
-     * can put a wake it asked for an eighth later again, which at the worst
-     * lateness measured is twelve per cent past the deadline.
-     */
-    const val JITTER_DIVISOR = 8
 
     /**
      * The instant to ask for, so that a wake wanted by [deadline] arrives in
