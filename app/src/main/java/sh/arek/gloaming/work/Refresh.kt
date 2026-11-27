@@ -153,8 +153,12 @@ object Refresh {
      *
      * The aurora stage gave up five seconds to make room for that, eighteen
      * to thirteen, and two more for the comets' allowance, to eleven. It is
-     * three small fetches that take a second or two between them, and its
-     * share is the most they may take together, a slow one included. The
+     * the status and the map, and once a day the manifest and its signature
+     * before them, and its share is the most they may take together, a slow
+     * one included; what they take on a cold radio has not been measured,
+     * and "aurora poll timed out" in the journal on ordinary nights would
+     * say eleven is too few. The forecast an aurora alert is gated on comes
+     * after them under the same two-second allowance as the others. The
      * time went to the sweep, which is arithmetic that cannot be hurried and
      * on an idle phone needs over eleven seconds for the near hours alone,
      * and to the calendar stage, so that a slow comet fetch no longer comes
@@ -162,10 +166,12 @@ object Refresh {
      *
      * Together: eleven, sixteen and eighteen are the forty-five of
      * [POLL_BUDGET_MILLIS], and with the six seconds of process start that is
-     * fifty-one against the broadcast's sixty. The forecast cannot add to it:
-     * its wait is the allowance, inside the stage. A check whose arithmetic
-     * overran its stage anyway still waits out the allowance before it
-     * decides, so that is the most a stage can run past its share on the
+     * fifty-one against the broadcast's sixty. The forecast cannot add to it
+     * where a stage keeps to its share: its wait is the allowance, inside the
+     * stage. A check that had spent its share by the time it asked - the
+     * arithmetic overrunning, or the aurora stage's fetches taking all
+     * eleven seconds - still waits out the allowance before it decides, so
+     * two seconds is the most a stage can run past its share on the
      * forecast's account.
      *
      * So the compute is bounded by the work rather than by these, at around

@@ -54,6 +54,34 @@ class WatchCloudTest {
 
     private val located = UserSettings(latitude = 55.95, longitude = -3.19)
 
+    /**
+     * The watch's poll and its forecast share one bound, the aurora stage's,
+     * so a forecast waited for as long as it took left the poll what
+     * remained - nothing, on a slow night - and the live figure went stale
+     * under a watch still running. Two seconds, and the reading lands when
+     * it lands.
+     */
+    @Test
+    fun `a slow forecast is waited for two seconds and still arrives`() = runTest {
+        val slow = object : WeatherSource {
+            var known: CloudCover? = null
+            override suspend fun cloudCover(baseUrl: String, latitude: Double, longitude: Double): CloudCover? {
+                kotlinx.coroutines.delay(9_000L)
+                known = overcast
+                return known
+            }
+            override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = known
+            override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
+        }
+
+        WatchCloud(SignedManifest.repository(), slow, Settings(located), { 0L }).refresh()
+
+        assertEquals(GateForecast.ALLOWANCE_MILLIS, testScheduler.currentTime)
+        assertEquals(null, slow.known)
+        testScheduler.advanceUntilIdle()
+        assertEquals(overcast, slow.known)
+    }
+
     private fun watchCloud(sky: Sky, settings: UserSettings = located, now: () -> Long = { 0L }) =
         WatchCloud(SignedManifest.repository(), sky, Settings(settings), now)
 

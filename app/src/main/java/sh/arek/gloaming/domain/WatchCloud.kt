@@ -4,7 +4,6 @@ import sh.arek.gloaming.data.ManifestRepository
 import sh.arek.gloaming.data.OpenMeteoWeather
 import sh.arek.gloaming.data.SettingsStore
 import sh.arek.gloaming.data.WeatherSource
-import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * Keeps the cloud reading current while a live watch runs.
@@ -54,9 +53,15 @@ class WatchCloud(
         if (last != null && at - last < OpenMeteoWeather.REFRESH_INTERVAL_MS) return
         askedAt = at
 
-        val endpoint = runCatchingUnlessCancelled {
-            manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
-        }.getOrNull() ?: return
-        runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
+        // Apart from the watch's poll, and waited for no longer than a notice
+        // waits for its forecast. The two share one bound (see
+        // StormWatch.pollOnce), so a forecast waited for as long as it took
+        // left the poll what remained; and what a late one brings is read
+        // from the cache by the poll after this one just the same.
+        awaitApart(GateForecast.ALLOWANCE_MILLIS) {
+            val endpoint = manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
+                ?: return@awaitApart null
+            weather.cloudCover(endpoint, latitude, longitude)
+        }
     }
 }

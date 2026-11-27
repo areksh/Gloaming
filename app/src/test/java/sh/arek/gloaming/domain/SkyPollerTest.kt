@@ -253,6 +253,31 @@ class SkyPollerTest {
     }
 
     /**
+     * The forecast is the last thing an alert waits for, on a second host,
+     * and the aurora stage's share now ends a fetch under way. Asked for in
+     * the ordinary way, a forecast still coming when the share ran out took
+     * the poll with it: a display already decided on went unannounced and
+     * unrecorded, on exactly the nights the connection was poor. It has two
+     * seconds, as it has for a pass or a calendar notice, and without an
+     * answer by then the alert goes out as it does with no forecast at all.
+     */
+    @Test
+    fun `a forecast that does not come costs an aurora alert two seconds, not the alert`() = runTest {
+        val notifier = Notifier()
+        val state = State()
+        val slow = SlowSky(takesMillis = 18_000L, cover = CloudCover(100, 100, 0, 0))
+
+        val result = kotlinx.coroutines.withTimeoutOrNull(sh.arek.gloaming.work.Refresh.AURORA_MILLIS) {
+            poller(70, settingsAt(), state, notifier, weather = slow).poll()
+        }
+
+        assertEquals(PollOutcome.Notified(70), result?.outcome)
+        assertEquals(listOf(70), notifier.notified)
+        assertEquals(70, state.value.lastAlertProbability)
+        assertEquals(GateForecast.ALLOWANCE_MILLIS, testScheduler.currentTime)
+    }
+
+    /**
      * The live watch polls every two minutes. Behind a check that holds the
      * lock it would only repeat that check's work once it got its turn, and a
      * queue of them could build up behind a slow one; so it does not wait.

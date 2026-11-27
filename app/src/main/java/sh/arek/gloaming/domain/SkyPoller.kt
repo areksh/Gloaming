@@ -250,8 +250,18 @@ class SkyPoller(
         }
 
         // Only now, with everything free already satisfied, is a radio wake
-        // worth paying for.
-        val cloud = cloudCover(manifest.endpoints[ENDPOINT_WEATHER], user, latitude, longitude)
+        // worth paying for. Under a clock of its own, as for a pass or a
+        // calendar notice: the stage's share ends a fetch under way, and a
+        // forecast waited for in the ordinary way took the poll with it when
+        // the share ran out - the alert decided on a moment before, unsent
+        // and unrecorded. See GateForecast.
+        //
+        // Note that before first unlock the position here is the grid cell, a
+        // whole degree, because that is all the device-protected mirror holds.
+        // The forecast is correspondingly for the region rather than the
+        // spot, which is the cost of the privacy choice the user made when
+        // they enabled it.
+        val cloud = GateForecast.cloudCover(manifests, weather, user, latitude, longitude)
         val gated = AlertDecision.cloudGate(cloud, user)
         if (gated != AlertDecision.Notify) {
             return Attempt(
@@ -360,26 +370,6 @@ class SkyPoller(
             cloud = weather.lastKnown(latitude, longitude),
             cloudMatters = user.cloudGateEnabled,
         )
-    }
-
-    /**
-     * The cloud forecast, or null for unknown - which notifies rather than
-     * suppresses.
-     *
-     * Note that before first unlock the position here is the grid cell, a whole
-     * degree, because that is all the device-protected mirror holds. The
-     * forecast is correspondingly for the region rather than the spot, which is
-     * the cost of the privacy choice the user made when they enabled it.
-     */
-    private suspend fun cloudCover(
-        endpoint: String?,
-        user: UserSettings,
-        latitude: Double,
-        longitude: Double,
-    ): CloudCover? {
-        if (!user.cloudGateEnabled || endpoint == null) return null
-        return runCatchingUnlessCancelled { weather.cloudCover(endpoint, latitude, longitude) }
-            .getOrNull()
     }
 
     /**
