@@ -196,12 +196,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under way could not be stopped, and one started near the end of a check ran
   it past the sixty seconds Android allows, losing whatever it had found.
   Requests now end with the check that made them. The aurora part of a check
-  has eleven seconds for its fetches, and says "timed out" past that.
+  has eleven seconds for its fetches, and says "timed out" past that; the
+  forecast an aurora alert waits for has two seconds of its own after them,
+  as it has for a pass or a calendar notice.
 
 - **A slow comet list no longer stops the calendar check,** and old
   satellite elements no longer cost a pass check its time while new ones are
   awaited. Each is waited for two seconds; later than that it is there for
   the next check.
+
+- **A download cut short no longer leaves a copy that cannot be read.** The
+  satellite elements, comet list, forecast and aurora data were each written
+  over the copy held; a write the system ended half way left a file that
+  looked new and held nothing, and for the elements that was no pass alerts
+  for up to a day. Each is now replaced whole or not at all, and elements
+  that cannot be read are fetched again.
 
 - **A notice is not repeated when writing to the calendar fails.** What was
   said is recorded before the calendar is touched.
