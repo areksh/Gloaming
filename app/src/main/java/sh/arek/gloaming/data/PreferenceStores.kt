@@ -817,6 +817,22 @@ class PreferencesAlertStateStore(
         val coarsenings: Int get() = coarsened.get()
 
         /**
+         * Counts a coarsening once more, when the flag that goes with it has
+         * been written.
+         *
+         * A check takes the position to work at from that flag and reads
+         * [coarsenings] as it starts. The clearing-out comes before the flag
+         * (see `BootAware.saveSettings`), so a check starting between the
+         * two read the count already moved and the flag not yet: it worked
+         * at the finer position and found nothing to clear up after. Moved
+         * again here, the count that check read is no longer the count when
+         * it ends.
+         */
+        fun noteCoarsening() {
+            coarsened.incrementAndGet()
+        }
+
+        /**
          * Runs [block] with every read and update of every alert-state store
          * held off: for switching before-unlock alerting, which is the flag
          * that says which store is the right one and the move from one to the

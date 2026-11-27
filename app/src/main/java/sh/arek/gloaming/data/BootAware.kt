@@ -93,29 +93,33 @@ import kotlin.math.roundToInt
  * - the journal (`Graph.journal`, device-encrypted so that a wake before
  *   unlock can write to it): each pass check by catalogue number, name and
  *   the minute it peaks here, each calendar notice by kind, title and
- *   minute, and each verdict as it is given;
+ *   minute, and each verdict given from a notification, with the
+ *   probability and the cloud it was given under;
  * - the verdict log (`Graph.verdicts`, beside it): for an aurora alert, the
  *   cloud cover and the probability at the position the poll read; for a
  *   pass, the satellite's name, how high it peaked here, and when the alert
- *   went out. A known satellite's elevation at a known time narrows the
- *   observer to two small patches of ground, which is why the journal
- *   leaves the elevation out; this file has it. And the cloud reading taken
- *   at the precise position, which is kept out of the cache there, is in
- *   this file figure by figure for every aurora alert answered;
+ *   went out; for a calendar notice, its title and when. A known
+ *   satellite's elevation at a known time narrows the observer to two small
+ *   patches of ground, which is why the journal leaves the elevation out;
+ *   this file has it. And the cloud reading taken at the precise position,
+ *   which is kept out of the cache there, is in both files figure by
+ *   figure for the aurora alerts answered;
  * - what the widget shows of the alert state: the aurora probability at the
  *   observer's grid cell, when it was read, the last alert, and whether the
  *   reading came from AuroraWatch UK, which says the observer is in the UK;
  * - the wake record (times only), the flag for this option, and the public
  *   caches;
- * - and, until the next reading replaces it, a cloud reading at the whole
- *   degree written to the cache there by a forecast that was asked for with
- *   the option on and arrived after it was switched off.
+ * - and a cloud reading at the whole degree, written to the cache there by
+ *   a forecast that was asked for with the option on and arrived after it
+ *   was switched off. It stays until the settings are next saved, which
+ *   clears that cache while the option is off.
  *
  * And with the option on but the whole degree kept, for as long as nothing
  * overwrites it: a pass followed from a notification that was posted before
- * the switch, or a record written by a check whose process ended before it
- * could be cleared up after ([clearingAfterACoarsening]), each made at the
- * exact position.
+ * the switch, a record written by a check whose process ended before it
+ * could be cleared up after ([clearingAfterACoarsening]), or a cloud reading
+ * that was asked for at the exact position and arrived after the switch,
+ * each made at the exact position.
  *
  * Whether the journal and the verdict log move beside the position as the
  * alert state's records have is not settled. Nothing here should be read as
@@ -208,6 +212,11 @@ object BootAware {
                 // somewhere the store knows to fetch them from.
                 rehomeAlertState(context, wasOn, wasPrecise, toMirror)
                 mirror.write(toMirror)
+                // And where that made the kept position coarser, counted
+                // again now that the flag says so: see noteCoarsening.
+                if ((!wasOn || wasPrecise) && !toMirror.preciseLocationBeforeUnlock) {
+                    PreferencesAlertStateStore.noteCoarsening()
+                }
             }
         }
     }
@@ -360,9 +369,9 @@ object BootAware {
     }
 
     /**
-     * Keeps the position-made part of the alert state where the settings just
-     * saved say it belongs. After the mirror is written, so that a check that
-     * runs now looks for it in the new place.
+     * Keeps the position-made part of the alert state where the settings
+     * being saved say it belongs. Under the same lock as the mirror's write,
+     * and on which side of it depends on the direction: see [saveSettings].
      *
      * - Before-unlock alerting switched off: it goes to the
      *   credential-encrypted store, whole.

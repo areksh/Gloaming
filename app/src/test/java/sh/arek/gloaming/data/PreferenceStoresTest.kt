@@ -647,6 +647,24 @@ class PreferenceStoresTest {
     }
 
     /**
+     * A check tells which position to work at from the flag, and whether to
+     * clear up after itself from the count. Counted only as the records were
+     * cleared, before the flag was written, a check that began in between
+     * read the count after it had moved and the flag before it had: it
+     * worked at the exact position, wrote what it found into the store just
+     * cleared, and saw nothing to clear up. So the count is moved once more
+     * when the flag is in place.
+     */
+    @Test
+    fun `a coarsening can be counted again once the flag that goes with it is written`() {
+        val before = PreferencesAlertStateStore.coarsenings
+
+        PreferencesAlertStateStore.noteCoarsening()
+
+        assertEquals(before + 1, PreferencesAlertStateStore.coarsenings)
+    }
+
+    /**
      * For when the position kept before unlock is made coarser: what would
      * place the phone more closely than that goes, and what only stops the
      * app repeating itself stays.
