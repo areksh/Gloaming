@@ -354,4 +354,143 @@ class StoragePartitionTest {
             FileWeatherCache(deviceCache).read(),
         )
     }
+
+    // --- the part of the alert state that is made from the position ---
+
+    private val here = UserSettings(latitude = 55.95, longitude = -3.19)
+
+    /** A pass announced and followed, an event announced and in the calendar, and a reading the widget shows. */
+    private val told = AlertState(
+        lastPollAt = 1_000L,
+        lastProbability = 40,
+        lastPassPeakAt = 2_000L,
+        lastPassCatalogue = 25544,
+        lastIssAlertAt = 1_500L,
+        followingCatalogue = 25544,
+        followingPeakAt = 2_000L,
+        followingRisesAt = 1_800L,
+        announcedEvents = setOf("SolarEclipse|1817197223000|Tonight"),
+        syncedEvents = setOf("SolarEclipse|1817197223000|42"),
+        pendingVerdict = """{"atMillis":1}""",
+        nextPassCheckAt = 3_000L,
+        passCheckFingerprint = "0f1e2d3c",
+    )
+
+    private val madeFromThePosition = setOf(
+        "last_pass_peak_at", "last_pass_catalogue", "last_iss_alert_at",
+        "following_catalogue", "following_peak_at", "following_rises_at",
+        "announced_events", "synced_events", "pending_verdict",
+        "next_pass_check_at", "next_pass_check_fingerprint",
+    )
+
+    private fun alertState() = sh.arek.gloaming.Graph.alertState(context)
+
+    /**
+     * With before-unlock alerting off, which is how the app arrives, nothing
+     * made from the position is where a locked phone can read it: not which
+     * satellite was announced and when it peaks here, not what has been
+     * announced, not the bookmarks. Only the reading the widget shows.
+     */
+    @Test
+    fun withTheOptionOffOnlyTheReadingIsReadableBeforeUnlock() {
+        BootAware.saveSettings(context, here)
+
+        alertState().update { told }
+
+        assertEquals(emptySet<String>(), devicePreferences(context).all.keys intersect madeFromThePosition)
+        assertEquals(madeFromThePosition, credentialPreferences(context).all.keys intersect madeFromThePosition)
+        assertEquals(40, devicePreferences(context).getInt("last_probability", -1))
+        assertEquals(told, alertState().read())
+    }
+
+    /**
+     * Turning the option on brings what has been announced and synced with
+     * it, or the app would say it all again and write the calendar twice.
+     * What places the phone more closely than the whole degree now kept
+     * there does not come: the pass and its instants, the verdict, the
+     * bookmarks.
+     */
+    @Test
+    fun turningTheOptionOnBringsWhatWasAnnouncedAndLeavesWhatPlacesThePhone() {
+        BootAware.saveSettings(context, here)
+        alertState().update { told }
+
+        BootAware.saveSettings(context, here.copy(alertsBeforeUnlock = true))
+
+        val device = devicePreferences(context).all.keys
+        assertEquals(
+            setOf("last_iss_alert_at", "announced_events", "synced_events"),
+            device intersect madeFromThePosition,
+        )
+        assertEquals(emptySet<String>(), credentialPreferences(context).all.keys intersect madeFromThePosition)
+        val read = alertState().read()
+        assertEquals(told.announcedEvents, read.announcedEvents)
+        assertEquals(told.syncedEvents, read.syncedEvents)
+        assertNull(read.lastPassCatalogue)
+        assertNull(read.pendingVerdict)
+    }
+
+    /** With the exact position chosen as well, all of it comes. */
+    @Test
+    fun turningTheOptionOnWithTheExactPositionBringsAllOfIt() {
+        BootAware.saveSettings(context, here)
+        alertState().update { told }
+
+        BootAware.saveSettings(
+            context,
+            here.copy(alertsBeforeUnlock = true, preciseLocationBeforeUnlock = true),
+        )
+
+        assertEquals(told, alertState().read())
+        assertEquals(madeFromThePosition, devicePreferences(context).all.keys intersect madeFromThePosition)
+    }
+
+    /** And turning it off takes all of it back out of the weaker store, whole. */
+    @Test
+    fun turningTheOptionOffTakesItAllBackBesideThePosition() {
+        BootAware.saveSettings(
+            context,
+            here.copy(alertsBeforeUnlock = true, preciseLocationBeforeUnlock = true),
+        )
+        alertState().update { told }
+        assertEquals(madeFromThePosition, devicePreferences(context).all.keys intersect madeFromThePosition)
+
+        BootAware.saveSettings(context, here)
+
+        assertEquals(emptySet<String>(), devicePreferences(context).all.keys intersect madeFromThePosition)
+        assertEquals(told, alertState().read())
+    }
+
+    /** Choosing the whole degree after the exact position takes out what was made from the exact one. */
+    @Test
+    fun makingTheKeptPositionCoarserTakesOutWhatPlacesThePhone() {
+        val exact = here.copy(alertsBeforeUnlock = true, preciseLocationBeforeUnlock = true)
+        BootAware.saveSettings(context, exact)
+        alertState().update { told }
+
+        BootAware.saveSettings(context, exact.copy(preciseLocationBeforeUnlock = false))
+
+        val read = alertState().read()
+        assertNull(read.lastPassCatalogue)
+        assertNull(read.followingCatalogue)
+        assertNull(read.passCheckFingerprint)
+        assertEquals(told.announcedEvents, read.announcedEvents)
+    }
+
+    /**
+     * An earlier version kept all of it in the device-encrypted store. The
+     * first time it is read after an update it is moved, and nothing that
+     * was announced or synced is forgotten on the way.
+     */
+    @Test
+    fun whatAnEarlierVersionKeptBeforeUnlockIsMovedBesideThePosition() {
+        BootAware.saveSettings(context, here)
+        PreferencesAlertStateStore(devicePreferences(context)).update { told }
+        assertEquals(madeFromThePosition, devicePreferences(context).all.keys intersect madeFromThePosition)
+
+        val read = alertState().read()
+
+        assertEquals(told, read)
+        assertEquals(emptySet<String>(), devicePreferences(context).all.keys intersect madeFromThePosition)
+    }
 }

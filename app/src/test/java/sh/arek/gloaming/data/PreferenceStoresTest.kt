@@ -372,121 +372,205 @@ class PreferenceStoresTest {
 
     // --- one state, many writers ---
 
-    /**
-     * The change is made to what is stored at that moment, whoever stored it
-     * and through whichever instance - every caller builds a store of its own
-     * over the same preferences.
-     */
-    private val bookmarkKeys = setOf(
-        "next_pass_check_at",
-        "next_pass_check_fingerprint",
-        "next_event_check_at",
-        "next_event_check_fingerprint",
+    /** What the widget shows, which is read before the phone is first unlocked. */
+    private val shownKeys = setOf(
+        "last_alert_at",
+        "last_alert_probability",
+        "armed",
+        "last_poll_at",
+        "last_probability",
+        "last_reading_at",
+        "last_error",
+        "last_from_aurorawatch",
     )
 
-    private val bookmarked = AlertState(
-        lastPollAt = 1_000L,
-        nextPassCheckAt = 2_000L,
-        passCheckFingerprint = "a pass fingerprint",
-        nextEventCheckAt = 3_000L,
-        eventCheckFingerprint = "an event fingerprint",
+    private fun shownOnly(state: AlertState) = AlertState(
+        lastAlertAt = state.lastAlertAt,
+        lastAlertProbability = state.lastAlertProbability,
+        armed = state.armed,
+        lastPollAt = state.lastPollAt,
+        lastProbability = state.lastProbability,
+        lastReadingAt = state.lastReadingAt,
+        lastError = state.lastError,
+        lastFromAuroraWatch = state.lastFromAuroraWatch,
     )
 
     /**
-     * A bookmark's fingerprint is worked out from the position the poller
-     * read, to about a kilometre. The alert state is kept where the phone can
-     * read it before it is first unlocked, and nothing made from the precise
-     * position may be kept there. So the bookmarks - each instant with its
-     * fingerprint, which mean nothing apart - are kept wherever the poll's
-     * settings are, and with before-unlock alerting off that is the other
-     * store.
+     * The alert state is kept where the phone can read it before it is first
+     * unlocked, for the widget. Most of it is not the widget's and is made
+     * from the position: which pass was announced and when it peaks here,
+     * which events, what is in the calendar, a verdict's cloud, the pollers'
+     * bookmarks. With before-unlock alerting off none of that may be kept
+     * there, and nothing wants it there: no check runs before unlock. So it
+     * is kept wherever the poll's settings are, and only the aurora reading
+     * the widget shows stays.
      */
     @Test
-    fun `the pollers' bookmarks are kept where they are told to be, and nowhere else`() {
+    fun `what is made from the position is kept where it is told to be, and nowhere else`() {
         val readableBeforeUnlock = FakeSharedPreferences()
         val besideThePosition = FakeSharedPreferences()
         val store = PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }
 
-        store.update { bookmarked }
+        store.update { everyAlertFieldChanged() }
 
-        assertEquals(emptySet<String>(), readableBeforeUnlock.all.keys intersect bookmarkKeys)
-        assertEquals(bookmarkKeys, besideThePosition.all.keys)
-        assertEquals(bookmarked, PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read())
+        assertEquals(shownKeys, readableBeforeUnlock.all.keys)
+        assertEquals(emptySet<String>(), besideThePosition.all.keys intersect shownKeys)
+        assertTrue(besideThePosition.all.keys.size >= 15)
+        assertEquals(
+            everyAlertFieldChanged(),
+            PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read(),
+        )
     }
 
     /** With before-unlock alerting on the two are one store, and it is written as it always was. */
     @Test
-    fun `bookmarks told to be in the same store are kept with the rest`() {
+    fun `told to keep it all in the one store, it does`() {
         val prefs = FakeSharedPreferences()
 
-        PreferencesAlertStateStore(prefs) { prefs }.update { bookmarked }
+        PreferencesAlertStateStore(prefs) { prefs }.update { everyAlertFieldChanged() }
 
-        assertTrue(prefs.all.keys.containsAll(bookmarkKeys))
-        assertEquals(bookmarked, PreferencesAlertStateStore(prefs) { prefs }.read())
+        assertEquals(everyAlertFieldChanged(), PreferencesAlertStateStore(prefs).read())
     }
 
     /**
-     * Before first unlock the other store cannot be opened. The rest of the
-     * alert state is still read and written - the widget shows it - and the
-     * bookmarks are neither: none are reported, and those kept are as they
-     * were when the phone is unlocked.
+     * Before first unlock the other store cannot be opened. What the widget
+     * shows is still read and written. The rest is neither: none of it is
+     * reported, and what is kept is as it was once the phone is unlocked.
      */
     @Test
-    fun `with nowhere to keep bookmarks the rest is read and written and they are left alone`() {
+    fun `with the other store closed what is shown is read and written and the rest is left alone`() {
         val readableBeforeUnlock = FakeSharedPreferences()
         val besideThePosition = FakeSharedPreferences()
-        PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.update { bookmarked }
+        PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.update { everyAlertFieldChanged() }
 
         val locked = PreferencesAlertStateStore(readableBeforeUnlock) { null }
-        val seen = locked.update { it.copy(lastPollAt = 5_000L) }
+        val seen = locked.update { it.copy(lastPollAt = 5_000L, followingCatalogue = null, announcedEvents = emptySet()) }
 
-        assertEquals(AlertState(lastPollAt = 5_000L), seen)
+        assertEquals(shownOnly(everyAlertFieldChanged()).copy(lastPollAt = 5_000L), seen)
         assertEquals(
-            bookmarked.copy(lastPollAt = 5_000L),
+            everyAlertFieldChanged().copy(lastPollAt = 5_000L),
             PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read(),
         )
     }
 
     /** A store that throws when it is opened locked is a store that cannot be opened. */
     @Test
-    fun `a bookmark store that cannot be opened is no bookmark store`() {
+    fun `a store that cannot be opened is a closed one`() {
         val prefs = FakeSharedPreferences()
         val store = PreferencesAlertStateStore(prefs) { throw IllegalStateException("locked") }
 
-        val seen = store.update { bookmarked }
+        val seen = store.update { everyAlertFieldChanged() }
 
-        assertEquals(1_000L, seen.lastPollAt)
-        assertEquals(1_000L, store.read().lastPollAt)
-        assertEquals(null, store.read().nextPassCheckAt)
+        assertEquals(everyAlertFieldChanged(), seen)
+        assertEquals(shownOnly(everyAlertFieldChanged()), store.read())
     }
 
     /**
-     * An earlier build kept the bookmarks with everything else. They are not
-     * gone by, and they are taken out at the first write.
+     * An earlier build kept all of it together. What was announced, what is
+     * in the calendar and when each channel last spoke must come through an
+     * update, or the app says it all again and writes the calendar twice. So
+     * the first time the right store can be opened, what is in the wrong one
+     * is moved.
      */
     @Test
-    fun `bookmarks an earlier build left with the rest are not used, and are taken away`() {
+    fun `what an earlier build kept with the rest is moved, once, to where it belongs`() {
         val readableBeforeUnlock = FakeSharedPreferences()
-        PreferencesAlertStateStore(readableBeforeUnlock).update { bookmarked }
-        val store = PreferencesAlertStateStore(readableBeforeUnlock) { FakeSharedPreferences() }
+        PreferencesAlertStateStore(readableBeforeUnlock).update { everyAlertFieldChanged() }
+        val besideThePosition = FakeSharedPreferences()
 
-        assertEquals(AlertState(lastPollAt = 1_000L), store.read())
-        store.update { it.copy(lastPollAt = 6_000L) }
+        val read = PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read()
 
-        assertEquals(emptySet<String>(), readableBeforeUnlock.all.keys intersect bookmarkKeys)
+        assertEquals(everyAlertFieldChanged(), read)
+        assertEquals(shownKeys, readableBeforeUnlock.all.keys)
     }
 
-    /** For when before-unlock alerting is switched off, and what was made under it has to go. */
+    /** Still closed, it is not thrown away for want of somewhere to put it. */
     @Test
-    fun `forgetting the bookmarks in a store takes them and nothing else`() {
-        val prefs = FakeSharedPreferences()
-        PreferencesAlertStateStore(prefs).update { bookmarked }
+    fun `what an earlier build kept waits where it is while the other store is closed`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        PreferencesAlertStateStore(readableBeforeUnlock).update { everyAlertFieldChanged() }
+        val besideThePosition = FakeSharedPreferences()
 
-        PreferencesAlertStateStore.forgetBookmarks(prefs)
+        PreferencesAlertStateStore(readableBeforeUnlock) { null }.update { it.copy(lastPollAt = 5_000L) }
 
-        assertEquals(AlertState(lastPollAt = 1_000L), PreferencesAlertStateStore(prefs).read())
+        assertEquals(
+            everyAlertFieldChanged().copy(lastPollAt = 5_000L),
+            PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read(),
+        )
     }
 
+    /** Where both hold some, the one in the right place is the one that has been in use. */
+    @Test
+    fun `a stray copy in the wrong store does not replace what is in the right one`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        val besideThePosition = FakeSharedPreferences()
+        PreferencesAlertStateStore(readableBeforeUnlock).update { AlertState(lastPassCatalogue = 1, followingCatalogue = 2) }
+        PreferencesAlertStateStore(FakeSharedPreferences()) { besideThePosition }
+            .update { AlertState(lastPassCatalogue = 25544) }
+
+        val read = PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read()
+
+        assertEquals(25544, read.lastPassCatalogue)
+        assertEquals(2, read.followingCatalogue)
+        assertEquals(emptySet<String>(), readableBeforeUnlock.all.keys - shownKeys)
+    }
+
+    /**
+     * Switching before-unlock alerting changes which store is the right one.
+     * What has been announced and synced goes with the switch, in either
+     * direction, and nothing of it stays behind.
+     */
+    @Test
+    fun `rehoming moves all of it from one store to the other and leaves what is shown`() {
+        val from = FakeSharedPreferences()
+        val to = FakeSharedPreferences()
+        PreferencesAlertStateStore(from).update { everyAlertFieldChanged() }
+        PreferencesAlertStateStore(FakeSharedPreferences()) { to }
+            .update { AlertState(announcedComets = setOf("left from before"), followingCatalogue = 7) }
+
+        PreferencesAlertStateStore.rehome(from = from, to = to)
+
+        assertEquals(shownKeys, from.all.keys)
+        assertEquals(
+            everyAlertFieldChanged(),
+            PreferencesAlertStateStore(from) { to }.read(),
+        )
+    }
+
+    /**
+     * For when the position kept before unlock is made coarser: what would
+     * place the phone more closely than that goes, and what only stops the
+     * app repeating itself stays.
+     */
+    @Test
+    fun `forgetting what places the observer takes the passes, the verdict and the bookmarks only`() {
+        val prefs = FakeSharedPreferences()
+        PreferencesAlertStateStore(prefs).update { everyAlertFieldChanged() }
+
+        PreferencesAlertStateStore.forgetWhatPlaces(prefs)
+
+        assertEquals(
+            everyAlertFieldChanged().copy(
+                lastPassPeakAt = null,
+                lastPassCatalogue = null,
+                followingCatalogue = null,
+                followingPeakAt = null,
+                followingRisesAt = null,
+                pendingVerdict = null,
+                nextPassCheckAt = null,
+                passCheckFingerprint = null,
+                nextEventCheckAt = null,
+                eventCheckFingerprint = null,
+            ),
+            PreferencesAlertStateStore(prefs).read(),
+        )
+    }
+
+    /**
+     * The change is made to what is stored at that moment, whoever stored it
+     * and through whichever instance - every caller builds a store of its own
+     * over the same preferences.
+     */
     @Test
     fun `an update builds on what another store instance has just written`() {
         val prefs = FakeSharedPreferences()

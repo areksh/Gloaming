@@ -161,22 +161,21 @@ object Graph {
      * before unlock and one after share the same hysteresis and rate limiting
      * rather than each keeping their own, and so that the widget can read it.
      *
-     * But for the pollers' bookmarks, which are made from the position and
-     * so are kept wherever the poll's settings are: see
-     * [BootAware.bookmarkPreferences], and [BootAware] for what else in the
-     * alert state is made from the position and is still kept here.
+     * But only the part of it the widget shows. The rest is made from the
+     * position and is kept wherever the poll's settings are: see
+     * [BootAware.alertStateBesidePosition] and [PreferencesAlertStateStore].
      */
     fun alertState(context: Context): AlertStateStore {
         val application = context.applicationContext
         return PreferencesAlertStateStore(devicePreferences(application)) {
-            BootAware.bookmarkPreferences(application)
+            BootAware.alertStateBesidePosition(application)
         }
     }
 
     /**
      * The value the pass and calendar pollers key their bookmark fingerprints
      * with, from the same store [BootAware.pollSettings] reads the settings
-     * from and [BootAware.bookmarkPreferences] keeps the fingerprints in. See
+     * from and [BootAware.alertStateBesidePosition] keeps the fingerprints in. See
      * [PreferencesBookmarkSalt] for what it is and is not for.
      */
     private fun bookmarkSalt(context: Context): String = PreferencesBookmarkSalt(

@@ -795,7 +795,7 @@ data class AlertState(
      * or which has none, as every bookmark written before these existed. See
      * [sh.arek.gloaming.domain.BookmarkFingerprint]. Made from the position,
      * so kept with the bookmark wherever the poll's settings are, not always
-     * with the rest of this state: see [BootAware.bookmarkPreferences].
+     * with what the widget shows: see [BootAware.alertStateBesidePosition].
      */
     val passCheckFingerprint: String? = null,
 

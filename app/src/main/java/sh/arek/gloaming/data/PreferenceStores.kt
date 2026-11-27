@@ -456,7 +456,7 @@ class PreferencesSettingsStore(private val prefs: SharedPreferences) : SettingsS
  *
  * [prefs] is the store the poll's settings are read from - whichever
  * [BootAware.pollSettings] chooses - and the fingerprints are kept there too
- * ([BootAware.bookmarkPreferences]), so the salt hides nothing from anyone
+ * ([BootAware.alertStateBesidePosition]), so the salt hides nothing from anyone
  * who can read that store, and that is everybody who can read a fingerprint:
  * nothing logs one, and backups leave the preferences out. What keeps a
  * fingerprint from giving the position away is where it is kept. The salt
@@ -549,44 +549,60 @@ internal val SETTINGS_KEYS = listOf(
 )
 
 /**
- * The alert state, in [prefs], but for the pollers' bookmarks.
+ * The alert state: what the widget shows in [prefs], and the rest wherever
+ * the poll's settings are.
  *
- * [prefs] is device-encrypted: the alert state is read before the phone is
- * first unlocked, by the widget and by a poll that may run then. A bookmark -
- * when the pass or the calendar check is next due, and the fingerprint of
- * what that was worked out from - is made from the position, to about a
- * kilometre. So the bookmarks are kept wherever the poll's settings are: see
- * [BootAware.bookmarkPreferences]. (They are not the only part of the alert
- * state made from the position; [BootAware] lists what is still kept here.)
- * With before-unlock alerting on that is [prefs] itself, where the position
- * is the grid cell the user chose to keep there. With it off it is the
- * credential-encrypted store, beside the position, which is no loss: no
- * check runs before unlock then to want them.
+ * [prefs] is device-encrypted, because the widget reads the alert state
+ * before the phone is first unlocked, and so may a poll. What the widget
+ * shows is the aurora reading - a probability, when it was taken, whether it
+ * failed - with the latch and the last alert that decide the next one, and
+ * that stays in [prefs] whatever the settings say.
  *
- * Each instant is kept with its fingerprint, in the one store, because they
- * mean nothing apart: an instant from one check beside the fingerprint of
- * another would be a bookmark honoured for settings it was not made under.
+ * The rest is made from the position: the pass last announced and the pass
+ * being followed, by catalogue number and the instant each peaks or rises
+ * here; what has been announced and what has been written to the calendar,
+ * keyed by instants some of which are worked out here; a verdict waiting to
+ * be given, with the cloud there; when each channel last spoke; and the
+ * pollers' bookmarks, with a fingerprint of the position to about a
+ * kilometre. Nothing made from the precise position is kept where it can be
+ * read before unlock, so all of that is kept in [besidePosition]: see
+ * [BootAware.alertStateBesidePosition]. With before-unlock alerting on that
+ * is [prefs] itself, where the position is the one the user chose to keep
+ * there. With it off it is the credential-encrypted store, beside the
+ * position, which is no loss: no check runs before unlock then to want it.
  *
- * @param bookmarks the store they are kept in, asked for each time since it
- *   changes with the setting; null, or a throw, where it cannot be opened -
- *   locked, with before-unlock alerting off - and then none are reported and
- *   those kept in it are left as they are. Any in [prefs] are taken out at
- *   every write unless [prefs] is where they belong.
+ * An earlier build kept all of it in [prefs]. The first time the right store
+ * can be opened, what is in the wrong one is moved, because what has been
+ * announced and synced has to come through an update: without it the app
+ * says everything again and writes the calendar twice.
+ *
+ * @param besidePosition the store the rest is kept in, asked for each time
+ *   since it changes with the setting; null, or a throw, where it cannot be
+ *   opened - locked, with before-unlock alerting off. Then none of the rest
+ *   is reported, and nothing of it is written, moved or taken away: a change
+ *   to it made then is lost, and nothing that makes one runs then.
  */
 class PreferencesAlertStateStore(
     private val prefs: SharedPreferences,
-    private val bookmarks: () -> SharedPreferences? = { prefs },
+    private val besidePosition: () -> SharedPreferences? = { prefs },
 ) : AlertStateStore {
 
-    private fun bookmarkStore(): SharedPreferences? = runCatching { bookmarks() }.getOrNull()
+    private fun otherStore(): SharedPreferences? = runCatching { besidePosition() }.getOrNull()
 
-    override fun read(): AlertState = read(bookmarkStore())
+    override fun read(): AlertState {
+        val beside = otherStore()
+        if (misplaced(beside)) synchronized(LOCK) { settle(beside) }
+        return read(beside)
+    }
 
-    private fun read(marks: SharedPreferences?): AlertState {
+    private fun read(beside: SharedPreferences?): AlertState {
         val lastAlertAt = prefs.getLong(KEY_LAST_ALERT_AT, UNSET)
         val lastPollAt = prefs.getLong(KEY_LAST_POLL_AT, UNSET)
         val lastAlertProbability = prefs.getInt(KEY_LAST_ALERT_PROBABILITY, -1)
         val lastProbability = prefs.getInt(KEY_LAST_PROBABILITY, -1)
+        fun instant(key: String): Long? = beside?.getLong(key, UNSET)?.takeIf { it != UNSET }
+        fun number(key: String): Int? = beside?.getInt(key, -1)?.takeIf { it >= 0 }
+        fun set(key: String): Set<String> = beside?.getStringSet(key, emptySet()).orEmpty()
         return AlertState(
             lastAlertAt = if (lastAlertAt == UNSET) null else lastAlertAt,
             lastAlertProbability = lastAlertProbability.takeIf { it >= 0 },
@@ -596,36 +612,33 @@ class PreferencesAlertStateStore(
             lastReadingAt = prefs.getLong(KEY_LAST_READING_AT, UNSET).takeIf { it != UNSET },
             lastError = prefs.getString(KEY_LAST_ERROR, null),
             lastFromAuroraWatch = prefs.getBoolean(KEY_LAST_FROM_AURORAWATCH, false),
-            lastPassPeakAt = prefs.getLong(KEY_LAST_PASS_PEAK_AT, UNSET).takeIf { it != UNSET },
-            lastIssAlertAt = prefs.getLong(KEY_LAST_ISS_ALERT_AT, UNSET).takeIf { it != UNSET },
-            lastBrightAlertAt = prefs.getLong(KEY_LAST_BRIGHT_ALERT_AT, UNSET)
-                .takeIf { it != UNSET },
-            lastTrainAlertAt = prefs.getLong(KEY_LAST_TRAIN_ALERT_AT, UNSET)
-                .takeIf { it != UNSET },
-            nextPassCheckAt = marks?.getLong(KEY_NEXT_PASS_CHECK_AT, UNSET)?.takeIf { it != UNSET },
-            passCheckFingerprint = marks?.getString(KEY_PASS_CHECK_FINGERPRINT, null),
-            eventCheckFingerprint = marks?.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
-            announcedEvents = prefs.getStringSet(KEY_ANNOUNCED_EVENTS, emptySet()).orEmpty(),
-            announcedComets = prefs.getStringSet(KEY_ANNOUNCED_COMETS, emptySet()).orEmpty(),
+            lastPassPeakAt = instant(KEY_LAST_PASS_PEAK_AT),
+            lastIssAlertAt = instant(KEY_LAST_ISS_ALERT_AT),
+            lastBrightAlertAt = instant(KEY_LAST_BRIGHT_ALERT_AT),
+            lastTrainAlertAt = instant(KEY_LAST_TRAIN_ALERT_AT),
+            nextPassCheckAt = instant(KEY_NEXT_PASS_CHECK_AT),
+            passCheckFingerprint = beside?.getString(KEY_PASS_CHECK_FINGERPRINT, null),
+            eventCheckFingerprint = beside?.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
+            announcedEvents = set(KEY_ANNOUNCED_EVENTS),
+            announcedComets = set(KEY_ANNOUNCED_COMETS),
             // "when|name": the time first, because a name could hold anything.
-            fadedComets = prefs.getStringSet(KEY_FADED_COMETS, emptySet()).orEmpty()
+            fadedComets = set(KEY_FADED_COMETS)
                 .mapNotNull { entry ->
                     val at = entry.substringBefore('|').toLongOrNull() ?: return@mapNotNull null
                     entry.substringAfter('|', "").takeIf { it.isNotEmpty() }?.let { it to at }
                 }
                 .toMap(),
-            syncedEvents = prefs.getStringSet(KEY_SYNCED_EVENTS, emptySet()).orEmpty(),
+            syncedEvents = set(KEY_SYNCED_EVENTS),
             // By name, as the setting is; a name this build does not know
             // reads as not known, which clears nothing.
             syncedDestination = CalendarSync.entries
-                .firstOrNull { it.name == prefs.getString(KEY_SYNCED_DESTINATION, null) },
-            pendingVerdict = prefs.getString(KEY_PENDING_VERDICT, null),
-            nextEventCheckAt = marks?.getLong(KEY_NEXT_EVENT_CHECK_AT, UNSET)?.takeIf { it != UNSET },
-            lastPassCatalogue = prefs.getInt(KEY_LAST_PASS_CATALOGUE, -1).takeIf { it >= 0 },
-            followingCatalogue = prefs.getInt(KEY_FOLLOWING_CATALOGUE, -1).takeIf { it >= 0 },
-            followingPeakAt = prefs.getLong(KEY_FOLLOWING_PEAK_AT, UNSET).takeIf { it != UNSET },
-            followingRisesAt = prefs.getLong(KEY_FOLLOWING_RISES_AT, UNSET)
-                .takeIf { it != UNSET },
+                .firstOrNull { it.name == beside?.getString(KEY_SYNCED_DESTINATION, null) },
+            pendingVerdict = beside?.getString(KEY_PENDING_VERDICT, null),
+            nextEventCheckAt = instant(KEY_NEXT_EVENT_CHECK_AT),
+            lastPassCatalogue = number(KEY_LAST_PASS_CATALOGUE),
+            followingCatalogue = number(KEY_FOLLOWING_CATALOGUE),
+            followingPeakAt = instant(KEY_FOLLOWING_PEAK_AT),
+            followingRisesAt = instant(KEY_FOLLOWING_RISES_AT),
         )
     }
 
@@ -642,54 +655,136 @@ class PreferencesAlertStateStore(
     override fun update(change: (AlertState) -> AlertState): AlertState = synchronized(LOCK) {
         // Asked for once, for the read and the write both. Asked for twice it
         // could be closed for the read and open for the write - the phone
-        // unlocked in between - and the bookmarks the read could not see
-        // would be written back as none.
-        val marks = bookmarkStore()
-        val current = read(marks)
+        // unlocked in between - and what the read could not see would be
+        // written back as nothing.
+        val beside = otherStore()
+        settle(beside)
+        val current = read(beside)
         val next = change(current)
-        if (next != current) write(next, marks)
+        if (next != current) write(next, beside)
         next
+    }
+
+    /** Whether [prefs] holds any of what belongs in [beside], which is another store. */
+    private fun misplaced(beside: SharedPreferences?): Boolean =
+        beside != null && beside !== prefs && BESIDE_POSITION_KEYS.any(prefs::contains)
+
+    /**
+     * Moves what an earlier build kept in [prefs] to [beside], where that is
+     * another store and is open. What [beside] already holds stays: it is the
+     * copy that has been in use. Under [LOCK].
+     *
+     * Into the right store first and out of the wrong one second, so that a
+     * process ended between the two leaves both copies, and the next call
+     * finishes the job, where the other order would leave neither.
+     */
+    private fun settle(beside: SharedPreferences?) {
+        if (!misplaced(beside) || beside == null) return
+        val found = prefs.all.filterKeys { it in BESIDE_POSITION_KEYS }
+        beside.edit().apply {
+            found.forEach { (key, value) -> if (!beside.contains(key)) putAny(key, value) }
+        }.apply()
+        prefs.edit().apply { found.keys.forEach(::remove) }.apply()
     }
 
     companion object {
         private val LOCK = Any()
 
+        private val BOOKMARK_KEYS = setOf(
+            KEY_NEXT_PASS_CHECK_AT,
+            KEY_PASS_CHECK_FINGERPRINT,
+            KEY_NEXT_EVENT_CHECK_AT,
+            KEY_EVENT_CHECK_FINGERPRINT,
+        )
+
         /**
-         * Takes the bookmarks out of [prefs], and nothing else: for when
-         * before-unlock alerting is switched off or the position kept under
-         * it is made coarser, and what was made from the position as it was
-         * has to leave the weaker store with the rest; and for a store an
-         * earlier build left some in.
+         * What places the observer more closely than a grid cell does: a
+         * pass by catalogue number with the instant it peaks or rises here,
+         * a verdict's cloud and elevation, and the bookmarks' fingerprints.
          */
-        fun forgetBookmarks(prefs: SharedPreferences) {
-            prefs.edit().removeBookmarks().apply()
+        private val PLACING_KEYS = BOOKMARK_KEYS + setOf(
+            KEY_LAST_PASS_PEAK_AT,
+            KEY_LAST_PASS_CATALOGUE,
+            KEY_FOLLOWING_CATALOGUE,
+            KEY_FOLLOWING_PEAK_AT,
+            KEY_FOLLOWING_RISES_AT,
+            KEY_PENDING_VERDICT,
+        )
+
+        /**
+         * Everything in the alert state that is made from the position, and
+         * so is kept beside it. All of it but what the widget shows.
+         */
+        internal val BESIDE_POSITION_KEYS = PLACING_KEYS + setOf(
+            KEY_LAST_ISS_ALERT_AT,
+            KEY_LAST_BRIGHT_ALERT_AT,
+            KEY_LAST_TRAIN_ALERT_AT,
+            KEY_ANNOUNCED_EVENTS,
+            KEY_ANNOUNCED_COMETS,
+            KEY_FADED_COMETS,
+            KEY_SYNCED_EVENTS,
+            KEY_SYNCED_DESTINATION,
+        )
+
+        /**
+         * Moves what is made from the position out of [from] and into [to],
+         * replacing whatever of it [to] held: for when before-unlock alerting
+         * is switched, which changes the store it belongs in. It has to go
+         * with the switch, in either direction. Left behind, the app would
+         * no longer know what it had announced or written to the calendar,
+         * and would do both again.
+         *
+         * Switched on, this is a copy of records made at the precise
+         * position into the store readable before unlock, which the option's
+         * own description says. What is made after that is made from the
+         * position kept there.
+         */
+        fun rehome(from: SharedPreferences, to: SharedPreferences) {
+            if (from === to) return
+            synchronized(LOCK) {
+                val moving = from.all.filterKeys { it in BESIDE_POSITION_KEYS }
+                // Nothing to move is nothing to do, and not a reason to empty
+                // [to]: a read in the moment before this may already have
+                // settled it there.
+                if (moving.isEmpty()) return
+                to.edit().apply {
+                    BESIDE_POSITION_KEYS.forEach(::remove)
+                    moving.forEach { (key, value) -> putAny(key, value) }
+                }.apply()
+                from.edit().apply { BESIDE_POSITION_KEYS.forEach(::remove) }.apply()
+            }
         }
 
-        private fun SharedPreferences.Editor.removeBookmarks(): SharedPreferences.Editor = apply {
-            remove(KEY_NEXT_PASS_CHECK_AT)
-            remove(KEY_PASS_CHECK_FINGERPRINT)
-            remove(KEY_NEXT_EVENT_CHECK_AT)
-            remove(KEY_EVENT_CHECK_FINGERPRINT)
+        /**
+         * Takes out of [prefs] what places the observer more closely than a
+         * grid cell: for when the position kept before unlock is made
+         * coarser, and what was made from the finer one has to leave with
+         * it. What only stops the app repeating itself - what was announced,
+         * what was synced, when each channel last spoke - stays, though some
+         * of those keys carry an instant worked out at the finer position:
+         * losing them costs every notice and calendar entry a second time.
+         */
+        fun forgetWhatPlaces(prefs: SharedPreferences) {
+            synchronized(LOCK) {
+                prefs.edit().apply { PLACING_KEYS.forEach(::remove) }.apply()
+            }
         }
 
-        private fun SharedPreferences.Editor.putBookmarks(state: AlertState): SharedPreferences.Editor = apply {
-            state.nextPassCheckAt?.let { putLong(KEY_NEXT_PASS_CHECK_AT, it) }
-                ?: remove(KEY_NEXT_PASS_CHECK_AT)
-            state.passCheckFingerprint?.let { putString(KEY_PASS_CHECK_FINGERPRINT, it) }
-                ?: remove(KEY_PASS_CHECK_FINGERPRINT)
-            state.nextEventCheckAt?.let { putLong(KEY_NEXT_EVENT_CHECK_AT, it) }
-                ?: remove(KEY_NEXT_EVENT_CHECK_AT)
-            state.eventCheckFingerprint?.let { putString(KEY_EVENT_CHECK_FINGERPRINT, it) }
-                ?: remove(KEY_EVENT_CHECK_FINGERPRINT)
+        /** Puts back a value as the type it was read as. */
+        private fun SharedPreferences.Editor.putAny(key: String, value: Any?) {
+            when (value) {
+                is Long -> putLong(key, value)
+                is Int -> putInt(key, value)
+                is Boolean -> putBoolean(key, value)
+                is String -> putString(key, value)
+                is Set<*> -> putStringSet(key, value.filterIsInstance<String>().toSet())
+                else -> remove(key)
+            }
         }
     }
 
-    private fun write(state: AlertState, marks: SharedPreferences?) {
-        // Queued behind the edit below, which is at the end of this function:
-        // see there for why the order matters.
-        val bookmarksElsewhere = marks?.takeIf { it !== prefs }
+    private fun write(state: AlertState, beside: SharedPreferences?) {
         prefs.edit().apply {
-            if (marks === prefs) putBookmarks(state) else removeBookmarks()
             state.lastAlertAt?.let { putLong(KEY_LAST_ALERT_AT, it) } ?: remove(KEY_LAST_ALERT_AT)
             state.lastAlertProbability?.let { putInt(KEY_LAST_ALERT_PROBABILITY, it) }
                 ?: remove(KEY_LAST_ALERT_PROBABILITY)
@@ -700,41 +795,42 @@ class PreferencesAlertStateStore(
             state.lastReadingAt?.let { putLong(KEY_LAST_READING_AT, it) } ?: remove(KEY_LAST_READING_AT)
             state.lastError?.let { putString(KEY_LAST_ERROR, it) } ?: remove(KEY_LAST_ERROR)
             putBoolean(KEY_LAST_FROM_AURORAWATCH, state.lastFromAuroraWatch)
-            state.lastPassPeakAt?.let { putLong(KEY_LAST_PASS_PEAK_AT, it) }
-                ?: remove(KEY_LAST_PASS_PEAK_AT)
-            state.lastIssAlertAt?.let { putLong(KEY_LAST_ISS_ALERT_AT, it) }
-                ?: remove(KEY_LAST_ISS_ALERT_AT)
-            state.lastBrightAlertAt?.let { putLong(KEY_LAST_BRIGHT_ALERT_AT, it) }
-                ?: remove(KEY_LAST_BRIGHT_ALERT_AT)
-            state.lastTrainAlertAt?.let { putLong(KEY_LAST_TRAIN_ALERT_AT, it) }
-                ?: remove(KEY_LAST_TRAIN_ALERT_AT)
-            // A defensive copy: SharedPreferences keeps the very set handed to
-            // it and hands the same instance back on read, so a later mutation
-            // of ours would silently rewrite what is on disk.
-            putStringSet(KEY_ANNOUNCED_EVENTS, state.announcedEvents.toSet())
-            putStringSet(KEY_ANNOUNCED_COMETS, state.announcedComets.toSet())
-            putStringSet(KEY_FADED_COMETS, state.fadedComets.mapTo(mutableSetOf()) { "${it.value}|${it.key}" })
-            putStringSet(KEY_SYNCED_EVENTS, state.syncedEvents.toSet())
-            state.syncedDestination?.let { putString(KEY_SYNCED_DESTINATION, it.name) }
-                ?: remove(KEY_SYNCED_DESTINATION)
-            state.pendingVerdict?.let { putString(KEY_PENDING_VERDICT, it) }
-                ?: remove(KEY_PENDING_VERDICT)
-            state.lastPassCatalogue?.let { putInt(KEY_LAST_PASS_CATALOGUE, it) }
-                ?: remove(KEY_LAST_PASS_CATALOGUE)
-            state.followingCatalogue?.let { putInt(KEY_FOLLOWING_CATALOGUE, it) }
-                ?: remove(KEY_FOLLOWING_CATALOGUE)
-            state.followingPeakAt?.let { putLong(KEY_FOLLOWING_PEAK_AT, it) }
-                ?: remove(KEY_FOLLOWING_PEAK_AT)
-            state.followingRisesAt?.let { putLong(KEY_FOLLOWING_RISES_AT, it) }
-                ?: remove(KEY_FOLLOWING_RISES_AT)
+            // The rest in the same edit, where this is the store for it.
+            if (beside === prefs) putBesidePosition(state)
         }.apply()
-        // The bookmarks in their own store, where that is another one, and
-        // after the rest. The two files are written in the order asked, and
-        // a process ended between them keeps the first only. The rest
-        // without its bookmark is a check that looks again, which costs a
-        // sweep; a new bookmark without the rest would be a pass recorded as
-        // not yet announced with the check that would announce it resting.
-        // Where their store cannot be opened they are not written at all.
-        bookmarksElsewhere?.edit()?.putBookmarks(state)?.apply()
+        // And after what is shown, where it is another store. The two files
+        // are written in the order asked, and a process ended between them
+        // keeps the first only. What is shown without the rest is a check
+        // that looks again; the rest without what is shown would be an alert
+        // recorded as sent beside a latch that says it was not.
+        // Where the other store is closed, nothing of the rest is written.
+        if (beside != null && beside !== prefs) beside.edit().putBesidePosition(state).apply()
+    }
+
+    private fun SharedPreferences.Editor.putBesidePosition(state: AlertState): SharedPreferences.Editor = apply {
+        fun instant(key: String, value: Long?) { value?.let { putLong(key, it) } ?: remove(key) }
+        fun number(key: String, value: Int?) { value?.let { putInt(key, it) } ?: remove(key) }
+        fun text(key: String, value: String?) { value?.let { putString(key, it) } ?: remove(key) }
+        instant(KEY_LAST_PASS_PEAK_AT, state.lastPassPeakAt)
+        number(KEY_LAST_PASS_CATALOGUE, state.lastPassCatalogue)
+        instant(KEY_LAST_ISS_ALERT_AT, state.lastIssAlertAt)
+        instant(KEY_LAST_BRIGHT_ALERT_AT, state.lastBrightAlertAt)
+        instant(KEY_LAST_TRAIN_ALERT_AT, state.lastTrainAlertAt)
+        // A defensive copy: SharedPreferences keeps the very set handed to
+        // it and hands the same instance back on read, so a later mutation
+        // of ours would silently rewrite what is on disk.
+        putStringSet(KEY_ANNOUNCED_EVENTS, state.announcedEvents.toSet())
+        putStringSet(KEY_ANNOUNCED_COMETS, state.announcedComets.toSet())
+        putStringSet(KEY_FADED_COMETS, state.fadedComets.mapTo(mutableSetOf()) { "${it.value}|${it.key}" })
+        putStringSet(KEY_SYNCED_EVENTS, state.syncedEvents.toSet())
+        text(KEY_SYNCED_DESTINATION, state.syncedDestination?.name)
+        text(KEY_PENDING_VERDICT, state.pendingVerdict)
+        instant(KEY_NEXT_PASS_CHECK_AT, state.nextPassCheckAt)
+        text(KEY_PASS_CHECK_FINGERPRINT, state.passCheckFingerprint)
+        instant(KEY_NEXT_EVENT_CHECK_AT, state.nextEventCheckAt)
+        text(KEY_EVENT_CHECK_FINGERPRINT, state.eventCheckFingerprint)
+        number(KEY_FOLLOWING_CATALOGUE, state.followingCatalogue)
+        instant(KEY_FOLLOWING_PEAK_AT, state.followingPeakAt)
+        instant(KEY_FOLLOWING_RISES_AT, state.followingRisesAt)
     }
 }

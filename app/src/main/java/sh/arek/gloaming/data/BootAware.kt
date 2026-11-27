@@ -24,10 +24,11 @@ import kotlin.math.roundToInt
  * - **Caches** (manifest, status, grid) always live in device-encrypted
  *   storage. They are public data fetched from a public endpoint, so there is
  *   nothing to protect.
- * - **Alert state** likewise, but for the pollers' bookmarks below. It began
- *   as timestamps, a probability and a latch, with nothing in it to protect,
- *   and has since grown things that are made from the position: see "Not yet
- *   so" at the end.
+ * - **Alert state**, as far as the widget shows it, likewise: the aurora
+ *   reading (a probability, when it was taken, whether it failed) and the
+ *   latch and last alert that decide the next one. The rest of the alert
+ *   state is made from the position and follows the poll's settings: see
+ *   below.
  * - **Settings used by the poll** live in device-encrypted storage only when
  *   before-unlock alerting is switched on, and then carry the observer's
  *   *grid cell* rather than the position typed in.
@@ -50,46 +51,40 @@ import kotlin.math.roundToInt
  *   Backups exclude it.
  * - **The precise position** never leaves credential-encrypted storage, and
  *   nor does the cloud reading taken at it - see [weatherCacheContext].
- * - **The pollers' bookmarks** are part of the alert state and are made from
- *   the position: when the pass and the calendar checks are next due, each
- *   with a fingerprint of what that was worked out from
- *   (`passCheckFingerprint`, `eventCheckFingerprint`), which is the position
- *   to a hundredth of a degree - about a kilometre - and the settings that
- *   poller reads. They are kept wherever the poll's settings are, by
- *   [bookmarkPreferences]: credential-encrypted with before-unlock alerting
- *   off, where no check runs before unlock to want them; device-encrypted
- *   with it on, where the position they are made from is the one the mirror
- *   beside them already holds - the grid cell, or the position as typed
- *   where the user chose to keep that there. Turning the option off takes
- *   them out of the device-encrypted store with the mirror, and so does
- *   making the mirror's position coarser.
+ * - **The rest of the alert state** is made from the position: the pass
+ *   last announced and the pass being followed, by catalogue number and the
+ *   instant each peaks or rises here; what has been announced and what has
+ *   been written to the calendar, keyed by instants some of which are worked
+ *   out here; a verdict waiting to be given, with the cloud there; when each
+ *   channel last spoke; and the pollers' bookmarks, each with a fingerprint
+ *   of the position to about a kilometre and the settings that poller
+ *   reads. It is kept wherever the poll's settings are, by
+ *   [alertStateBesidePosition]: credential-encrypted with before-unlock
+ *   alerting off, where no check runs before unlock to want it;
+ *   device-encrypted with it on, where the position it is made from is the
+ *   one the mirror beside it holds.
  *
- *   Each fingerprint is keyed with a random salt kept in the same store
- *   ([PreferencesBookmarkSalt]). Kept beside the fingerprint the salt hides
- *   nothing, and it is not what protects the position: where the bookmark is
- *   kept is.
+ *   It moves with the option, because it is what stops the app announcing
+ *   everything again and writing the calendar twice (see [saveSettings]).
+ *   Switched off, all of it goes back beside the position. Switched on, it
+ *   comes to the device-encrypted store, though it was made at the precise
+ *   position - which the option's description says - less what would place
+ *   the observer more closely than the position now kept there: the pass
+ *   and its instants, the verdict and the bookmarks stay behind unless the
+ *   exact position was chosen too, and are taken out again if that choice
+ *   is withdrawn. What does come across, and stays, is what was announced
+ *   and synced and when each channel last spoke; a few of those keys carry
+ *   an instant worked out at the precise position.
  *
- * **Not yet so.** The rest of the alert state is device-encrypted whatever
- * the option says, and with the option off these parts of it are made from
- * the precise position all the same, as they have been since they were
- * added:
+ *   Each bookmark's fingerprint is keyed with a random salt kept in the same
+ *   store ([PreferencesBookmarkSalt]). Kept beside the fingerprint the salt
+ *   hides nothing, and it is not what protects the position: where the
+ *   bookmark is kept is.
  *
- * - the pass last announced and the pass being followed: a catalogue number
- *   with the instant it peaks or rises here (`lastPassPeakAt`,
- *   `lastPassCatalogue`, `followingCatalogue`, `followingPeakAt`,
- *   `followingRisesAt`). Set against the public elements those place the
- *   observer far more closely than a grid cell;
- * - the keys of what has been announced (`announcedEvents`), which carry an
- *   event's instant, and for some kinds - noctilucent cloud, a solar
- *   eclipse's local maximum, an occultation - that instant is worked out at
- *   the observer's position;
- * - a pending verdict (`pendingVerdict`), which carries the cloud cover
- *   there and how high the display stood;
- * - and, coarser, the aurora probability at the observer's grid cell.
- *
- * Whether those move beside the position too, or the rule is drawn round
- * them, is not settled. Nothing here should be read as saying that no trace
- * of the position can be found before first unlock with the option off.
+ * **What is still readable before first unlock with the option off:** the
+ * aurora probability at the observer's grid cell and when it was read, which
+ * the widget shows. It is the figure on the widget itself, and a whole-degree
+ * cell is the most it could give away.
  */
 object BootAware {
 
@@ -135,22 +130,17 @@ object BootAware {
         // Read before it is overwritten: coarsening the mirror has to take the
         // cloud reading with it, and only the old value says whether the
         // reading was taken at a finer position than the new one allows.
-        val wasPrecise = mirror.read().preciseLocationBeforeUnlock
+        val before = mirror.read()
+        val wasOn = before.alertsBeforeUnlock
+        val wasPrecise = before.preciseLocationBeforeUnlock
         val toMirror = mirrorOf(settings)
         if (wasPrecise && toMirror?.preciseLocationBeforeUnlock != true) {
             FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
-            // The bookmarks kept beside the mirror were made from the finer
-            // position too. Without them the next checks look again.
-            PreferencesAlertStateStore.forgetBookmarks(devicePreferences(context))
         }
         if (toMirror == null) {
             mirror.clear()
             // The held outlook names the grid cell, so it goes with the mirror.
             PreferencesOutlookStore(devicePreferences(context)).clear()
-            // And the pollers' bookmarks, which were made from that cell while
-            // the option was on and kept here; with it off they are kept
-            // beside the position. See bookmarkPreferences.
-            PreferencesAlertStateStore.forgetBookmarks(devicePreferences(context))
             // The cloud reading goes with it. It was taken at the mirror's
             // whole degree, so leaving it would keep a position in the weaker
             // store after the user opted out of having one there - the same
@@ -162,6 +152,7 @@ object BootAware {
         } else {
             mirror.write(toMirror)
         }
+        rehomeAlertState(context, wasOn, wasPrecise, toMirror)
     }
 
     /**
@@ -252,16 +243,51 @@ object BootAware {
         if (beforeUnlockEnabled(context)) PreferencesSettingsStore(devicePreferences(context)).read() else null
 
     /**
-     * Where the pollers' bookmarks are kept: the store [pollSettings] reads
-     * from, since a bookmark is made from the position in those settings. Null
-     * where that store cannot be opened - before first unlock, with
-     * before-unlock alerting off - which is also when nothing wants them.
-     * See [PreferencesAlertStateStore].
+     * Where the part of the alert state that is made from the position is
+     * kept: the store [pollSettings] reads from, since it is made from the
+     * position in those settings. Null where that store cannot be opened -
+     * before first unlock, with before-unlock alerting off - which is also
+     * when nothing wants it. See [PreferencesAlertStateStore].
      */
-    fun bookmarkPreferences(context: Context): SharedPreferences? = when {
+    fun alertStateBesidePosition(context: Context): SharedPreferences? = when {
         beforeUnlockEnabled(context) -> devicePreferences(context)
         isUnlocked(context) -> credentialPreferences(context)
         else -> null
+    }
+
+    /**
+     * Keeps the position-made part of the alert state where the settings just
+     * saved say it belongs. After the mirror is written, so that a check that
+     * runs now looks for it in the new place.
+     *
+     * - Before-unlock alerting switched off: it goes to the
+     *   credential-encrypted store, whole.
+     * - Switched on: it comes to the device-encrypted store, so that what has
+     *   been announced and written to the calendar is not done again - the
+     *   option's description says as much. Less what places the observer
+     *   more closely than the position now kept there: a pass's instants and
+     *   a verdict's cloud are left behind unless the exact position was
+     *   chosen too.
+     * - Left on with the kept position made coarser: the same is taken out
+     *   of the device-encrypted store, for the same reason.
+     *
+     * A check whose last write lands between the mirror's write and this can
+     * have its record of one notice lost or left in the old store. That is a
+     * switch thrown in the same instant as an alert, and costs at most that
+     * notice a second time.
+     */
+    private fun rehomeAlertState(context: Context, wasOn: Boolean, wasPrecise: Boolean, toMirror: UserSettings?) {
+        val device = devicePreferences(context)
+        val isOn = toMirror != null
+        val precise = toMirror?.preciseLocationBeforeUnlock == true
+        when {
+            wasOn && !isOn -> PreferencesAlertStateStore.rehome(from = device, to = credentialPreferences(context))
+            !wasOn && isOn -> {
+                PreferencesAlertStateStore.rehome(from = credentialPreferences(context), to = device)
+                if (!precise) PreferencesAlertStateStore.forgetWhatPlaces(device)
+            }
+            isOn && wasPrecise && !precise -> PreferencesAlertStateStore.forgetWhatPlaces(device)
+        }
     }
 
     /** Settings for the polling path, from whichever store is authoritative. */
