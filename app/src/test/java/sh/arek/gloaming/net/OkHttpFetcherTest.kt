@@ -260,6 +260,42 @@ class OkHttpFetcherTest {
      */
     private class Ended(val threw: Throwable?, val returned: HttpResult?, val millisAfterCancel: Long)
 
+    /**
+     * Not everything that goes wrong inside a call is an IOException.
+     * Android's resolver throws a SecurityException when the app is refused
+     * the network - which a firewall on the phone does to it, per app - and
+     * OkHttp hands a call's own caller an IOException for that and then
+     * throws the original again on its own thread, where nothing catches it.
+     * On Android that ends the process: on every wake, before the pass and
+     * calendar checks that could have run from what is held.
+     */
+    @Test
+    fun `a fault inside a call that is not an IOException fails the fetch and nothing else`() {
+        val refused = object : okhttp3.Dns {
+            override fun lookup(hostname: String): List<java.net.InetAddress> =
+                throw SecurityException("Permission denied (missing INTERNET permission?)")
+        }
+        val client = OkHttpFetcher.defaultClient().newBuilder().dns(refused).build()
+        val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val before = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { _, thrown -> uncaught += thrown }
+        try {
+            val failure = runCatching {
+                runBlocking { OkHttpFetcher(client).get("https://sky.arek.sh/v1/status.json") }
+            }.exceptionOrNull()
+
+            // Its threads have then said everything they are going to say.
+            client.dispatcher.executorService.shutdown()
+            client.dispatcher.executorService.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
+
+            assertTrue("failed as $failure", failure is IOException)
+            assertTrue("did not say why: ${failure?.message}", failure?.message.orEmpty().contains("Permission denied"))
+            assertEquals(emptyList<Throwable>(), uncaught.toList())
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(before)
+        }
+    }
+
     private fun cancelledFetch(fetcher: HttpFetcher, cancelWhen: () -> Unit): Ended = runBlocking {
         var threw: Throwable? = null
         var returned: HttpResult? = null

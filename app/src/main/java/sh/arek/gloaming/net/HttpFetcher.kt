@@ -6,6 +6,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -37,7 +38,8 @@ interface HttpFetcher {
      *
      * @param etag the ETag of the copy already held, or null to fetch
      *   unconditionally.
-     * @throws IOException on any transport failure or unsuccessful status.
+     * @throws IOException on any transport failure or unsuccessful status,
+     *   and on any other fault inside the call.
      *   Not when the caller is cancelled: that ends the fetch, and surfaces
      *   as the cancellation it is.
      */
@@ -64,10 +66,17 @@ suspend fun HttpFetcher.getBytes(url: String): ByteArray =
  * fetched in the clear in a build that ships.
  */
 class OkHttpFetcher(
-    private val client: OkHttpClient = defaultClient(),
+    client: OkHttpClient = defaultClient(),
     private val userAgent: String = DEFAULT_USER_AGENT,
     private val cleartextAllowed: Boolean = false,
 ) : HttpFetcher {
+
+    /**
+     * The client given, with [NothingButIo] outermost - added here rather
+     * than in [defaultClient], so that no client this is built with can be
+     * without it. Same pool, same threads.
+     */
+    private val client: OkHttpClient = client.newBuilder().addInterceptor(NothingButIo).build()
 
     /**
      * Cancellable, which a blocking `execute()` was not: a coroutine waiting
@@ -140,6 +149,31 @@ class OkHttpFetcher(
      */
     private fun transport(url: String, cause: IOException): IOException =
         IOException("GET $url failed: ${cause.describe()}", cause)
+
+    /**
+     * Turns any fault inside a call that is not an IOException into one.
+     *
+     * An enqueued call that throws anything else is failed with an
+     * IOException for whoever is waiting on it, and then OkHttp throws the
+     * original again on its own dispatcher thread, where nothing catches it:
+     * on Android that is the end of the process. And such faults are not
+     * exotic. Android's resolver throws a SecurityException when the app is
+     * refused the network, which a per-app firewall does to it on every
+     * request; the process then died on every wake, in the aurora stage,
+     * before the pass and calendar checks that could have run from what is
+     * held. A blocking `execute()` handed the same exception to its caller,
+     * who recorded a failed fetch, and this puts that back.
+     *
+     * An application interceptor, so everything a call does - resolving,
+     * connecting, the handshake, the exchange - is inside it.
+     */
+    private object NothingButIo : Interceptor {
+        override fun intercept(chain: Interceptor.Chain): Response = try {
+            chain.proceed(chain.request())
+        } catch (fault: RuntimeException) {
+            throw IOException(fault.message ?: fault.javaClass.simpleName, fault)
+        }
+    }
 
     /** A response this refused, which already carries its URL and its reason. */
     private class Refusal(message: String) : IOException(message)
