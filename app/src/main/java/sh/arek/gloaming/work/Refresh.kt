@@ -135,23 +135,29 @@ object Refresh {
      * - two seconds - short of their stage's share: the cloud forecast is
      * asked for after them, only when they have found something to announce,
      * and it gets those two seconds inside the stage, by a clock of its own.
-     * So the pass stage is the sweep's fourteen seconds and the forecast's
-     * two, and the calendar stage the build's fourteen and the forecast's two.
+     * The comet document is fetched before the build, under a clock of its
+     * own too ([sh.arek.gloaming.domain.EventPoller.COMET_ALLOWANCE_MILLIS]),
+     * and the build's deadline is counted from after it. So the pass stage is
+     * the sweep's fourteen seconds and the forecast's two, and the calendar
+     * stage the comets' two, the build's fourteen and the forecast's two.
      *
      * Measured on a Pixel 8a, one complete poll: the pass check took 7.45s
      * against its twelve, and the calendar check took 11.64s against an earlier
      * budget of eight - over it, uncancelled, and completing anyway. The eight
      * was a guess, and an unenforceable guess reads in the source as a
-     * guarantee. The build is given fourteen, and the forecast two more.
+     * guarantee. The build is given fourteen, and the comets and the forecast
+     * two each.
      *
      * The aurora stage gave up five seconds to make room for that, eighteen
-     * to thirteen. It is three small fetches that take a second or two between
-     * them, and its share does not cut a fetch under way short; what it bounds
-     * is the start of the next one. The time went to the sweep, which is
-     * arithmetic that cannot be hurried and on an idle phone needs over eleven
-     * seconds for the near hours alone.
+     * to thirteen, and two more for the comets' allowance, to eleven. It is
+     * three small fetches that take a second or two between them, and its
+     * share does not cut a fetch under way short; what it bounds is the start
+     * of the next one. The time went to the sweep, which is arithmetic that
+     * cannot be hurried and on an idle phone needs over eleven seconds for the
+     * near hours alone, and to the calendar stage, so that a slow comet fetch
+     * no longer comes out of the build's time.
      *
-     * Together: thirteen, sixteen and sixteen are the forty-five of
+     * Together: eleven, sixteen and eighteen are the forty-five of
      * [POLL_BUDGET_MILLIS], and with the six seconds of process start that is
      * fifty-one against the broadcast's sixty. The forecast cannot add to it:
      * its wait is the allowance, inside the stage. A check whose arithmetic
@@ -165,9 +171,9 @@ object Refresh {
      * wake in PollAlarm, which makes a killed poll cost one cycle instead of
      * looping.
      */
-    const val AURORA_MILLIS: Long = 13_000L
+    const val AURORA_MILLIS: Long = 11_000L
     const val PASSES_MILLIS: Long = 16_000L
-    const val EVENTS_MILLIS: Long = 16_000L
+    const val EVENTS_MILLIS: Long = 18_000L
 
     /**
      * What a stage actually gets: its share, or whatever is left of the budget,
@@ -183,7 +189,7 @@ object Refresh {
     /**
      * The stage budgets apply to the button as much as to the alarm, and that
      * is a deliberate small loss: pressing "check now" on a slow network now
-     * gives the aurora fetch thirteen seconds where it used to give forty-five.
+     * gives the aurora fetch eleven seconds where it used to give forty-five.
      * One set of numbers for both callers is what stops them drifting - the
      * same reason `everything` exists at all - and the constrained caller is
      * the one that has to set the bar.

@@ -1,5 +1,7 @@
 package sh.arek.gloaming.domain
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import sh.arek.gloaming.astronomy.Noctilucent
 import sh.arek.gloaming.astronomy.SkyCalendar
 import sh.arek.gloaming.astronomy.SkyEvent
@@ -143,8 +145,16 @@ class EventPoller(
         // so they are worked out separately and merged in. Kept against the
         // comet that produced each, because saying one has faded means knowing
         // which comet an announcement was about.
-        val published = runCatchingUnlessCancelled { comets.refresh(manifests.refresh()) }
-            .getOrElse { comets.cached() }
+        //
+        // Fetched under a clock of its own, and the build's deadline counted
+        // from after it: see COMET_ALLOWANCE_MILLIS. Without a document in
+        // that time the check builds with the copy already held, and a late
+        // one lands in the cache for the next check. A check cancelled while
+        // it waited stops here, before a build nothing could then interrupt.
+        val published = awaitApart(COMET_ALLOWANCE_MILLIS) { comets.refresh(manifests.refresh()) }
+            ?: comets.cached()
+        currentCoroutineContext().ensureActive()
+        val buildBy = now() + BUILD_BUDGET_MILLIS
         val byComet = Comets.byComet(published, latitude, longitude, user, at)
         val watch = cometWatch(published, byComet, held, user, latitude, longitude, at)
 
@@ -152,7 +162,6 @@ class EventPoller(
         // from the calendar, because it is a condition rather than a dated
         // occasion: it holds most clear nights for three months, and ninety
         // identical entries would bury the things worth scrolling to.
-        val buildBy = at + BUILD_BUDGET_MILLIS
         val events = calendar.events(latitude, longitude, at) { now() >= buildBy } +
             listOfNotNull(Noctilucent.event(latitude, longitude, at)) +
             byComet.values
@@ -381,8 +390,25 @@ class EventPoller(
         }
 
         /**
+         * What the comet document may take to fetch, before the calendar is
+         * built and inside the calendar stage.
+         *
+         * The build's deadline used to be counted from the start of the
+         * check, with the comet fetch inside it, and a year of calendar takes
+         * twelve and a half of its fourteen seconds in Doze: a round trip of
+         * more than a second and a half stopped the build, and the check
+         * failed and came back every fifteen minutes while the network stayed
+         * slow. Two seconds, the forecast's figure and for the forecast's
+         * reason ([GateForecast.ALLOWANCE_MILLIS]): room for a poor mobile
+         * connection and no more. A document that takes longer is the one
+         * already held, which for comets costs almost nothing - their
+         * elements are good for months - and the late one lands in the cache.
+         */
+        const val COMET_ALLOWANCE_MILLIS = 2_000L
+
+        /**
          * What one calendar build may spend before it gives up its turn,
-         * counted from the start of the check.
+         * counted from the end of the comet fetch ([COMET_ALLOWANCE_MILLIS]).
          *
          * The poll lives inside a broadcast Android kills at sixty seconds, and
          * a year of calendar measures 11.6 on a woken Pixel 8a and 12.5 in
@@ -391,10 +417,12 @@ class EventPoller(
          * limit and the kill took the reschedule, the bookmark and the next
          * poll's chance with it.
          *
-         * Fourteen seconds: the calendar stage's sixteen in `Refresh`, less
-         * the two the forecast is allowed after it
-         * ([GateForecast.ALLOWANCE_MILLIS]), so that a build which uses all of
-         * its time still leaves the forecast inside the stage.
+         * Fourteen seconds: the calendar stage's eighteen in `Refresh`, less
+         * the two the comet fetch is allowed before it and the two the
+         * forecast is allowed after it ([GateForecast.ALLOWANCE_MILLIS]), so
+         * that a build which uses all of its time still leaves the forecast
+         * inside the stage. It covers the comets' arithmetic as well as the
+         * year's.
          *
          * SkyCalendar.Interrupted comes back through the poller's own catch as
          * a failure, which now retries in fifteen minutes rather than sleeping

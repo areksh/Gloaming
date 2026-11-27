@@ -100,6 +100,24 @@ class RefreshBudgetTest {
     }
 
     /**
+     * The comet document is fetched before the calendar is built, under an
+     * allowance of its own, and the build's deadline counts from after it:
+     * counted inside the build's, a slow round trip stopped a build that needs
+     * twelve and a half of its fourteen seconds in Doze. So the calendar stage
+     * has to hold all three.
+     */
+    @Test
+    fun `the calendar stage holds the comets, the build and the forecast`() {
+        val inStage = EventPoller.COMET_ALLOWANCE_MILLIS + EventPoller.BUILD_BUDGET_MILLIS +
+            GateForecast.ALLOWANCE_MILLIS
+        assertTrue(
+            "comets ${EventPoller.COMET_ALLOWANCE_MILLIS}ms + build ${EventPoller.BUILD_BUDGET_MILLIS}ms + " +
+                "forecast ${GateForecast.ALLOWANCE_MILLIS}ms against a ${Refresh.EVENTS_MILLIS}ms stage",
+            inStage <= Refresh.EVENTS_MILLIS,
+        )
+    }
+
+    /**
      * And the sweep is still given what the near hours cost on a phone left
      * idle, which is the phone a pass alert usually comes from. The whole
      * twelve-hour horizon measures over 45 seconds in Doze, where the CPU is

@@ -384,6 +384,51 @@ class EventPollerTest {
     }
 
     /**
+     * The comets are fetched before the calendar is built, and the build's
+     * deadline used to be counted from before that fetch. A year of calendar
+     * takes twelve and a half seconds in Doze against fourteen, so a comet
+     * round trip of more than a second and a half stopped the build, and the
+     * check failed and came back every fifteen minutes for as long as the
+     * network stayed slow.
+     *
+     * Here the comet document takes five seconds to come and the build twelve,
+     * on one clock.
+     */
+    @Test
+    fun `a comet fetch that takes five seconds does not stop a build that needs twelve`() = runTest {
+        val start = at("2027-07-31T08:11:11Z")
+        var computing = 0L
+        val slowComets = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult {
+                kotlinx.coroutines.delay(5_000L)
+                return HttpResult.NotModified
+            }
+        }
+        val notifier = Notifier()
+        val poller = EventPoller(
+            calendar = { _, _, _, shouldStop ->
+                computing += 12_000L
+                if (shouldStop()) throw IllegalStateException("the build ran out of time")
+                listOf(eclipse)
+            },
+            comets = CometRepository(slowComets, EmptyComets),
+            manifests = SignedManifest.naming(mapOf("comets" to "https://sky.arek.sh/v1/comets.json")),
+            weather = NoWeather,
+            settings = Settings(located.copy(cloudGateEnabled = false)),
+            state = State(),
+            notifier = notifier,
+            now = { start + testScheduler.currentTime + computing },
+            localMinuteOfDay = { 12 * 60 },
+        )
+
+        val result = poller.poll()
+
+        assertEquals(null, result.failure)
+        assertTrue(result.decision.toString(), result.decision is EventPlanner.Decision.Announce)
+        assertEquals(1, notifier.told.size)
+    }
+
+    /**
      * And nothing due tonight asks for no forecast at all: it is a request to
      * a third party carrying the position, worth making only for a notice it
      * could hold back.

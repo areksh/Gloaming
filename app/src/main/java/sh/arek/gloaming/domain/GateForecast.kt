@@ -1,18 +1,9 @@
 package sh.arek.gloaming.domain
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import sh.arek.gloaming.data.CloudCover
 import sh.arek.gloaming.data.ManifestRepository
 import sh.arek.gloaming.data.UserSettings
 import sh.arek.gloaming.data.WeatherSource
-import sh.arek.gloaming.runCatchingUnlessCancelled
 
 /**
  * The cloud forecast a pass or calendar notice is gated on, asked for under a
@@ -51,24 +42,13 @@ internal object GateForecast {
      * The reading, or null for unknown: the gate is off, the forecast could not
      * be had, or it did not come within [ALLOWANCE_MILLIS].
      *
-     * The allowance is counted here, and nothing else ends the wait.
-     *
-     * The fetch is started apart from the check and waited for, rather than
-     * run inside it, because a fetch under way cannot be cut short: the HTTP
-     * client blocks until the server answers or its own twenty second deadline
-     * passes, and a coroutine waits for everything it started. Run inside the
-     * check, the allowance would have been twenty seconds whatever it said.
-     * Waited for from outside, it is two; a reading that arrives after that
-     * still lands in the forecast cache, where the next check finds it.
-     *
-     * And the wait is not cancellable. The arithmetic before it has no
-     * suspension point, so on a phone slow enough to run it past the stage's
-     * budget the check is already cancelled by the time it gets here, and
-     * every fetch it started would fail at once: the reading lost on exactly
-     * the nights the phone was slow, and "unknown" sending the notice the gate
-     * should have held. Waited for regardless, a check that overran by moments
-     * still decides with the cloud in hand, at the cost of at most this
-     * allowance past its budget.
+     * The allowance is counted here, and nothing else ends the wait: the fetch
+     * is started apart from the check and waited for, by [awaitApart], so a
+     * reading that arrives after the allowance still lands in the forecast
+     * cache for the next check, and a check whose arithmetic overran its
+     * stage - cancelled by the time it gets here - still waits out the
+     * allowance for the cloud rather than losing it, and with it the gate, on
+     * exactly the nights the phone was slow.
      */
     suspend fun cloudCover(
         manifests: ManifestRepository,
@@ -78,16 +58,10 @@ internal object GateForecast {
         longitude: Double,
     ): CloudCover? {
         if (!user.cloudGateEnabled) return null
-        // The caller's dispatcher, outside the caller's job.
-        val apart = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob())
-        val fetch = apart.async {
+        return awaitApart(ALLOWANCE_MILLIS) {
             val endpoint = manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
-                ?: return@async null
+                ?: return@awaitApart null
             weather.cloudCover(endpoint, latitude, longitude)
-        }
-        return withContext(NonCancellable) {
-            runCatchingUnlessCancelled { withTimeoutOrNull(ALLOWANCE_MILLIS) { fetch.await() } }
-                .getOrNull()
         }
     }
 }
