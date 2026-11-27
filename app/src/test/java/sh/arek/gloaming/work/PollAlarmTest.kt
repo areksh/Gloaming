@@ -152,6 +152,37 @@ class PollAlarmTest {
         assertEquals(20, PollAlarm.afterCheck(located.copy(pollIntervalMinutes = 20), null))
     }
 
+    /**
+     * Before the first unlock, with before-unlock alerting off, nothing the
+     * poll needs can be read, so the wake is skipped - and the end of it read
+     * the settings to arm the next one, which throws while locked. The record
+     * was left incomplete, so every such wake reported the one before as
+     * killed at sixty seconds, and the provisional fifteen minutes stood.
+     */
+    @Test
+    fun `a wake skipped while locked arms the next without reading the settings`() {
+        val minutes = PollAlarm.afterWake(
+            skippedLocked = true,
+            settings = { throw IllegalStateException("credential-encrypted storage is locked") },
+            outcome = null,
+        )
+
+        assertEquals(PollAlarm.LOCKED_WAKE_MINUTES, minutes)
+    }
+
+    /** And a wake that polled arms what the check says, from the settings as they are now. */
+    @Test
+    fun `a wake that polled arms as after any check`() {
+        assertEquals(30, PollAlarm.afterWake(skippedLocked = false, settings = { located }, outcome = outcome(30)))
+        assertNull(
+            PollAlarm.afterWake(
+                skippedLocked = false,
+                settings = { located.copy(alertsEnabled = false) },
+                outcome = outcome(30),
+            ),
+        )
+    }
+
     // --- opening the app ---
 
     /** Elapsed realtime now, and the boot it belongs to. */

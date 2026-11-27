@@ -91,6 +91,40 @@ object PollAlarm {
         return outcome?.nextWakeMinutes(settings.pollIntervalMinutes) ?: settings.pollIntervalMinutes
     }
 
+    /**
+     * The next wake for a phone that has not been unlocked since it started,
+     * with before-unlock alerting off: six hours.
+     *
+     * Such a phone can do nothing until it is unlocked - the settings and the
+     * position are in credential-encrypted storage - and unlocking it
+     * delivers `BOOT_COMPLETED`, on which [BootReceiver] arms the real
+     * schedule from the settings it can read by then. This wake is only the
+     * backstop if that does not happen. At the provisional fifteen minutes it
+     * was some thirty wakes on a phone left locked overnight, each of which
+     * could do nothing; six hours is the pass poller's dormant interval, the
+     * app's own figure for "look again rather than not at all".
+     */
+    const val LOCKED_WAKE_MINUTES = 6 * 60
+
+    /**
+     * What the alarm should be once a wake has finished: [afterCheck] for one
+     * that polled, and [LOCKED_WAKE_MINUTES] for one skipped because the
+     * phone is locked and before-unlock alerting is off.
+     *
+     * The skipped one cannot read the settings - they are in
+     * credential-encrypted storage, and reading them throws - so it does not
+     * try. It used to, and the throw left the provisional wake record
+     * incomplete: each such wake then reported the one before it as killed at
+     * sixty seconds, and the provisional fifteen minutes stood whatever the
+     * interval.
+     *
+     * @param skippedLocked the wake was skipped for that reason, and the
+     *   phone is still locked as it ends.
+     * @param settings read only for a wake that polled, after the poll.
+     */
+    fun afterWake(skippedLocked: Boolean, settings: () -> UserSettings, outcome: RefreshOutcome?): Int? =
+        if (skippedLocked) LOCKED_WAKE_MINUTES else afterCheck(settings(), outcome)
+
     /** What opening the app does about the wake. See [onOpen]. */
     sealed interface OnOpen {
         /** Alerts are off: nothing is armed. */
@@ -178,6 +212,21 @@ object PollAlarm {
     /** Arms or cancels the alarm as [afterCheck] says. */
     fun rearm(context: Context, settings: UserSettings, outcome: RefreshOutcome?) {
         val minutes = afterCheck(settings, outcome)
+        if (minutes == null) cancel(context) else schedule(context, minutes)
+    }
+
+    /**
+     * Arms or cancels the alarm as [afterWake] says, at the end of a wake.
+     * An alarm armed here replaces the provisional wake's record with a
+     * complete one.
+     */
+    fun rearmAfterWake(
+        context: Context,
+        skippedLocked: Boolean,
+        settings: () -> UserSettings,
+        outcome: RefreshOutcome?,
+    ) {
+        val minutes = afterWake(skippedLocked, settings, outcome)
         if (minutes == null) cancel(context) else schedule(context, minutes)
     }
 

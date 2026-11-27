@@ -82,6 +82,7 @@ class PollReceiver : BroadcastReceiver() {
 
         CoroutineScope(Dispatchers.IO).launch {
             var outcome: RefreshOutcome? = null
+            var skippedLocked = false
             // Said here rather than on the main thread: the journal is a file,
             // and this is the one part of the receiver allowed to write one.
             runCatching {
@@ -99,6 +100,7 @@ class PollReceiver : BroadcastReceiver() {
                 } else {
                     // Before first unlock without the option enabled there is
                     // nothing readable to act on. Sleep until the next wake.
+                    skippedLocked = true
                     Notes.i(application, TAG, "locked and before-unlock alerting is off; skipping")
                 }
             } catch (cancelled: CancellationException) {
@@ -131,11 +133,21 @@ class PollReceiver : BroadcastReceiver() {
                 // Unless alerts have been switched off, in which case there is
                 // no next wake and the provisional one is taken down too. The
                 // settings are read here, after the poll, so that a switch
-                // thrown while it was running is obeyed rather than undone. If
-                // they cannot be read - locked, with before-unlock alerting
-                // off - nothing is changed and the provisional wake stands.
+                // thrown while it was running is obeyed rather than undone.
+                // A wake skipped because the phone is locked does not read
+                // them, because it cannot: it arms the long locked wake, and
+                // unlocking the phone re-arms the real schedule. See
+                // PollAlarm.afterWake. Asked again here, in case the phone was
+                // unlocked in the moments since: then the settings can be
+                // read, and the wake armed is the one unlocking arms.
                 runCatching {
-                    PollAlarm.rearm(application, BootAware.pollSettings(application).read(), outcome)
+                    val stillLocked = skippedLocked && !BootAware.canPollNow(application)
+                    PollAlarm.rearmAfterWake(
+                        application,
+                        stillLocked,
+                        { BootAware.pollSettings(application).read() },
+                        outcome,
+                    )
                 }.onFailure { Notes.w(application, TAG, "could not schedule the next wake", it) }
                 runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
                 pending.finish()
