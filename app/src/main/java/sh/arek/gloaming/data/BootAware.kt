@@ -24,8 +24,10 @@ import kotlin.math.roundToInt
  * - **Caches** (manifest, status, grid) always live in device-encrypted
  *   storage. They are public data fetched from a public endpoint, so there is
  *   nothing to protect.
- * - **Alert state** (timestamps, a probability, a latch, what has been
- *   announced) likewise, but for the pollers' bookmarks below.
+ * - **Alert state** likewise, but for the pollers' bookmarks below. It began
+ *   as timestamps, a probability and a latch, with nothing in it to protect,
+ *   and has since grown things that are made from the position: see "Not yet
+ *   so" at the end.
  * - **Settings used by the poll** live in device-encrypted storage only when
  *   before-unlock alerting is switched on, and then carry the observer's
  *   *grid cell* rather than the position typed in.
@@ -47,11 +49,10 @@ import kotlin.math.roundToInt
  *   credential-encrypted `filesDir` and never in device-encrypted storage.
  *   Backups exclude it.
  * - **The precise position** never leaves credential-encrypted storage, and
- *   nor does anything made from it: the cloud reading taken at it (see
- *   [weatherCacheContext]) and the pollers' bookmarks.
- * - **The pollers' bookmarks** are part of the alert state and the one part
- *   of it made from the position: when the pass and the calendar checks are
- *   next due, each with a fingerprint of what that was worked out from
+ *   nor does the cloud reading taken at it - see [weatherCacheContext].
+ * - **The pollers' bookmarks** are part of the alert state and are made from
+ *   the position: when the pass and the calendar checks are next due, each
+ *   with a fingerprint of what that was worked out from
  *   (`passCheckFingerprint`, `eventCheckFingerprint`), which is the position
  *   to a hundredth of a degree - about a kilometre - and the settings that
  *   poller reads. They are kept wherever the poll's settings are, by
@@ -63,14 +64,32 @@ import kotlin.math.roundToInt
  *   them out of the device-encrypted store with the mirror, and so does
  *   making the mirror's position coarser.
  *
- *   Each fingerprint is the first sixteen bytes of a SHA-256 keyed with a
- *   random salt kept in the same store ([PreferencesBookmarkSalt]). Kept
- *   beside the fingerprint the salt hides nothing, and is not what protects
- *   the position: where the fingerprint is kept is. It stays so that a
- *   fingerprint that ever reached a log or a backup could not be turned
- *   back into a position by trying every square kilometre on Earth, which
- *   for a bare hash is seconds. See
- *   [sh.arek.gloaming.domain.BookmarkFingerprint].
+ *   Each fingerprint is keyed with a random salt kept in the same store
+ *   ([PreferencesBookmarkSalt]). Kept beside the fingerprint the salt hides
+ *   nothing, and it is not what protects the position: where the bookmark is
+ *   kept is.
+ *
+ * **Not yet so.** The rest of the alert state is device-encrypted whatever
+ * the option says, and with the option off these parts of it are made from
+ * the precise position all the same, as they have been since they were
+ * added:
+ *
+ * - the pass last announced and the pass being followed: a catalogue number
+ *   with the instant it peaks or rises here (`lastPassPeakAt`,
+ *   `lastPassCatalogue`, `followingCatalogue`, `followingPeakAt`,
+ *   `followingRisesAt`). Set against the public elements those place the
+ *   observer far more closely than a grid cell;
+ * - the keys of what has been announced (`announcedEvents`), which carry an
+ *   event's instant, and for some kinds - noctilucent cloud, a solar
+ *   eclipse's local maximum, an occultation - that instant is worked out at
+ *   the observer's position;
+ * - a pending verdict (`pendingVerdict`), which carries the cloud cover
+ *   there and how high the display stood;
+ * - and, coarser, the aurora probability at the observer's grid cell.
+ *
+ * Whether those move beside the position too, or the rule is drawn round
+ * them, is not settled. Nothing here should be read as saying that no trace
+ * of the position can be found before first unlock with the option off.
  */
 object BootAware {
 

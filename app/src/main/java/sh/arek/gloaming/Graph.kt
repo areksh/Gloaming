@@ -157,14 +157,14 @@ object Graph {
     }
 
     /**
-     * Alert state also lives in device-protected storage. It is a timestamp, a
-     * probability and a latch - nothing worth protecting - and keeping it in
-     * one place means a poll before unlock and one after share the same
-     * hysteresis and rate limiting rather than each keeping their own.
+     * Alert state also lives in device-protected storage, so that a poll
+     * before unlock and one after share the same hysteresis and rate limiting
+     * rather than each keeping their own, and so that the widget can read it.
      *
      * But for the pollers' bookmarks, which are made from the position and
      * so are kept wherever the poll's settings are: see
-     * [BootAware.bookmarkPreferences].
+     * [BootAware.bookmarkPreferences], and [BootAware] for what else in the
+     * alert state is made from the position and is still kept here.
      */
     fun alertState(context: Context): AlertStateStore {
         val application = context.applicationContext
@@ -176,8 +176,8 @@ object Graph {
     /**
      * The value the pass and calendar pollers key their bookmark fingerprints
      * with, from the same store [BootAware.pollSettings] reads the settings
-     * from - which is the rule that keeps a fingerprint from giving away a
-     * position stronger storage is protecting. See [PreferencesBookmarkSalt].
+     * from and [BootAware.bookmarkPreferences] keeps the fingerprints in. See
+     * [PreferencesBookmarkSalt] for what it is and is not for.
      */
     private fun bookmarkSalt(context: Context): String = PreferencesBookmarkSalt(
         if (BootAware.beforeUnlockEnabled(context)) {

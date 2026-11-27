@@ -793,8 +793,9 @@ data class AlertState(
      * A bookmark is only a reason to do nothing while its inputs stand, so the
      * poller ignores one whose fingerprint is not what the settings give now -
      * or which has none, as every bookmark written before these existed. See
-     * [sh.arek.gloaming.domain.BookmarkFingerprint], which is also why this is
-     * safe to keep here in device-encrypted storage.
+     * [sh.arek.gloaming.domain.BookmarkFingerprint]. Made from the position,
+     * so kept with the bookmark wherever the poll's settings are, not always
+     * with the rest of this state: see [BootAware.bookmarkPreferences].
      */
     val passCheckFingerprint: String? = null,
 

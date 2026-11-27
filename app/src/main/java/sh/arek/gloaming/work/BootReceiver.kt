@@ -7,6 +7,8 @@ import android.content.Intent
 import android.util.Log
 import sh.arek.gloaming.Graph
 import sh.arek.gloaming.data.BootAware
+import sh.arek.gloaming.data.PreferencesAlertStateStore
+import sh.arek.gloaming.data.devicePreferences
 import sh.arek.gloaming.domain.AlertStateChange
 import sh.arek.gloaming.satellites.LivePass
 
@@ -69,6 +71,22 @@ class BootReceiver : BroadcastReceiver() {
 
         requeueFollow(application)
         rearmLocation(application, action)
+        forgetMisplacedBookmarks(application)
+    }
+
+    /**
+     * Takes the pollers' bookmarks out of device-encrypted storage where they
+     * do not belong there: before-unlock alerting is off, and an earlier
+     * build kept them with the rest of the alert state. The store does this
+     * itself at its next write, but with alerts off there may never be one.
+     * After the follow is put back, which reads the same state.
+     */
+    private fun forgetMisplacedBookmarks(context: Context) {
+        runCatching {
+            if (!BootAware.beforeUnlockEnabled(context)) {
+                PreferencesAlertStateStore.forgetBookmarks(devicePreferences(context))
+            }
+        }.onFailure { Notes.e(context, TAG, "failed to clear old bookmarks", it) }
     }
 
     /**

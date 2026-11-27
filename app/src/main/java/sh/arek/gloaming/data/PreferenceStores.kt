@@ -456,10 +456,12 @@ class PreferencesSettingsStore(private val prefs: SharedPreferences) : SettingsS
  *
  * [prefs] is the store the poll's settings are read from - whichever
  * [BootAware.pollSettings] chooses - and the fingerprints are kept there too
- * ([BootAware.bookmarkPreferences]), so here the salt hides nothing from
- * anyone who can read that store. What keeps a fingerprint from giving the
- * position away is where it is kept. The salt is for a fingerprint that
- * gets out some other way, into a log or a backup taken apart.
+ * ([BootAware.bookmarkPreferences]), so the salt hides nothing from anyone
+ * who can read that store, and that is everybody who can read a fingerprint:
+ * nothing logs one, and backups leave the preferences out. What keeps a
+ * fingerprint from giving the position away is where it is kept. The salt
+ * is left over from when the fingerprints were kept apart from it, and
+ * does no more now than make a fingerprint met on its own unreadable.
  *
  * The salt is dropped whenever a position it was used on leaves that file or
  * is made coarser there. [PreferencesSettingsStore.clear] does the first and
@@ -552,10 +554,10 @@ internal val SETTINGS_KEYS = listOf(
  * [prefs] is device-encrypted: the alert state is read before the phone is
  * first unlocked, by the widget and by a poll that may run then. A bookmark -
  * when the pass or the calendar check is next due, and the fingerprint of
- * what that was worked out from - is the one part of it made from the
- * position, to about a kilometre, and nothing made from the precise position
- * is kept where it can be read before unlock. So the bookmarks are kept
- * wherever the poll's settings are: see [BootAware.bookmarkPreferences].
+ * what that was worked out from - is made from the position, to about a
+ * kilometre. So the bookmarks are kept wherever the poll's settings are: see
+ * [BootAware.bookmarkPreferences]. (They are not the only part of the alert
+ * state made from the position; [BootAware] lists what is still kept here.)
  * With before-unlock alerting on that is [prefs] itself, where the position
  * is the grid cell the user chose to keep there. With it off it is the
  * credential-encrypted store, beside the position, which is no loss: no
@@ -568,7 +570,8 @@ internal val SETTINGS_KEYS = listOf(
  * @param bookmarks the store they are kept in, asked for each time since it
  *   changes with the setting; null, or a throw, where it cannot be opened -
  *   locked, with before-unlock alerting off - and then none are reported and
- *   those kept are left as they are.
+ *   those kept in it are left as they are. Any in [prefs] are taken out at
+ *   every write unless [prefs] is where they belong.
  */
 class PreferencesAlertStateStore(
     private val prefs: SharedPreferences,
@@ -653,9 +656,10 @@ class PreferencesAlertStateStore(
 
         /**
          * Takes the bookmarks out of [prefs], and nothing else: for when
-         * before-unlock alerting is switched off, and what was made from the
-         * position while it was on has to leave the weaker store with the
-         * rest.
+         * before-unlock alerting is switched off or the position kept under
+         * it is made coarser, and what was made from the position as it was
+         * has to leave the weaker store with the rest; and for a store an
+         * earlier build left some in.
          */
         fun forgetBookmarks(prefs: SharedPreferences) {
             prefs.edit().removeBookmarks().apply()
@@ -681,10 +685,9 @@ class PreferencesAlertStateStore(
     }
 
     private fun write(state: AlertState, marks: SharedPreferences?) {
-        // The bookmarks in their own store, where that is another one; and
-        // then none in this, which takes away any an earlier build kept here.
-        // Where their store cannot be opened they are not written at all.
-        if (marks != null && marks !== prefs) marks.edit().putBookmarks(state).apply()
+        // Queued behind the edit below, which is at the end of this function:
+        // see there for why the order matters.
+        val bookmarksElsewhere = marks?.takeIf { it !== prefs }
         prefs.edit().apply {
             if (marks === prefs) putBookmarks(state) else removeBookmarks()
             state.lastAlertAt?.let { putLong(KEY_LAST_ALERT_AT, it) } ?: remove(KEY_LAST_ALERT_AT)
@@ -725,5 +728,13 @@ class PreferencesAlertStateStore(
             state.followingRisesAt?.let { putLong(KEY_FOLLOWING_RISES_AT, it) }
                 ?: remove(KEY_FOLLOWING_RISES_AT)
         }.apply()
+        // The bookmarks in their own store, where that is another one, and
+        // after the rest. The two files are written in the order asked, and
+        // a process ended between them keeps the first only. The rest
+        // without its bookmark is a check that looks again, which costs a
+        // sweep; a new bookmark without the rest would be a pass recorded as
+        // not yet announced with the check that would announce it resting.
+        // Where their store cannot be opened they are not written at all.
+        bookmarksElsewhere?.edit()?.putBookmarks(state)?.apply()
     }
 }
