@@ -561,8 +561,31 @@ class PreferenceStoresTest {
             ),
             to.all.keys,
         )
+        // Never, and not only not now: the fake remembers all it was given.
+        assertEquals(to.all.keys, to.everPut)
         // And a check running across it is told, as after any clear-out.
         assertEquals(before + 1, PreferencesAlertStateStore.coarsenings)
+    }
+
+    /**
+     * The new store may hold some of it already: what an earlier build kept
+     * there, not yet moved because nothing has read the state since the
+     * update. With nothing to bring across there is still that to take out.
+     */
+    @Test
+    fun `rehoming without what places the observer takes it out of the new store even with nothing to bring`() {
+        val from = FakeSharedPreferences()
+        val to = FakeSharedPreferences()
+        PreferencesAlertStateStore(to).update { everyAlertFieldChanged() }
+
+        PreferencesAlertStateStore.rehome(from = from, to = to, withWhatPlaces = false)
+
+        val left = PreferencesAlertStateStore(to).read()
+        assertNull(left.lastPassCatalogue)
+        assertNull(left.followingCatalogue)
+        assertNull(left.pendingVerdict)
+        assertNull(left.passCheckFingerprint)
+        assertEquals(everyAlertFieldChanged().announcedEvents, left.announcedEvents)
     }
 
     /**

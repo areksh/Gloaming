@@ -44,6 +44,13 @@ class FakeSharedPreferences : SharedPreferences {
         listener: SharedPreferences.OnSharedPreferenceChangeListener?,
     ) = Unit
 
+    /**
+     * Every key this was ever given a value for, whether or not it is still
+     * here: what a test asks when "never written" and "written and taken out
+     * again" have to be told apart.
+     */
+    val everPut = mutableSetOf<String>()
+
     private inner class Editor : SharedPreferences.Editor {
         private val pending = mutableMapOf<String, Any?>()
         private val removals = mutableSetOf<String>()
@@ -69,6 +76,7 @@ class FakeSharedPreferences : SharedPreferences {
             if (clearAll) values.clear()
             removals.forEach { values.remove(it) }
             values.putAll(pending)
+            everPut += pending.keys
         }
     }
 }

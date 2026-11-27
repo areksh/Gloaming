@@ -762,10 +762,14 @@ class PreferencesAlertStateStore(
             synchronized(LOCK) {
                 if (!withWhatPlaces) coarsened.incrementAndGet()
                 val held = from.all.filterKeys { it in BESIDE_POSITION_KEYS }
-                // Nothing to move is nothing to do, and not a reason to empty
-                // [to]: a read in the moment before this may already have
-                // settled it there.
-                if (held.isEmpty()) return
+                // Nothing to move is not a reason to empty [to]: a read in the
+                // moment before this may already have settled it there. But
+                // what must not be there is taken out all the same - an
+                // earlier build's records, kept there and not yet moved.
+                if (held.isEmpty()) {
+                    if (!withWhatPlaces) to.edit().apply { PLACING_KEYS.forEach(::remove) }.apply()
+                    return
+                }
                 // Left out of the move itself, where the position kept in the
                 // new store is too coarse for it. Moved and taken out after,
                 // it was on the disk there in between.
@@ -799,7 +803,9 @@ class PreferencesAlertStateStore(
         private val coarsened = java.util.concurrent.atomic.AtomicInteger()
 
         /**
-         * How many times [forgetWhatPlaces] has run in this process.
+         * How many times what places the observer has been cleared out of
+         * the device-encrypted store in this process, by [forgetWhatPlaces]
+         * or by a [rehome] that left it behind.
          *
          * A check that was running when it ran worked its answer out at the
          * finer position, and writes it after the clear-out: the pass it

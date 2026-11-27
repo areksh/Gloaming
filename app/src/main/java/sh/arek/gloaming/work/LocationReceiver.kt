@@ -121,13 +121,14 @@ class LocationReceiver : BroadcastReceiver() {
                 // chosen. Falling back to refreshing on open keeps the app
                 // honest about what it can do, and the flag lets the screen say
                 // why the choice changed rather than leaving it to be noticed.
-                BootAware.saveSettings(
-                    context,
-                    settings.copy(
+                // To the settings as they stand, not as they were read: see
+                // BootAware.updateSettings.
+                BootAware.updateSettings(context) {
+                    it.copy(
                         locationCadence = LocationCadence.OnOpen,
                         backgroundLocationRevoked = true,
-                    ),
-                )
+                    )
+                }
                 Notes.w(context, TAG, "background location was taken away; refreshing on open")
                 return
             }
@@ -147,21 +148,20 @@ class LocationReceiver : BroadcastReceiver() {
             return
         }
 
-        // Read again rather than reusing the copy from before the request,
-        // which took up to twenty seconds: anything changed on the screen in
-        // that time must survive, and a position typed in meanwhile must not be
-        // overwritten by a detected one.
-        val latest = store.read()
-        if (latest.locationMode != LocationMode.Automatic) return
-        BootAware.saveSettings(
-            context,
-            latest.copy(
-                latitude = fix.latitude,
-                longitude = fix.longitude,
-                locationUpdatedAt = now,
-            ),
-        )
-        Notes.i(context, TAG, "location refreshed")
+        // Made to the settings as they stand now, not to the copy from before
+        // the request, which took up to twenty seconds: anything changed on
+        // the screen in that time must survive, and a position typed in
+        // meanwhile must not be overwritten by a detected one. Read and saved
+        // as one step, so that nothing changed in the instant between is put
+        // back either. See BootAware.updateSettings.
+        val saved = BootAware.updateSettings(context) { latest ->
+            if (latest.locationMode != LocationMode.Automatic) {
+                null
+            } else {
+                latest.copy(latitude = fix.latitude, longitude = fix.longitude, locationUpdatedAt = now)
+            }
+        }
+        if (saved) Notes.i(context, TAG, "location refreshed")
     }
 
     private companion object {

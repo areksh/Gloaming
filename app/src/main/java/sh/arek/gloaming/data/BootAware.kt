@@ -69,7 +69,7 @@ import kotlin.math.roundToInt
  *   Switched off, all of it goes back beside the position. Switched on, it
  *   comes to the device-encrypted store, though it was made at the precise
  *   position - which the option's description says - less the pass and its
- *   instants, the verdict and the bookmarks, which stay behind unless the
+ *   instants, the verdict and the bookmarks, which are dropped unless the
  *   exact position was chosen too, and are taken out again if that choice
  *   is withdrawn. What does come across, and stays, is what was announced
  *   and synced and when each channel last spoke. Some of those keys carry
@@ -93,26 +93,29 @@ import kotlin.math.roundToInt
  * - the journal (`Graph.journal`, device-encrypted so that a wake before
  *   unlock can write to it): each pass check by catalogue number, name and
  *   the minute it peaks here, each calendar notice by kind, title and
- *   minute, and each verdict given with the cloud and the probability it
- *   was given under;
- * - the verdict log (`Graph.verdicts`, beside it): every verdict, aurora and
- *   pass alike, with the cloud cover and the probability at the position
- *   the poll read, and for a pass the satellite's name, how high it peaked
- *   here and when. A known satellite's elevation at a known minute narrows
- *   the observer to two small patches of ground, which is why the journal
- *   leaves the elevation out; this file has it. So the cloud reading taken
+ *   minute, and each verdict as it is given;
+ * - the verdict log (`Graph.verdicts`, beside it): for an aurora alert, the
+ *   cloud cover and the probability at the position the poll read; for a
+ *   pass, the satellite's name, how high it peaked here, and when the alert
+ *   went out. A known satellite's elevation at a known time narrows the
+ *   observer to two small patches of ground, which is why the journal
+ *   leaves the elevation out; this file has it. And the cloud reading taken
  *   at the precise position, which is kept out of the cache there, is in
- *   these two files figure by figure;
+ *   this file figure by figure for every aurora alert answered;
  * - what the widget shows of the alert state: the aurora probability at the
  *   observer's grid cell, when it was read, the last alert, and whether the
  *   reading came from AuroraWatch UK, which says the observer is in the UK;
  * - the wake record (times only), the flag for this option, and the public
  *   caches;
- * - and, for as long as nothing overwrites it, a cloud reading or a record
- *   written by something that began before the option was switched and
- *   ended after: a check is cleared up after
- *   ([clearingAfterACoarsening]); a pass followed from a notification, and
- *   a forecast landing in the old cache, are not.
+ * - and, until the next reading replaces it, a cloud reading at the whole
+ *   degree written to the cache there by a forecast that was asked for with
+ *   the option on and arrived after it was switched off.
+ *
+ * And with the option on but the whole degree kept, for as long as nothing
+ * overwrites it: a pass followed from a notification that was posted before
+ * the switch, or a record written by a check whose process ended before it
+ * could be cleared up after ([clearingAfterACoarsening]), each made at the
+ * exact position.
  *
  * Whether the journal and the verdict log move beside the position as the
  * alert state's records have is not settled. Nothing here should be read as
@@ -192,14 +195,42 @@ object BootAware {
                 // tell that the user turned the option off rather than never
                 // set it.
                 mirror.write(UserSettings(alertsBeforeUnlock = false))
+                // The mirror's flag says which store the alert state's
+                // records belong in, so they move in the same step.
+                rehomeAlertState(context, wasOn, wasPrecise, toMirror)
             } else {
+                // Switched on, the records first and the flag after. Both are
+                // in the one file, and the flag written first could reach the
+                // disk by itself: a process ended there would start with the
+                // option on and the records in the other store, where
+                // nothing looks for them. The other way about, a start
+                // between the two finds the option off and the records
+                // somewhere the store knows to fetch them from.
+                rehomeAlertState(context, wasOn, wasPrecise, toMirror)
                 mirror.write(toMirror)
             }
-            // The mirror's flag says which store the alert state's records
-            // belong in, so they move in the same step.
-            rehomeAlertState(context, wasOn, wasPrecise, toMirror)
         }
     }
+
+    /**
+     * Saves the settings as [change] makes them from what is stored now, or
+     * not at all where it answers null. True where they were saved.
+     *
+     * For anything that changes a setting or two some time after it read
+     * them: the background location refresh, which takes up to twenty seconds
+     * to find a position. Saved as the copy it read with the position
+     * changed, it put back whatever the screen had changed in between -
+     * before-unlock alerting switched off, among them, which came back on
+     * behind a screen that showed it off. The read, the change and the save
+     * are one step here ([PreferencesAlertStateStore.switching]).
+     */
+    fun updateSettings(context: Context, change: (UserSettings) -> UserSettings?): Boolean =
+        PreferencesAlertStateStore.switching {
+            val stored = PreferencesSettingsStore(credentialPreferences(context)).read()
+            val next = change(stored) ?: return@switching false
+            saveSettings(context, next)
+            true
+        }
 
     /**
      * Runs a check, and afterwards takes out of the device-encrypted store
@@ -339,8 +370,8 @@ object BootAware {
      *   been announced and written to the calendar is not done again - the
      *   option's description says as much. Less what places the observer
      *   more closely than the position now kept there: a pass's instants and
-     *   a verdict's cloud are left behind unless the exact position was
-     *   chosen too.
+     *   a verdict's cloud are dropped unless the exact position was chosen
+     *   too.
      * - Left on with the kept position made coarser: the same is taken out
      *   of the device-encrypted store, for the same reason.
      *

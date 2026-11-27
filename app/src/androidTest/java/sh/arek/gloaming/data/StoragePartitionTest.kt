@@ -545,8 +545,11 @@ class StoragePartitionTest {
         val exactOn = here.copy(alertsBeforeUnlock = true, preciseLocationBeforeUnlock = true)
 
         repeat(40) {
-            val on = Thread { BootAware.saveSettings(context, exactOn) }
-            val off = Thread { BootAware.saveSettings(context, here) }
+            // Released together, so that the two are as nearly at once as two
+            // threads can be made to be.
+            val together = java.util.concurrent.CyclicBarrier(2)
+            val on = Thread { together.await(); BootAware.saveSettings(context, exactOn) }
+            val off = Thread { together.await(); BootAware.saveSettings(context, here) }
             on.start(); off.start(); on.join(); off.join()
 
             val isOn = BootAware.beforeUnlockEnabled(context)
@@ -556,5 +559,41 @@ class StoragePartitionTest {
             assertEquals("round $it, option $isOn", emptySet<String>(), wrong.all.keys intersect madeFromThePosition)
         }
         assertEquals(told.announcedEvents, alertState().read().announcedEvents)
+    }
+
+    /**
+     * The background location refresh saves a new position some seconds
+     * after it read the settings. Saved as the copy it read with the
+     * position changed, it put back whatever the screen had changed in
+     * between - and turning before-unlock alerting off is one of those
+     * things, so the option came back on behind a screen showing it off.
+     */
+    @Test
+    fun aChangeMadeToTheSettingsIsMadeToThemAsTheyStandNotAsTheyWereRead() {
+        BootAware.saveSettings(context, here.copy(alertsBeforeUnlock = true))
+        // What the refresh would have been holding.
+        val readEarlier = PreferencesSettingsStore(credentialPreferences(context)).read()
+        assertEquals(true, readEarlier.alertsBeforeUnlock)
+        // The screen, meanwhile.
+        BootAware.saveSettings(context, here)
+
+        val saved = BootAware.updateSettings(context) { it.copy(latitude = 57.15, longitude = -2.09) }
+
+        assertEquals(true, saved)
+        val stored = PreferencesSettingsStore(credentialPreferences(context)).read()
+        assertEquals(57.15, stored.latitude!!, 0.0)
+        assertEquals("the option came back on", false, stored.alertsBeforeUnlock)
+        assertEquals(false, BootAware.beforeUnlockEnabled(context))
+    }
+
+    /** And a change that turns out not to apply is not made at all. */
+    @Test
+    fun aChangeThatDeclinesLeavesTheSettingsAlone() {
+        BootAware.saveSettings(context, here)
+
+        val saved = BootAware.updateSettings(context) { null }
+
+        assertEquals(false, saved)
+        assertEquals(55.95, PreferencesSettingsStore(credentialPreferences(context)).read().latitude!!, 0.0)
     }
 }
