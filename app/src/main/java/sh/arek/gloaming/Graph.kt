@@ -161,9 +161,17 @@ object Graph {
      * probability and a latch - nothing worth protecting - and keeping it in
      * one place means a poll before unlock and one after share the same
      * hysteresis and rate limiting rather than each keeping their own.
+     *
+     * But for the pollers' bookmarks, which are made from the position and
+     * so are kept wherever the poll's settings are: see
+     * [BootAware.bookmarkPreferences].
      */
-    fun alertState(context: Context): AlertStateStore =
-        PreferencesAlertStateStore(devicePreferences(context))
+    fun alertState(context: Context): AlertStateStore {
+        val application = context.applicationContext
+        return PreferencesAlertStateStore(devicePreferences(application)) {
+            BootAware.bookmarkPreferences(application)
+        }
+    }
 
     /**
      * The value the pass and calendar pollers key their bookmark fingerprints

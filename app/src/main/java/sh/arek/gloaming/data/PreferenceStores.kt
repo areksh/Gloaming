@@ -449,25 +449,22 @@ class PreferencesSettingsStore(private val prefs: SharedPreferences) : SettingsS
 /**
  * The random value the pollers' bookmark fingerprints are keyed with.
  *
- * The fingerprints sit in the alert state, which is device-encrypted and so
- * readable before first unlock, and they are worked out from the position the
- * poller read. Keyed with a value nobody can read from the same place, a
- * fingerprint says nothing about that position; unkeyed, trying every square
- * kilometre on Earth recovers it in seconds. See
+ * A fingerprint is worked out from the position the poller read. Unkeyed,
+ * trying every square kilometre on Earth recovers that position from it in
+ * seconds; keyed with a value that is not beside it, it says nothing. See
  * [sh.arek.gloaming.domain.BookmarkFingerprint].
  *
- * So [prefs] must be the store the poll's settings are read from - whichever
- * [BootAware.pollSettings] chooses. With before-unlock alerting off that is the
- * credential-encrypted one, beside the precise position. With it on it is the
- * device-encrypted mirror, where the salt protects nothing and need not: the
- * position it would hide is in the same file.
+ * [prefs] is the store the poll's settings are read from - whichever
+ * [BootAware.pollSettings] chooses - and the fingerprints are kept there too
+ * ([BootAware.bookmarkPreferences]), so here the salt hides nothing from
+ * anyone who can read that store. What keeps a fingerprint from giving the
+ * position away is where it is kept. The salt is for a fingerprint that
+ * gets out some other way, into a log or a backup taken apart.
  *
  * The salt is dropped whenever a position it was used on leaves that file or
- * is made coarser there, because a fingerprint written before then is still in
- * the alert state until its poller next runs, and with the old salt beside it
- * it would give the old position back. [PreferencesSettingsStore.clear] does
- * the first and [PreferencesSettingsStore.write] the second. A new salt only
- * means the next check ignores its bookmark and looks again.
+ * is made coarser there. [PreferencesSettingsStore.clear] does the first and
+ * [PreferencesSettingsStore.write] the second. A new salt only means the next
+ * check ignores its bookmark and looks again.
  */
 class PreferencesBookmarkSalt(private val prefs: SharedPreferences) {
 
@@ -549,9 +546,40 @@ internal val SETTINGS_KEYS = listOf(
     KEY_WATCH_DURATION,
 )
 
-class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertStateStore {
+/**
+ * The alert state, in [prefs], but for the pollers' bookmarks.
+ *
+ * [prefs] is device-encrypted: the alert state is read before the phone is
+ * first unlocked, by the widget and by a poll that may run then. A bookmark -
+ * when the pass or the calendar check is next due, and the fingerprint of
+ * what that was worked out from - is the one part of it made from the
+ * position, to about a kilometre, and nothing made from the precise position
+ * is kept where it can be read before unlock. So the bookmarks are kept
+ * wherever the poll's settings are: see [BootAware.bookmarkPreferences].
+ * With before-unlock alerting on that is [prefs] itself, where the position
+ * is the grid cell the user chose to keep there. With it off it is the
+ * credential-encrypted store, beside the position, which is no loss: no
+ * check runs before unlock then to want them.
+ *
+ * Each instant is kept with its fingerprint, in the one store, because they
+ * mean nothing apart: an instant from one check beside the fingerprint of
+ * another would be a bookmark honoured for settings it was not made under.
+ *
+ * @param bookmarks the store they are kept in, asked for each time since it
+ *   changes with the setting; null, or a throw, where it cannot be opened -
+ *   locked, with before-unlock alerting off - and then none are reported and
+ *   those kept are left as they are.
+ */
+class PreferencesAlertStateStore(
+    private val prefs: SharedPreferences,
+    private val bookmarks: () -> SharedPreferences? = { prefs },
+) : AlertStateStore {
 
-    override fun read(): AlertState {
+    private fun bookmarkStore(): SharedPreferences? = runCatching { bookmarks() }.getOrNull()
+
+    override fun read(): AlertState = read(bookmarkStore())
+
+    private fun read(marks: SharedPreferences?): AlertState {
         val lastAlertAt = prefs.getLong(KEY_LAST_ALERT_AT, UNSET)
         val lastPollAt = prefs.getLong(KEY_LAST_POLL_AT, UNSET)
         val lastAlertProbability = prefs.getInt(KEY_LAST_ALERT_PROBABILITY, -1)
@@ -571,9 +599,9 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
                 .takeIf { it != UNSET },
             lastTrainAlertAt = prefs.getLong(KEY_LAST_TRAIN_ALERT_AT, UNSET)
                 .takeIf { it != UNSET },
-            nextPassCheckAt = prefs.getLong(KEY_NEXT_PASS_CHECK_AT, UNSET).takeIf { it != UNSET },
-            passCheckFingerprint = prefs.getString(KEY_PASS_CHECK_FINGERPRINT, null),
-            eventCheckFingerprint = prefs.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
+            nextPassCheckAt = marks?.getLong(KEY_NEXT_PASS_CHECK_AT, UNSET)?.takeIf { it != UNSET },
+            passCheckFingerprint = marks?.getString(KEY_PASS_CHECK_FINGERPRINT, null),
+            eventCheckFingerprint = marks?.getString(KEY_EVENT_CHECK_FINGERPRINT, null),
             announcedEvents = prefs.getStringSet(KEY_ANNOUNCED_EVENTS, emptySet()).orEmpty(),
             announcedComets = prefs.getStringSet(KEY_ANNOUNCED_COMETS, emptySet()).orEmpty(),
             // "when|name": the time first, because a name could hold anything.
@@ -589,7 +617,7 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
             syncedDestination = CalendarSync.entries
                 .firstOrNull { it.name == prefs.getString(KEY_SYNCED_DESTINATION, null) },
             pendingVerdict = prefs.getString(KEY_PENDING_VERDICT, null),
-            nextEventCheckAt = prefs.getLong(KEY_NEXT_EVENT_CHECK_AT, UNSET).takeIf { it != UNSET },
+            nextEventCheckAt = marks?.getLong(KEY_NEXT_EVENT_CHECK_AT, UNSET)?.takeIf { it != UNSET },
             lastPassCatalogue = prefs.getInt(KEY_LAST_PASS_CATALOGUE, -1).takeIf { it >= 0 },
             followingCatalogue = prefs.getInt(KEY_FOLLOWING_CATALOGUE, -1).takeIf { it >= 0 },
             followingPeakAt = prefs.getLong(KEY_FOLLOWING_PEAK_AT, UNSET).takeIf { it != UNSET },
@@ -609,18 +637,56 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
      * this app runs in a second process to hold a copy of its own.
      */
     override fun update(change: (AlertState) -> AlertState): AlertState = synchronized(LOCK) {
-        val current = read()
+        // Asked for once, for the read and the write both. Asked for twice it
+        // could be closed for the read and open for the write - the phone
+        // unlocked in between - and the bookmarks the read could not see
+        // would be written back as none.
+        val marks = bookmarkStore()
+        val current = read(marks)
         val next = change(current)
-        if (next != current) write(next)
+        if (next != current) write(next, marks)
         next
     }
 
-    private companion object {
-        val LOCK = Any()
+    companion object {
+        private val LOCK = Any()
+
+        /**
+         * Takes the bookmarks out of [prefs], and nothing else: for when
+         * before-unlock alerting is switched off, and what was made from the
+         * position while it was on has to leave the weaker store with the
+         * rest.
+         */
+        fun forgetBookmarks(prefs: SharedPreferences) {
+            prefs.edit().removeBookmarks().apply()
+        }
+
+        private fun SharedPreferences.Editor.removeBookmarks(): SharedPreferences.Editor = apply {
+            remove(KEY_NEXT_PASS_CHECK_AT)
+            remove(KEY_PASS_CHECK_FINGERPRINT)
+            remove(KEY_NEXT_EVENT_CHECK_AT)
+            remove(KEY_EVENT_CHECK_FINGERPRINT)
+        }
+
+        private fun SharedPreferences.Editor.putBookmarks(state: AlertState): SharedPreferences.Editor = apply {
+            state.nextPassCheckAt?.let { putLong(KEY_NEXT_PASS_CHECK_AT, it) }
+                ?: remove(KEY_NEXT_PASS_CHECK_AT)
+            state.passCheckFingerprint?.let { putString(KEY_PASS_CHECK_FINGERPRINT, it) }
+                ?: remove(KEY_PASS_CHECK_FINGERPRINT)
+            state.nextEventCheckAt?.let { putLong(KEY_NEXT_EVENT_CHECK_AT, it) }
+                ?: remove(KEY_NEXT_EVENT_CHECK_AT)
+            state.eventCheckFingerprint?.let { putString(KEY_EVENT_CHECK_FINGERPRINT, it) }
+                ?: remove(KEY_EVENT_CHECK_FINGERPRINT)
+        }
     }
 
-    private fun write(state: AlertState) {
+    private fun write(state: AlertState, marks: SharedPreferences?) {
+        // The bookmarks in their own store, where that is another one; and
+        // then none in this, which takes away any an earlier build kept here.
+        // Where their store cannot be opened they are not written at all.
+        if (marks != null && marks !== prefs) marks.edit().putBookmarks(state).apply()
         prefs.edit().apply {
+            if (marks === prefs) putBookmarks(state) else removeBookmarks()
             state.lastAlertAt?.let { putLong(KEY_LAST_ALERT_AT, it) } ?: remove(KEY_LAST_ALERT_AT)
             state.lastAlertProbability?.let { putInt(KEY_LAST_ALERT_PROBABILITY, it) }
                 ?: remove(KEY_LAST_ALERT_PROBABILITY)
@@ -650,14 +716,6 @@ class PreferencesAlertStateStore(private val prefs: SharedPreferences) : AlertSt
                 ?: remove(KEY_SYNCED_DESTINATION)
             state.pendingVerdict?.let { putString(KEY_PENDING_VERDICT, it) }
                 ?: remove(KEY_PENDING_VERDICT)
-            state.nextEventCheckAt?.let { putLong(KEY_NEXT_EVENT_CHECK_AT, it) }
-                ?: remove(KEY_NEXT_EVENT_CHECK_AT)
-            state.nextPassCheckAt?.let { putLong(KEY_NEXT_PASS_CHECK_AT, it) }
-                ?: remove(KEY_NEXT_PASS_CHECK_AT)
-            state.passCheckFingerprint?.let { putString(KEY_PASS_CHECK_FINGERPRINT, it) }
-                ?: remove(KEY_PASS_CHECK_FINGERPRINT)
-            state.eventCheckFingerprint?.let { putString(KEY_EVENT_CHECK_FINGERPRINT, it) }
-                ?: remove(KEY_EVENT_CHECK_FINGERPRINT)
             state.lastPassCatalogue?.let { putInt(KEY_LAST_PASS_CATALOGUE, it) }
                 ?: remove(KEY_LAST_PASS_CATALOGUE)
             state.followingCatalogue?.let { putInt(KEY_FOLLOWING_CATALOGUE, it) }

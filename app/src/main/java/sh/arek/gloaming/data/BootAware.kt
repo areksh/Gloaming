@@ -1,6 +1,7 @@
 package sh.arek.gloaming.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.os.UserManager
 import java.io.File
 import kotlin.math.roundToInt
@@ -24,7 +25,7 @@ import kotlin.math.roundToInt
  *   storage. They are public data fetched from a public endpoint, so there is
  *   nothing to protect.
  * - **Alert state** (timestamps, a probability, a latch, what has been
- *   announced) likewise, but for the fingerprints below.
+ *   announced) likewise, but for the pollers' bookmarks below.
  * - **Settings used by the poll** live in device-encrypted storage only when
  *   before-unlock alerting is switched on, and then carry the observer's
  *   *grid cell* rather than the position typed in.
@@ -46,23 +47,30 @@ import kotlin.math.roundToInt
  *   credential-encrypted `filesDir` and never in device-encrypted storage.
  *   Backups exclude it.
  * - **The precise position** never leaves credential-encrypted storage, and
- *   nor does the cloud reading taken at it - see [weatherCacheContext].
- * - **One thing derived from it does: the bookmark fingerprints**
- *   (`passCheckFingerprint` and `eventCheckFingerprint`, in the alert state).
- *   Each is the first sixteen bytes of a SHA-256 over a salt, then the
- *   position to a hundredth of a degree - about a kilometre - and the
- *   settings that poller reads. With before-unlock alerting off the salt is
- *   sixteen random bytes kept in credential-encrypted storage, beside the
- *   precise position; with it on, both live in the mirror, which carries the
- *   grid cell anyway. Without the salt a fingerprint cannot be checked
- *   against any guess, so it says nothing about where the observer is: the
- *   bare hash would fall to trying every square kilometre on Earth, which is
- *   seconds, and the salt puts 2^128 guesses in front of each. What it does
- *   show, to anyone who reads it on two occasions, is whether it changed -
- *   that is, that the position moved by about a kilometre or more, or one of
- *   those settings changed, in between. See
- *   [sh.arek.gloaming.domain.BookmarkFingerprint] and
- *   [PreferencesBookmarkSalt].
+ *   nor does anything made from it: the cloud reading taken at it (see
+ *   [weatherCacheContext]) and the pollers' bookmarks.
+ * - **The pollers' bookmarks** are part of the alert state and the one part
+ *   of it made from the position: when the pass and the calendar checks are
+ *   next due, each with a fingerprint of what that was worked out from
+ *   (`passCheckFingerprint`, `eventCheckFingerprint`), which is the position
+ *   to a hundredth of a degree - about a kilometre - and the settings that
+ *   poller reads. They are kept wherever the poll's settings are, by
+ *   [bookmarkPreferences]: credential-encrypted with before-unlock alerting
+ *   off, where no check runs before unlock to want them; device-encrypted
+ *   with it on, where the position they are made from is the one the mirror
+ *   beside them already holds - the grid cell, or the position as typed
+ *   where the user chose to keep that there. Turning the option off takes
+ *   them out of the device-encrypted store with the mirror, and so does
+ *   making the mirror's position coarser.
+ *
+ *   Each fingerprint is the first sixteen bytes of a SHA-256 keyed with a
+ *   random salt kept in the same store ([PreferencesBookmarkSalt]). Kept
+ *   beside the fingerprint the salt hides nothing, and is not what protects
+ *   the position: where the fingerprint is kept is. It stays so that a
+ *   fingerprint that ever reached a log or a backup could not be turned
+ *   back into a position by trying every square kilometre on Earth, which
+ *   for a bare hash is seconds. See
+ *   [sh.arek.gloaming.domain.BookmarkFingerprint].
  */
 object BootAware {
 
@@ -112,11 +120,18 @@ object BootAware {
         val toMirror = mirrorOf(settings)
         if (wasPrecise && toMirror?.preciseLocationBeforeUnlock != true) {
             FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
+            // The bookmarks kept beside the mirror were made from the finer
+            // position too. Without them the next checks look again.
+            PreferencesAlertStateStore.forgetBookmarks(devicePreferences(context))
         }
         if (toMirror == null) {
             mirror.clear()
             // The held outlook names the grid cell, so it goes with the mirror.
             PreferencesOutlookStore(devicePreferences(context)).clear()
+            // And the pollers' bookmarks, which were made from that cell while
+            // the option was on and kept here; with it off they are kept
+            // beside the position. See bookmarkPreferences.
+            PreferencesAlertStateStore.forgetBookmarks(devicePreferences(context))
             // The cloud reading goes with it. It was taken at the mirror's
             // whole degree, so leaving it would keep a position in the weaker
             // store after the user opted out of having one there - the same
@@ -216,6 +231,19 @@ object BootAware {
     /** The settings mirror, where the cloud reading is kept beside it; see [weatherFor]. */
     fun weatherMirror(context: Context): UserSettings? =
         if (beforeUnlockEnabled(context)) PreferencesSettingsStore(devicePreferences(context)).read() else null
+
+    /**
+     * Where the pollers' bookmarks are kept: the store [pollSettings] reads
+     * from, since a bookmark is made from the position in those settings. Null
+     * where that store cannot be opened - before first unlock, with
+     * before-unlock alerting off - which is also when nothing wants them.
+     * See [PreferencesAlertStateStore].
+     */
+    fun bookmarkPreferences(context: Context): SharedPreferences? = when {
+        beforeUnlockEnabled(context) -> devicePreferences(context)
+        isUnlocked(context) -> credentialPreferences(context)
+        else -> null
+    }
 
     /** Settings for the polling path, from whichever store is authoritative. */
     fun pollSettings(context: Context): SettingsStore =

@@ -377,6 +377,116 @@ class PreferenceStoresTest {
      * and through whichever instance - every caller builds a store of its own
      * over the same preferences.
      */
+    private val bookmarkKeys = setOf(
+        "next_pass_check_at",
+        "next_pass_check_fingerprint",
+        "next_event_check_at",
+        "next_event_check_fingerprint",
+    )
+
+    private val bookmarked = AlertState(
+        lastPollAt = 1_000L,
+        nextPassCheckAt = 2_000L,
+        passCheckFingerprint = "a pass fingerprint",
+        nextEventCheckAt = 3_000L,
+        eventCheckFingerprint = "an event fingerprint",
+    )
+
+    /**
+     * A bookmark's fingerprint is worked out from the position the poller
+     * read, to about a kilometre. The alert state is kept where the phone can
+     * read it before it is first unlocked, and nothing made from the precise
+     * position may be kept there. So the bookmarks - each instant with its
+     * fingerprint, which mean nothing apart - are kept wherever the poll's
+     * settings are, and with before-unlock alerting off that is the other
+     * store.
+     */
+    @Test
+    fun `the pollers' bookmarks are kept where they are told to be, and nowhere else`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        val besideThePosition = FakeSharedPreferences()
+        val store = PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }
+
+        store.update { bookmarked }
+
+        assertEquals(emptySet<String>(), readableBeforeUnlock.all.keys intersect bookmarkKeys)
+        assertEquals(bookmarkKeys, besideThePosition.all.keys)
+        assertEquals(bookmarked, PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read())
+    }
+
+    /** With before-unlock alerting on the two are one store, and it is written as it always was. */
+    @Test
+    fun `bookmarks told to be in the same store are kept with the rest`() {
+        val prefs = FakeSharedPreferences()
+
+        PreferencesAlertStateStore(prefs) { prefs }.update { bookmarked }
+
+        assertTrue(prefs.all.keys.containsAll(bookmarkKeys))
+        assertEquals(bookmarked, PreferencesAlertStateStore(prefs) { prefs }.read())
+    }
+
+    /**
+     * Before first unlock the other store cannot be opened. The rest of the
+     * alert state is still read and written - the widget shows it - and the
+     * bookmarks are neither: none are reported, and those kept are as they
+     * were when the phone is unlocked.
+     */
+    @Test
+    fun `with nowhere to keep bookmarks the rest is read and written and they are left alone`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        val besideThePosition = FakeSharedPreferences()
+        PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.update { bookmarked }
+
+        val locked = PreferencesAlertStateStore(readableBeforeUnlock) { null }
+        val seen = locked.update { it.copy(lastPollAt = 5_000L) }
+
+        assertEquals(AlertState(lastPollAt = 5_000L), seen)
+        assertEquals(
+            bookmarked.copy(lastPollAt = 5_000L),
+            PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.read(),
+        )
+    }
+
+    /** A store that throws when it is opened locked is a store that cannot be opened. */
+    @Test
+    fun `a bookmark store that cannot be opened is no bookmark store`() {
+        val prefs = FakeSharedPreferences()
+        val store = PreferencesAlertStateStore(prefs) { throw IllegalStateException("locked") }
+
+        val seen = store.update { bookmarked }
+
+        assertEquals(1_000L, seen.lastPollAt)
+        assertEquals(1_000L, store.read().lastPollAt)
+        assertEquals(null, store.read().nextPassCheckAt)
+    }
+
+    /**
+     * An earlier build kept the bookmarks with everything else. They are not
+     * gone by, and they are taken out at the first write.
+     */
+    @Test
+    fun `bookmarks an earlier build left with the rest are not used, and are taken away`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        PreferencesAlertStateStore(readableBeforeUnlock).update { bookmarked }
+        val store = PreferencesAlertStateStore(readableBeforeUnlock) { FakeSharedPreferences() }
+
+        assertEquals(AlertState(lastPollAt = 1_000L), store.read())
+        store.update { it.copy(lastPollAt = 6_000L) }
+
+        assertEquals(emptySet<String>(), readableBeforeUnlock.all.keys intersect bookmarkKeys)
+    }
+
+    /** For when before-unlock alerting is switched off, and what was made under it has to go. */
+    @Test
+    fun `forgetting the bookmarks in a store takes them and nothing else`() {
+        val prefs = FakeSharedPreferences()
+        PreferencesAlertStateStore(prefs).update { bookmarked }
+
+        PreferencesAlertStateStore.forgetBookmarks(prefs)
+
+        assertEquals(AlertState(lastPollAt = 1_000L), PreferencesAlertStateStore(prefs).read())
+    }
+
     @Test
     fun `an update builds on what another store instance has just written`() {
         val prefs = FakeSharedPreferences()
