@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -527,5 +528,33 @@ class StoragePartitionTest {
         }
 
         assertEquals(told, alertState().read())
+    }
+
+    /**
+     * Settings are saved from the screen and from the background location
+     * refresh, on different threads. Each save reads how the option stood,
+     * writes how it stands now and moves the records to match, and two at
+     * once took those steps in each other's middles: the flag left on with
+     * the records in the other store, where nothing brings them back, so
+     * every notice was given again and the calendar written twice.
+     */
+    @Test
+    fun twoSavesAtOnceLeaveTheRecordsWhereTheFlagSaysTheyAre() {
+        BootAware.saveSettings(context, here)
+        alertState().update { told.copy(lastPassCatalogue = null, pendingVerdict = null) }
+        val exactOn = here.copy(alertsBeforeUnlock = true, preciseLocationBeforeUnlock = true)
+
+        repeat(40) {
+            val on = Thread { BootAware.saveSettings(context, exactOn) }
+            val off = Thread { BootAware.saveSettings(context, here) }
+            on.start(); off.start(); on.join(); off.join()
+
+            val isOn = BootAware.beforeUnlockEnabled(context)
+            val right = if (isOn) devicePreferences(context) else credentialPreferences(context)
+            val wrong = if (isOn) credentialPreferences(context) else devicePreferences(context)
+            assertTrue("round $it, option $isOn: the records are not where the flag says", "announced_events" in right.all.keys)
+            assertEquals("round $it, option $isOn", emptySet<String>(), wrong.all.keys intersect madeFromThePosition)
+        }
+        assertEquals(told.announcedEvents, alertState().read().announcedEvents)
     }
 }

@@ -751,15 +751,25 @@ class PreferencesAlertStateStore(
          * position into the store readable before unlock, which the option's
          * own description says. What is made after that is made from the
          * position kept there.
+         *
+         * @param withWhatPlaces false where the position kept in [to] is
+         *   coarser than the one the records were made at: what places the
+         *   observer more closely than that (see [forgetWhatPlaces]) is then
+         *   not moved, and is gone. Counted in [coarsenings] like a clear-out.
          */
-        fun rehome(from: SharedPreferences, to: SharedPreferences) {
+        fun rehome(from: SharedPreferences, to: SharedPreferences, withWhatPlaces: Boolean = true) {
             if (from === to) return
             synchronized(LOCK) {
-                val moving = from.all.filterKeys { it in BESIDE_POSITION_KEYS }
+                if (!withWhatPlaces) coarsened.incrementAndGet()
+                val held = from.all.filterKeys { it in BESIDE_POSITION_KEYS }
                 // Nothing to move is nothing to do, and not a reason to empty
                 // [to]: a read in the moment before this may already have
                 // settled it there.
-                if (moving.isEmpty()) return
+                if (held.isEmpty()) return
+                // Left out of the move itself, where the position kept in the
+                // new store is too coarse for it. Moved and taken out after,
+                // it was on the disk there in between.
+                val moving = if (withWhatPlaces) held else held.filterKeys { it !in PLACING_KEYS }
                 // Onto the disk in the new place before it leaves the old:
                 // see settle.
                 to.edit().apply {

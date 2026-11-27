@@ -88,22 +88,31 @@ import kotlin.math.roundToInt
  *   bookmark is kept is.
  *
  * **What is still readable before first unlock with the option off.** Not
- * nothing, and two of these are made from the precise position:
+ * nothing, and the first two are made from the precise position:
  *
  * - the journal (`Graph.journal`, device-encrypted so that a wake before
  *   unlock can write to it): each pass check by catalogue number, name and
- *   the minute it peaks here, and each calendar notice by kind, title and
- *   minute;
- * - the verdict log (`Graph.verdicts`, beside it): each pass verdict with the
- *   satellite's name, how high it peaked here and when. A known satellite's
- *   elevation at a known minute narrows the observer to two small patches
- *   of ground, which is why the journal leaves the elevation out; this file
- *   has it;
+ *   the minute it peaks here, each calendar notice by kind, title and
+ *   minute, and each verdict given with the cloud and the probability it
+ *   was given under;
+ * - the verdict log (`Graph.verdicts`, beside it): every verdict, aurora and
+ *   pass alike, with the cloud cover and the probability at the position
+ *   the poll read, and for a pass the satellite's name, how high it peaked
+ *   here and when. A known satellite's elevation at a known minute narrows
+ *   the observer to two small patches of ground, which is why the journal
+ *   leaves the elevation out; this file has it. So the cloud reading taken
+ *   at the precise position, which is kept out of the cache there, is in
+ *   these two files figure by figure;
  * - what the widget shows of the alert state: the aurora probability at the
  *   observer's grid cell, when it was read, the last alert, and whether the
  *   reading came from AuroraWatch UK, which says the observer is in the UK;
  * - the wake record (times only), the flag for this option, and the public
- *   caches.
+ *   caches;
+ * - and, for as long as nothing overwrites it, a cloud reading or a record
+ *   written by something that began before the option was switched and
+ *   ended after: a check is cleared up after
+ *   ([clearingAfterACoarsening]); a pass followed from a notification, and
+ *   a forecast landing in the old cache, are not.
  *
  * Whether the journal and the verdict log move beside the position as the
  * alert state's records have is not settled. Nothing here should be read as
@@ -147,34 +156,38 @@ object BootAware {
      * data at the weaker protection after the user opted out of it.
      */
     fun saveSettings(context: Context, settings: UserSettings) {
-        PreferencesSettingsStore(credentialPreferences(context)).write(settings)
-
-        val mirror = PreferencesSettingsStore(devicePreferences(context))
-        // Read before it is overwritten: coarsening the mirror has to take the
-        // cloud reading with it, and only the old value says whether the
-        // reading was taken at a finer position than the new one allows.
-        val before = mirror.read()
-        val wasOn = before.alertsBeforeUnlock
-        val wasPrecise = before.preciseLocationBeforeUnlock
-        val toMirror = mirrorOf(settings)
-        if (wasPrecise && toMirror?.preciseLocationBeforeUnlock != true) {
-            FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
-        }
-        if (toMirror == null) {
-            // The held outlook names the grid cell, so it goes with the mirror.
-            PreferencesOutlookStore(devicePreferences(context)).clear()
-            // The cloud reading goes with it. It was taken at the mirror's
-            // whole degree, so leaving it would keep a position in the weaker
-            // store after the user opted out of having one there - the same
-            // reason the mirror itself is cleared rather than left stale.
-            FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
-        }
-        // The mirror, whose flag says which store the alert state's records
-        // belong in, and their move to it, as one step to anything that reads
-        // the alert state: see PreferencesAlertStateStore.switching.
+        // All of it as one step, to another save as much as to anything that
+        // reads the alert state: see PreferencesAlertStateStore.switching.
+        // Settings are saved from the screen and from the background location
+        // refresh, on different threads. Each save reads how the option stood,
+        // writes how it stands now and moves the alert state's records to
+        // match; two at once, each in the other's middle, left the flag one
+        // way and the records the other.
         PreferencesAlertStateStore.switching {
+            PreferencesSettingsStore(credentialPreferences(context)).write(settings)
+
+            val mirror = PreferencesSettingsStore(devicePreferences(context))
+            // Read before it is overwritten: coarsening the mirror has to take
+            // the cloud reading with it, and only the old value says whether
+            // the reading was taken at a finer position than the new one
+            // allows.
+            val before = mirror.read()
+            val wasOn = before.alertsBeforeUnlock
+            val wasPrecise = before.preciseLocationBeforeUnlock
+            val toMirror = mirrorOf(settings)
+            if (wasPrecise && toMirror?.preciseLocationBeforeUnlock != true) {
+                FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
+            }
             if (toMirror == null) {
                 mirror.clear()
+                // The held outlook names the grid cell, so it goes with the mirror.
+                PreferencesOutlookStore(devicePreferences(context)).clear()
+                // The cloud reading goes with it. It was taken at the mirror's
+                // whole degree, so leaving it would keep a position in the
+                // weaker store after the user opted out of having one there -
+                // the same reason the mirror itself is cleared rather than
+                // left stale.
+                FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
                 // The flag itself must survive, or the next locked wake cannot
                 // tell that the user turned the option off rather than never
                 // set it.
@@ -182,6 +195,8 @@ object BootAware {
             } else {
                 mirror.write(toMirror)
             }
+            // The mirror's flag says which store the alert state's records
+            // belong in, so they move in the same step.
             rehomeAlertState(context, wasOn, wasPrecise, toMirror)
         }
     }
@@ -329,9 +344,10 @@ object BootAware {
      * - Left on with the kept position made coarser: the same is taken out
      *   of the device-encrypted store, for the same reason.
      *
-     * Called under [PreferencesAlertStateStore.switching], with the mirror's
-     * write, so that nothing reads the alert state between the flag changing
-     * and the records arriving. A check already running when the switch is
+     * Called under [PreferencesAlertStateStore.switching], with the read of
+     * how the option stood and the mirror's write, so that nothing reads the
+     * alert state between the flag changing and the records arriving, and no
+     * other save decides from a flag this one is about to change. A check already running when the switch is
      * thrown writes its answer afterwards, to the new place, on top of what
      * was moved; what it must not leave there is dealt with by
      * [clearingAfterACoarsening].
@@ -342,10 +358,11 @@ object BootAware {
         val precise = toMirror?.preciseLocationBeforeUnlock == true
         when {
             wasOn && !isOn -> PreferencesAlertStateStore.rehome(from = device, to = credentialPreferences(context))
-            !wasOn && isOn -> {
-                PreferencesAlertStateStore.rehome(from = credentialPreferences(context), to = device)
-                if (!precise) PreferencesAlertStateStore.forgetWhatPlaces(device)
-            }
+            !wasOn && isOn -> PreferencesAlertStateStore.rehome(
+                from = credentialPreferences(context),
+                to = device,
+                withWhatPlaces = precise,
+            )
             isOn && wasPrecise && !precise -> PreferencesAlertStateStore.forgetWhatPlaces(device)
         }
     }

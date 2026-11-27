@@ -538,6 +538,34 @@ class PreferenceStoresTest {
     }
 
     /**
+     * Where the position kept in the new store is the whole degree, the pass,
+     * the verdict and the bookmarks are not to go there at all. Moved with
+     * the rest and taken out after, they were on the disk in between, and a
+     * process ended there left them for as long as nothing overwrote them.
+     */
+    @Test
+    fun `rehoming without what places the observer never writes it to the new store`() {
+        val from = FakeSharedPreferences()
+        val to = FakeSharedPreferences()
+        PreferencesAlertStateStore(from).update { everyAlertFieldChanged() }
+        val before = PreferencesAlertStateStore.coarsenings
+
+        PreferencesAlertStateStore.rehome(from = from, to = to, withWhatPlaces = false)
+
+        assertEquals(shownKeys, from.all.keys)
+        assertEquals(
+            setOf(
+                "last_iss_alert_at", "last_bright_alert_at", "last_train_alert_at",
+                "announced_events", "announced_comets", "faded_comets",
+                "synced_events", "synced_destination",
+            ),
+            to.all.keys,
+        )
+        // And a check running across it is told, as after any clear-out.
+        assertEquals(before + 1, PreferencesAlertStateStore.coarsenings)
+    }
+
+    /**
      * A read asks which store is the right one, and that can be slow: it
      * asks the system whether the phone is unlocked. Asked outside the lock,
      * the answer could be a moment out of date by the time it was used - the

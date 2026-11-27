@@ -244,16 +244,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cloud gate off.** It never looked at the sky again once running, and
   never started unaided for anyone with the gate off.
 
-- **With "Alert before unlock" off, the record of what has been announced
-  is no longer kept where the phone can read it before you unlock.** Which
-  satellite was last announced and when it peaks where you are, which events
-  have been announced or put in your calendar, and a verdict waiting to be
-  given were all kept there, and a pass's times place you far more closely
-  than the whole degree that storage is otherwise allowed. They are now kept
-  beside your position, and what stays is the aurora reading the widget
-  shows. Turning the option on copies what has been announced and synced
-  across, so nothing is repeated, and the option says so. The log and the
-  history of your verdicts are still kept there, as before.
+- **With "Alert before unlock" off, less is kept where the phone can read
+  it before you unlock.** The app's own record of what it has told you was
+  all kept there: which satellite was last announced and when it peaks where
+  you are, which events have been announced or put in your calendar, a
+  verdict waiting to be given. A pass's times place you far more closely
+  than the whole degree that storage is otherwise allowed. That record is
+  now kept beside your position, and of it only the aurora reading the
+  widget shows stays. Turning the option on copies what has been announced
+  and synced across, so nothing is repeated, and the option says so. **Not
+  everything has moved:** the log and the history of your verdicts are
+  still kept there, and they name the passes announced and the sky they
+  were judged under.
 
 - **The journal no longer records where a satellite was in your sky.** It
   wrote each pass's directions, height and distance, which together could
