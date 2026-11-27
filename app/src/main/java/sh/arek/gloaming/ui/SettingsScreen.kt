@@ -971,17 +971,19 @@ private fun BeforeUnlockCard(
                 if (state.settings.preciseLocationBeforeUnlock) {
                     "The cost: the location you typed, exactly as you typed it, and your " +
                         "alert settings are copied to storage the system can read before " +
-                        "you unlock, with what Gloaming has already told you and put in " +
-                        "your calendar, so that it does not repeat itself. Turning this " +
-                        "off deletes that copy."
+                        "you unlock, with the record of what Gloaming has already told " +
+                        "you and put in your calendar, so that it does not repeat itself. " +
+                        "Turning this off deletes that copy."
                 } else {
                     "The cost: your rounded location " +
                         (state.settings.cell?.let { "(${it.latitude}, ${it.longitude}) " } ?: "") +
                         "and alert settings are copied to storage the system can read " +
-                        "before you unlock, with what Gloaming has already told you and " +
-                        "put in your calendar, so that it does not repeat itself. Only " +
-                        "the whole degree is stored - about 111 km - never the position " +
-                        "you typed. Turning this off deletes that copy."
+                        "before you unlock, with the record of what Gloaming has already " +
+                        "told you and put in your calendar, so that it does not repeat " +
+                        "itself. Your location is stored only to the whole degree - about " +
+                        "111 km - never as you typed it, though a few times in that " +
+                        "record were worked out at your exact position. Turning this off " +
+                        "deletes that copy."
                 },
                 style = MaterialTheme.typography.bodySmall,
             )

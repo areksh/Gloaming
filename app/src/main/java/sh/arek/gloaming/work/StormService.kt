@@ -1,5 +1,6 @@
 package sh.arek.gloaming.work
 
+import sh.arek.gloaming.data.BootAware
 import sh.arek.gloaming.Notes
 import android.app.Notification
 import android.app.NotificationChannel
@@ -200,11 +201,14 @@ class StormService : Service() {
                 // and ends the loop, where caught it would have gone round
                 // again in a destroyed service.
                 CheckLock.CHECKS.ifFree {
-                    StormWatch.pollOnce(
-                        refreshCloud = if (manual) null else cloud::refresh,
-                        poll = { Graph.poller(applicationContext).poll() },
-                        onFailure = { what, failure -> Log.w(TAG, what, failure) },
-                    )
+                    // As a check does: see BootAware.clearingAfterACoarsening.
+                    BootAware.clearingAfterACoarsening(applicationContext) {
+                        StormWatch.pollOnce(
+                            refreshCloud = if (manual) null else cloud::refresh,
+                            poll = { Graph.poller(applicationContext).poll() },
+                            onFailure = { what, failure -> Log.w(TAG, what, failure) },
+                        )
+                    }
                 }
             },
             manual = { manual },

@@ -68,23 +68,46 @@ import kotlin.math.roundToInt
  *   everything again and writing the calendar twice (see [saveSettings]).
  *   Switched off, all of it goes back beside the position. Switched on, it
  *   comes to the device-encrypted store, though it was made at the precise
- *   position - which the option's description says - less what would place
- *   the observer more closely than the position now kept there: the pass
- *   and its instants, the verdict and the bookmarks stay behind unless the
+ *   position - which the option's description says - less the pass and its
+ *   instants, the verdict and the bookmarks, which stay behind unless the
  *   exact position was chosen too, and are taken out again if that choice
  *   is withdrawn. What does come across, and stays, is what was announced
- *   and synced and when each channel last spoke; a few of those keys carry
- *   an instant worked out at the precise position.
+ *   and synced and when each channel last spoke. Some of those keys carry
+ *   an instant worked out at the precise position (noctilucent cloud, an
+ *   eclipse's local maximum, an occultation), and such an instant places
+ *   the observer about as closely as a pass's would. They are kept all the
+ *   same, because without them every notice is given again and every
+ *   calendar entry written twice, and the option's description says they
+ *   are there. A pass is not announced twice for want of the record of it:
+ *   the channel's own last-alert instant comes across, and its shortest
+ *   interval is as long as the longest lead.
  *
  *   Each bookmark's fingerprint is keyed with a random salt kept in the same
  *   store ([PreferencesBookmarkSalt]). Kept beside the fingerprint the salt
  *   hides nothing, and it is not what protects the position: where the
  *   bookmark is kept is.
  *
- * **What is still readable before first unlock with the option off:** the
- * aurora probability at the observer's grid cell and when it was read, which
- * the widget shows. It is the figure on the widget itself, and a whole-degree
- * cell is the most it could give away.
+ * **What is still readable before first unlock with the option off.** Not
+ * nothing, and two of these are made from the precise position:
+ *
+ * - the journal (`Graph.journal`, device-encrypted so that a wake before
+ *   unlock can write to it): each pass check by catalogue number, name and
+ *   the minute it peaks here, and each calendar notice by kind, title and
+ *   minute;
+ * - the verdict log (`Graph.verdicts`, beside it): each pass verdict with the
+ *   satellite's name, how high it peaked here and when. A known satellite's
+ *   elevation at a known minute narrows the observer to two small patches
+ *   of ground, which is why the journal leaves the elevation out; this file
+ *   has it;
+ * - what the widget shows of the alert state: the aurora probability at the
+ *   observer's grid cell, when it was read, the last alert, and whether the
+ *   reading came from AuroraWatch UK, which says the observer is in the UK;
+ * - the wake record (times only), the flag for this option, and the public
+ *   caches.
+ *
+ * Whether the journal and the verdict log move beside the position as the
+ * alert state's records have is not settled. Nothing here should be read as
+ * saying that no trace of the position can be found before first unlock.
  */
 object BootAware {
 
@@ -138,7 +161,6 @@ object BootAware {
             FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
         }
         if (toMirror == null) {
-            mirror.clear()
             // The held outlook names the grid cell, so it goes with the mirror.
             PreferencesOutlookStore(devicePreferences(context)).clear()
             // The cloud reading goes with it. It was taken at the mirror's
@@ -146,13 +168,49 @@ object BootAware {
             // store after the user opted out of having one there - the same
             // reason the mirror itself is cleared rather than left stale.
             FileWeatherCache(File(deviceContext(context).filesDir, CACHE_DIRECTORY)).clear()
-            // The flag itself must survive, or the next locked wake cannot tell
-            // that the user turned the option off rather than never set it.
-            mirror.write(UserSettings(alertsBeforeUnlock = false))
-        } else {
-            mirror.write(toMirror)
         }
-        rehomeAlertState(context, wasOn, wasPrecise, toMirror)
+        // The mirror, whose flag says which store the alert state's records
+        // belong in, and their move to it, as one step to anything that reads
+        // the alert state: see PreferencesAlertStateStore.switching.
+        PreferencesAlertStateStore.switching {
+            if (toMirror == null) {
+                mirror.clear()
+                // The flag itself must survive, or the next locked wake cannot
+                // tell that the user turned the option off rather than never
+                // set it.
+                mirror.write(UserSettings(alertsBeforeUnlock = false))
+            } else {
+                mirror.write(toMirror)
+            }
+            rehomeAlertState(context, wasOn, wasPrecise, toMirror)
+        }
+    }
+
+    /**
+     * Runs a check, and afterwards takes out of the device-encrypted store
+     * whatever it wrote there that the position kept there no longer allows.
+     *
+     * A check takes seconds. One that was running when the kept position was
+     * made coarser - before-unlock alerting switched on with the whole
+     * degree, or the exact position given up - worked out its pass and its
+     * verdict at the finer position, and writes them after the clear-out
+     * that switch made. So whoever runs a check runs it through here: where
+     * a clear-out happened meanwhile, it is made again.
+     */
+    suspend fun <T> clearingAfterACoarsening(context: Context, check: suspend () -> T): T {
+        val before = PreferencesAlertStateStore.coarsenings
+        try {
+            return check()
+        } finally {
+            if (PreferencesAlertStateStore.coarsenings != before) {
+                runCatching {
+                    val mirror = PreferencesSettingsStore(devicePreferences(context)).read()
+                    if (mirror.alertsBeforeUnlock && !mirror.preciseLocationBeforeUnlock) {
+                        PreferencesAlertStateStore.forgetWhatPlaces(devicePreferences(context))
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -271,10 +329,12 @@ object BootAware {
      * - Left on with the kept position made coarser: the same is taken out
      *   of the device-encrypted store, for the same reason.
      *
-     * A check whose last write lands between the mirror's write and this can
-     * have its record of one notice lost or left in the old store. That is a
-     * switch thrown in the same instant as an alert, and costs at most that
-     * notice a second time.
+     * Called under [PreferencesAlertStateStore.switching], with the mirror's
+     * write, so that nothing reads the alert state between the flag changing
+     * and the records arriving. A check already running when the switch is
+     * thrown writes its answer afterwards, to the new place, on top of what
+     * was moved; what it must not leave there is dealt with by
+     * [clearingAfterACoarsening].
      */
     private fun rehomeAlertState(context: Context, wasOn: Boolean, wasPrecise: Boolean, toMirror: UserSettings?) {
         val device = devicePreferences(context)

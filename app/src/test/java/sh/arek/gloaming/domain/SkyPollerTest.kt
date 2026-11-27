@@ -202,6 +202,8 @@ class SkyPollerTest {
         // network has answered and so is never the instant the poll began at.
         arrival: () -> Long = { nowMillis },
         requests: MutableList<String>? = null,
+        // How much of its share the poll has used, on a clock of its own.
+        elapsed: () -> Long = { 0L },
     ): SkyPoller {
         val http = Fetcher(
             mapOf(
@@ -228,6 +230,7 @@ class SkyPollerTest {
             darkness = { _, _, _ -> darkness },
             localMinuteOfDay = { localMinuteOfDay },
             stormRunning = { stormRunning },
+            elapsed = elapsed,
         )
     }
 
@@ -340,29 +343,33 @@ class SkyPollerTest {
 
     /**
      * The wait is the one part of a poll nothing can cut short, so its length
-     * must not hang on the wall clock agreeing with itself. Reckoned as the
-     * time until an instant the caller named, a clock stepped back an hour
-     * between the two readings made it an hour and a little: the forecast's
-     * own twenty-second limit was then all that ended it, and the stages
-     * after it, given their full time by the same stepped clock, took the
-     * check past the sixty seconds a broadcast has.
+     * must not hang on the wall clock. Reckoned from readings of that clock,
+     * one stepped back an hour while the poll ran made the wait an hour and
+     * a little, or made a share already spent look untouched: the
+     * forecast's own twenty-second limit was then all that ended it, and
+     * the stages after it, given their full time by the same stepped clock,
+     * took the check past the sixty seconds a broadcast has. What the poll
+     * has used is counted on a clock that only goes forward.
      */
     @Test
-    fun `a clock stepped back during the poll does not lengthen the wait for the forecast`() = runTest {
+    fun `the wall clock stepping back during the poll does not lengthen the wait for the forecast`() = runTest {
         val notifier = Notifier()
         val slow = SlowSky(takesMillis = 19_000L, cover = CloudCover(100, 100, 0, 0))
         val steppedBack = nowMillis - 3_600_000L
         var readings = 0
+        var used = 0
 
         poller(
             70, settingsAt(), State(), notifier, weather = slow,
             now = { if (readings++ == 0) nowMillis else steppedBack },
             arrival = { steppedBack },
+            // Six seconds of the eleven gone on the fetches before it.
+            elapsed = { if (used++ == 0) 0L else 6_000L },
         ).poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
 
         assertEquals(listOf(70), notifier.notified)
         assertEquals(
-            sh.arek.gloaming.work.Refresh.AURORA_MILLIS - SkyPoller.FORECAST_MARGIN_MILLIS,
+            sh.arek.gloaming.work.Refresh.AURORA_MILLIS - SkyPoller.FORECAST_MARGIN_MILLIS - 6_000L,
             testScheduler.currentTime,
         )
     }
@@ -372,17 +379,33 @@ class SkyPollerTest {
     fun `a forecast asked for after the share is spent is waited for two seconds`() = runTest {
         val notifier = Notifier()
         val slow = SlowSky(takesMillis = 19_000L, cover = CloudCover(100, 100, 0, 0))
-        val later = nowMillis + 20_000L
-        var readings = 0
+        var used = 0
 
         poller(
             70, settingsAt(), State(), notifier, weather = slow,
-            now = { if (readings++ == 0) nowMillis else later },
-            arrival = { later },
+            elapsed = { if (used++ == 0) 0L else 20_000L },
         ).poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
 
         assertEquals(listOf(70), notifier.notified)
         assertEquals(GateForecast.ALLOWANCE_MILLIS, testScheduler.currentTime)
+    }
+
+    /** Nor does a forward-only clock that somehow reads less than it did buy more than the share. */
+    @Test
+    fun `the wait for the forecast is never longer than the share`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(takesMillis = 19_000L, cover = CloudCover(100, 100, 0, 0))
+        var used = 0
+
+        poller(
+            70, settingsAt(), State(), notifier, weather = slow,
+            elapsed = { if (used++ == 0) 3_600_000L else 0L },
+        ).poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+
+        assertEquals(
+            sh.arek.gloaming.work.Refresh.AURORA_MILLIS - SkyPoller.FORECAST_MARGIN_MILLIS,
+            testScheduler.currentTime,
+        )
     }
 
     /**

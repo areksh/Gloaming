@@ -564,9 +564,10 @@ internal val SETTINGS_KEYS = listOf(
  * keyed by instants some of which are worked out here; a verdict waiting to
  * be given, with the cloud there; when each channel last spoke; and the
  * pollers' bookmarks, with a fingerprint of the position to about a
- * kilometre. Nothing made from the precise position is kept where it can be
- * read before unlock, so all of that is kept in [besidePosition]: see
- * [BootAware.alertStateBesidePosition]. With before-unlock alerting on that
+ * kilometre. The precise position is not kept where it can be read before
+ * unlock, and nor is this, so all of it is kept in [besidePosition]: see
+ * [BootAware.alertStateBesidePosition], and [BootAware] for what is still
+ * readable there all the same. With before-unlock alerting on that
  * is [prefs] itself, where the position is the one the user chose to keep
  * there. With it off it is the credential-encrypted store, beside the
  * position, which is no loss: no check runs before unlock then to want it.
@@ -589,10 +590,18 @@ class PreferencesAlertStateStore(
 
     private fun otherStore(): SharedPreferences? = runCatching { besidePosition() }.getOrNull()
 
-    override fun read(): AlertState {
+    /**
+     * Under the lock, like [update], and for the same reason a switch of the
+     * option is made under it ([switching]): which store is the right one is
+     * asked and used in one step. Asked outside, the answer could be out of
+     * date by the time it was used - everything moved by a switch in between
+     * - and this then took what it found in the new place for something left
+     * in the wrong one, and moved it all back.
+     */
+    override fun read(): AlertState = synchronized(LOCK) {
         val beside = otherStore()
-        if (misplaced(beside)) synchronized(LOCK) { settle(beside) }
-        return read(beside)
+        settle(beside)
+        read(beside)
     }
 
     private fun read(beside: SharedPreferences?): AlertState {
@@ -674,16 +683,20 @@ class PreferencesAlertStateStore(
      * another store and is open. What [beside] already holds stays: it is the
      * copy that has been in use. Under [LOCK].
      *
-     * Into the right store first and out of the wrong one second, so that a
-     * process ended between the two leaves both copies, and the next call
-     * finishes the job, where the other order would leave neither.
+     * Into the right store first, and onto the disk, and out of the wrong one
+     * second, so that a process ended between the two leaves both copies, and
+     * the next call finishes the job, where the other order would leave
+     * neither.
      */
     private fun settle(beside: SharedPreferences?) {
         if (!misplaced(beside) || beside == null) return
         val found = prefs.all.filterKeys { it in BESIDE_POSITION_KEYS }
+        // Committed, not applied: an apply reaches the disk whenever the
+        // file's last one does, and this file's removal could be written
+        // before that file's copy.
         beside.edit().apply {
             found.forEach { (key, value) -> if (!beside.contains(key)) putAny(key, value) }
-        }.apply()
+        }.commit()
         prefs.edit().apply { found.keys.forEach(::remove) }.apply()
     }
 
@@ -747,10 +760,12 @@ class PreferencesAlertStateStore(
                 // [to]: a read in the moment before this may already have
                 // settled it there.
                 if (moving.isEmpty()) return
+                // Onto the disk in the new place before it leaves the old:
+                // see settle.
                 to.edit().apply {
                     BESIDE_POSITION_KEYS.forEach(::remove)
                     moving.forEach { (key, value) -> putAny(key, value) }
-                }.apply()
+                }.commit()
                 from.edit().apply { BESIDE_POSITION_KEYS.forEach(::remove) }.apply()
             }
         }
@@ -767,8 +782,34 @@ class PreferencesAlertStateStore(
         fun forgetWhatPlaces(prefs: SharedPreferences) {
             synchronized(LOCK) {
                 prefs.edit().apply { PLACING_KEYS.forEach(::remove) }.apply()
+                coarsened.incrementAndGet()
             }
         }
+
+        private val coarsened = java.util.concurrent.atomic.AtomicInteger()
+
+        /**
+         * How many times [forgetWhatPlaces] has run in this process.
+         *
+         * A check that was running when it ran worked its answer out at the
+         * finer position, and writes it after the clear-out: the pass it
+         * announced, with its instants, into the store that was just cleared
+         * of exactly that. Whoever runs a check reads this before and after,
+         * and clears out again where it moved. See
+         * [BootAware.clearingAfterACoarsening].
+         */
+        val coarsenings: Int get() = coarsened.get()
+
+        /**
+         * Runs [block] with every read and update of every alert-state store
+         * held off: for switching before-unlock alerting, which is the flag
+         * that says which store is the right one and the move from one to the
+         * other, and must be one step to anything that reads. Between the
+         * two, a reader found the new store empty: nothing announced and
+         * nothing synced, which is every notice again and the calendar
+         * written twice.
+         */
+        fun <T> switching(block: () -> T): T = synchronized(LOCK) { block() }
 
         /** Puts back a value as the type it was read as. */
         private fun SharedPreferences.Editor.putAny(key: String, value: Any?) {
@@ -798,11 +839,13 @@ class PreferencesAlertStateStore(
             // The rest in the same edit, where this is the store for it.
             if (beside === prefs) putBesidePosition(state)
         }.apply()
-        // And after what is shown, where it is another store. The two files
-        // are written in the order asked, and a process ended between them
-        // keeps the first only. What is shown without the rest is a check
-        // that looks again; the rest without what is shown would be an alert
-        // recorded as sent beside a latch that says it was not.
+        // And after what is shown, where it is another store. Only the
+        // aurora alert has a part in each: the latch and the last alert are
+        // shown, the verdict waiting to be given is not. A process ended
+        // between the two writes that kept only the first loses that
+        // question; one that kept only the second would have the alert sent
+        // again, the latch still saying it was not. Pass and calendar
+        // records are all in the one store, with their bookmarks.
         // Where the other store is closed, nothing of the rest is written.
         if (beside != null && beside !== prefs) beside.edit().putBesidePosition(state).apply()
     }

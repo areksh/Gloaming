@@ -493,4 +493,39 @@ class StoragePartitionTest {
         assertEquals(told, read)
         assertEquals(emptySet<String>(), devicePreferences(context).all.keys intersect madeFromThePosition)
     }
+
+    /**
+     * A check takes seconds, and the switch can be thrown while one runs. It
+     * worked its pass out at the exact position, and writes it after the
+     * switch has cleared such things out of the weaker store; so whatever
+     * runs a check clears out again when it ends.
+     */
+    @Test
+    fun aCheckRunningWhenTheOptionIsSwitchedOnLeavesNothingMadeAtTheExactPosition() {
+        BootAware.saveSettings(context, here)
+
+        kotlinx.coroutines.runBlocking {
+            BootAware.clearingAfterACoarsening(context) {
+                BootAware.saveSettings(context, here.copy(alertsBeforeUnlock = true))
+                alertState().update { told }
+            }
+        }
+
+        assertEquals(
+            setOf("last_iss_alert_at", "announced_events", "synced_events"),
+            devicePreferences(context).all.keys intersect madeFromThePosition,
+        )
+    }
+
+    /** With no switch thrown, a check's records are left as it wrote them. */
+    @Test
+    fun aCheckThatStraddledNothingKeepsWhatItWrote() {
+        BootAware.saveSettings(context, here.copy(alertsBeforeUnlock = true))
+
+        kotlinx.coroutines.runBlocking {
+            BootAware.clearingAfterACoarsening(context) { alertState().update { told } }
+        }
+
+        assertEquals(told, alertState().read())
+    }
 }

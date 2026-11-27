@@ -538,6 +538,64 @@ class PreferenceStoresTest {
     }
 
     /**
+     * A read asks which store is the right one, and that can be slow: it
+     * asks the system whether the phone is unlocked. Asked outside the lock,
+     * the answer could be a moment out of date by the time it was used - the
+     * option switched and everything moved in between - and the read then
+     * took what it found in the new place for something left in the wrong
+     * one, and moved it all back. With the option on and its store emptied,
+     * every notice was given again and the calendar written twice.
+     *
+     * So the store is asked for under the lock a switch is made under, and a
+     * switch waits for a read that has already asked.
+     */
+    @Test
+    fun `a read under way when the option is switched does not move everything back`() {
+        val readableBeforeUnlock = FakeSharedPreferences()
+        val besideThePosition = FakeSharedPreferences()
+        val on = java.util.concurrent.atomic.AtomicBoolean(false)
+        PreferencesAlertStateStore(readableBeforeUnlock) { besideThePosition }.update { everyAlertFieldChanged() }
+        val asked = java.util.concurrent.CountDownLatch(1)
+        val switched = java.util.concurrent.CountDownLatch(1)
+        val slowToAnswer = PreferencesAlertStateStore(readableBeforeUnlock) {
+            val right = if (on.get()) readableBeforeUnlock else besideThePosition
+            asked.countDown()
+            switched.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            right
+        }
+
+        val reading = Thread { slowToAnswer.read() }.apply { start() }
+        asked.await()
+        PreferencesAlertStateStore.switching {
+            on.set(true)
+            PreferencesAlertStateStore.rehome(from = besideThePosition, to = readableBeforeUnlock)
+        }
+        switched.countDown()
+        reading.join()
+
+        assertEquals(emptySet<String>(), besideThePosition.all.keys)
+        assertEquals(
+            everyAlertFieldChanged(),
+            PreferencesAlertStateStore(readableBeforeUnlock) { readableBeforeUnlock }.read(),
+        )
+    }
+
+    /**
+     * A check that was running when the kept position was made coarser
+     * writes what it worked out at the finer one after the clear-out. The
+     * count is how whoever ran the check knows to clear out again.
+     */
+    @Test
+    fun `forgetting what places the observer is counted, so a check that straddled it can tell`() {
+        val prefs = FakeSharedPreferences()
+        val before = PreferencesAlertStateStore.coarsenings
+
+        PreferencesAlertStateStore.forgetWhatPlaces(prefs)
+
+        assertEquals(before + 1, PreferencesAlertStateStore.coarsenings)
+    }
+
+    /**
      * For when the position kept before unlock is made coarser: what would
      * place the phone more closely than that goes, and what only stops the
      * app repeating itself stays.

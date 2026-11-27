@@ -144,23 +144,40 @@ class SkyPoller(
     private val localMinuteOfDay: (Long) -> Int = ::deviceLocalMinuteOfDay,
     /** Whether storm mode is running now, which decides which bar it has to clear. */
     private val stormRunning: () -> Boolean = { false },
+    /**
+     * A clock that only goes forward, in milliseconds from anywhere, for
+     * counting how much of its share a poll has used. Not [now]: that is the
+     * wall clock, which can be set while a poll runs.
+     */
+    private val elapsed: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
 
     /**
      * @param shareMillis how long the caller will wait for this poll, where
      *   it knows: the aurora stage's share of a check. An alert's forecast is
      *   then waited for until that is nearly up, and otherwise for
-     *   [GateForecast.ALLOWANCE_MILLIS]. A length and not an instant, so that
-     *   the wait - which nothing can cut short - never hangs on two readings
-     *   of the wall clock agreeing: it is at most the share, whatever the
-     *   clock does.
+     *   [GateForecast.ALLOWANCE_MILLIS]. A length and not an instant, and
+     *   counted down on a clock that only goes forward, so that the wait -
+     *   which nothing can cut short - does not hang on the wall clock: it
+     *   is what is left of the share, and at most the share.
      */
     suspend fun poll(shareMillis: Long? = null): PollResult {
+        val began = elapsed()
         val user = settings.read()
         val previous = state.read()
         val at = now()
+        // What is left of the share for an alert's forecast to be waited
+        // for in, asked when the wait begins.
+        val forecastAllowance = {
+            shareMillis
+                ?.let { share ->
+                    val longest = (share - FORECAST_MARGIN_MILLIS).coerceAtLeast(GateForecast.ALLOWANCE_MILLIS)
+                    (longest - (elapsed() - began)).coerceIn(GateForecast.ALLOWANCE_MILLIS, longest)
+                }
+                ?: GateForecast.ALLOWANCE_MILLIS
+        }
 
-        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at, shareMillis) }
+        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at, forecastAllowance) }
             .getOrElse { Attempt(PollOutcome.Failed(it.describe())) }
 
         record(attempt)
@@ -189,7 +206,12 @@ class SkyPoller(
         val readingAt: Long? = null,
     )
 
-    private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long, shareMillis: Long?): Attempt {
+    private suspend fun pollOnce(
+        user: UserSettings,
+        previous: AlertState,
+        at: Long,
+        forecastAllowance: () -> Long,
+    ): Attempt {
         if (!user.alertsEnabled) return Attempt(PollOutcome.AlertsDisabled)
 
         val latitude = user.latitude ?: return Attempt(PollOutcome.NoLocation)
@@ -279,19 +301,8 @@ class SkyPoller(
         // full cloud because the forecast took three seconds is the alert
         // the gate exists to hold. Never less than the two seconds, so a
         // stage already spent costs what it costs everywhere else.
-        //
-        // What is left of the share, by this poll's own count of what it has
-        // used, and held between the two seconds and the share itself: a
-        // clock stepped back while the poll ran reads as no time used, or
-        // less than none, and must not buy a longer wait than the share.
-        val allowance = shareMillis
-            ?.let { share ->
-                val longest = (share - FORECAST_MARGIN_MILLIS).coerceAtLeast(GateForecast.ALLOWANCE_MILLIS)
-                (longest - (now() - at)).coerceIn(GateForecast.ALLOWANCE_MILLIS, longest)
-            }
-            ?: GateForecast.ALLOWANCE_MILLIS
         val cloud = GateForecast.cloudCover(
-            manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude, allowance,
+            manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude, forecastAllowance(),
         )
         val gated = AlertDecision.cloudGate(cloud, user)
         if (gated != AlertDecision.Notify) {

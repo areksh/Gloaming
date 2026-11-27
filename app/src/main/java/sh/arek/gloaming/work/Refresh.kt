@@ -245,7 +245,12 @@ object Refresh {
                 Notes.w(application, tag, "another check ran for the whole poll budget; every stage skipped")
                 return@within withoutTurn(retryMinutes(application))
             }
-            everythingBy(context, tag, deadline)
+            // Through BootAware, so that a switch to a coarser kept position
+            // thrown while this ran does not leave what it worked out at the
+            // finer one where a locked phone can read it.
+            BootAware.clearingAfterACoarsening(context.applicationContext) {
+                everythingBy(context, tag, deadline)
+            }
         }
     }
 
