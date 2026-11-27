@@ -49,7 +49,9 @@ class FileWeatherCache(directory: File) : WeatherCache {
 
     /** Removes the reading, used when it should no longer be where it is. */
     fun clear() {
-        runCatching { file.delete() }
+        // And what a write that never finished left: it holds the position
+        // the reading does.
+        runCatching { file.deleteWithTemporaries() }
     }
 
     override fun write(cached: CachedCloud) {

@@ -21,6 +21,24 @@ class FileWeatherCacheTest {
         fetchedAt = 1_700_000_000_000L,
     )
 
+    /**
+     * The reading carries the position, and it is cleared from the
+     * device-protected directory when it may no longer be there. A write the
+     * system ended half way leaves a temporary file beside it with the same
+     * position in it, which nothing else would ever take away once the cache
+     * has moved.
+     */
+    @Test
+    fun `clearing takes away what a write that never finished left as well`() {
+        val left = java.io.File(temporaryFolder.root, "weather.json.4471.tmp").apply { writeText("""{"latitude":55.95""") }
+        val anothers = java.io.File(temporaryFolder.root, "status.json").apply { writeText("{}") }
+
+        cache().clear()
+
+        org.junit.Assert.assertFalse("left a half-written reading behind", left.exists())
+        org.junit.Assert.assertTrue("took away another cache's file", anothers.exists())
+    }
+
     @Test
     fun `returns nothing before anything has been written`() {
         assertNull(cache().read())

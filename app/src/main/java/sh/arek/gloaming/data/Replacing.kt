@@ -28,13 +28,10 @@ import java.io.OutputStream
  */
 internal fun File.replaceWith(write: (OutputStream) -> Unit) {
     val directory = parentFile ?: throw IOException("$name has no directory to be written in")
-    val prefix = "$name."
     val abandonedBefore = System.currentTimeMillis() - ABANDONED_AFTER_MILLIS
-    directory.listFiles { file ->
-        file.name.startsWith(prefix) && file.name.endsWith(TEMPORARY_SUFFIX) && file.lastModified() < abandonedBefore
-    }?.forEach { it.delete() }
+    temporaries().filter { it.lastModified() < abandonedBefore }.forEach { it.delete() }
 
-    val temporary = File.createTempFile(prefix, TEMPORARY_SUFFIX, directory)
+    val temporary = File.createTempFile("$name.", TEMPORARY_SUFFIX, directory)
     try {
         FileOutputStream(temporary).use {
             write(it)
@@ -47,6 +44,24 @@ internal fun File.replaceWith(write: (OutputStream) -> Unit) {
         // Gone already where the rename succeeded.
         temporary.delete()
     }
+}
+
+/**
+ * Deletes this file and anything a [replaceWith] of it that never finished
+ * left beside it, for a file that has to be gone and not only replaced: a
+ * half-written copy holds what the whole one would have.
+ */
+internal fun File.deleteWithTemporaries() {
+    delete()
+    temporaries().forEach { it.delete() }
+}
+
+/** The temporary files of writes to this one, finished or not. */
+private fun File.temporaries(): List<File> {
+    val prefix = "$name."
+    return parentFile?.listFiles { file ->
+        file.name.startsWith(prefix) && file.name.endsWith(TEMPORARY_SUFFIX)
+    }?.toList().orEmpty()
 }
 
 /** [replaceWith], for text. */
