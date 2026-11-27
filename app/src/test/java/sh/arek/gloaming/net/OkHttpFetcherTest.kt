@@ -275,7 +275,16 @@ class OkHttpFetcherTest {
             override fun lookup(hostname: String): List<java.net.InetAddress> =
                 throw SecurityException("Permission denied (missing INTERNET permission?)")
         }
-        val client = OkHttpFetcher.defaultClient().newBuilder().dns(refused).build()
+        // Threads this test can wait for the end of. A thread hands what it
+        // died of to the uncaught handler as the last thing it does, after
+        // its pool has already counted it gone - so waiting on the pool sees
+        // the handler empty about one time in four with the fault unfixed.
+        val threads = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+        val pool = java.util.concurrent.Executors.newCachedThreadPool { work -> Thread(work).also { threads += it } }
+        val client = OkHttpFetcher.defaultClient().newBuilder()
+            .dns(refused)
+            .dispatcher(okhttp3.Dispatcher(pool))
+            .build()
         val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
         val before = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { _, thrown -> uncaught += thrown }
@@ -285,11 +294,16 @@ class OkHttpFetcherTest {
             }.exceptionOrNull()
 
             // Its threads have then said everything they are going to say.
-            client.dispatcher.executorService.shutdown()
-            client.dispatcher.executorService.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)
+            pool.shutdown()
+            threads.forEach { it.join(5_000L) }
+            assertTrue("a thread of the client's never ended", threads.isNotEmpty() && threads.none { it.isAlive })
 
             assertTrue("failed as $failure", failure is IOException)
-            assertTrue("did not say why: ${failure?.message}", failure?.message.orEmpty().contains("Permission denied"))
+            // What kind of fault, as well as what it said of itself.
+            assertTrue(
+                "did not say why: ${failure?.message}",
+                failure?.message.orEmpty().contains("SecurityException: Permission denied"),
+            )
             assertEquals(emptyList<Throwable>(), uncaught.toList())
         } finally {
             Thread.setDefaultUncaughtExceptionHandler(before)

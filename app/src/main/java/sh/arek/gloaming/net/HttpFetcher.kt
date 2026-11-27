@@ -165,13 +165,20 @@ class OkHttpFetcher(
      * who recorded a failed fetch, and this puts that back.
      *
      * An application interceptor, so everything a call does - resolving,
-     * connecting, the handshake, the exchange - is inside it.
+     * connecting, the handshake, the exchange - is inside it. An `Error` is
+     * let through: out of memory, or a class that will not load, is not a
+     * failed fetch, and the process ending on it is right.
      */
     private object NothingButIo : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response = try {
             chain.proceed(chain.request())
         } catch (fault: RuntimeException) {
-            throw IOException(fault.message ?: fault.javaClass.simpleName, fault)
+            // Named by its kind as well as in its own words: "Permission
+            // denied" from a SecurityException is a different night's work
+            // from the same two words out of anything else, and the message
+            // is all the journal keeps.
+            val type = fault.javaClass.simpleName
+            throw IOException(fault.message?.let { "$type: $it" } ?: type, fault)
         }
     }
 
