@@ -146,12 +146,18 @@ class SkyPoller(
     private val stormRunning: () -> Boolean = { false },
 ) {
 
-    suspend fun poll(): PollResult {
+    /**
+     * @param endsAt when the caller will stop waiting for this poll, by this
+     *   poller's clock, where it knows: the end of the aurora stage of a
+     *   check. An alert's forecast is then waited for until just short of
+     *   it, and otherwise for [GateForecast.ALLOWANCE_MILLIS].
+     */
+    suspend fun poll(endsAt: Long? = null): PollResult {
         val user = settings.read()
         val previous = state.read()
         val at = now()
 
-        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at) }
+        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at, endsAt) }
             .getOrElse { Attempt(PollOutcome.Failed(it.describe())) }
 
         record(attempt)
@@ -180,7 +186,7 @@ class SkyPoller(
         val readingAt: Long? = null,
     )
 
-    private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long): Attempt {
+    private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long, endsAt: Long?): Attempt {
         if (!user.alertsEnabled) return Attempt(PollOutcome.AlertsDisabled)
 
         val latitude = user.latitude ?: return Attempt(PollOutcome.NoLocation)
@@ -261,8 +267,21 @@ class SkyPoller(
         // The forecast is correspondingly for the region rather than the
         // spot, which is the cost of the privacy choice the user made when
         // they enabled it.
+        //
+        // And for as long as this part of the check has, where that is known,
+        // not for the two seconds a pass or a calendar notice gives it. There
+        // every second comes out of arithmetic that cannot be hurried; here
+        // the forecast is the last of a few small fetches, most of the
+        // stage is usually still in hand, and an aurora alert sent under
+        // full cloud because the forecast took three seconds is the alert
+        // the gate exists to hold. Never less than the two seconds, so a
+        // stage already spent costs what it costs everywhere else.
+        val allowance = endsAt
+            ?.let { it - FORECAST_MARGIN_MILLIS - now() }
+            ?.coerceAtLeast(GateForecast.ALLOWANCE_MILLIS)
+            ?: GateForecast.ALLOWANCE_MILLIS
         val cloud = GateForecast.cloudCover(
-            manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude,
+            manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude, allowance,
         )
         val gated = AlertDecision.cloudGate(cloud, user)
         if (gated != AlertDecision.Notify) {
@@ -462,6 +481,12 @@ class SkyPoller(
     companion object {
         /** The manifest key for the cloud forecast, which is never compiled in. */
         const val ENDPOINT_WEATHER = "weather"
+
+        /**
+         * What is left of the stage after the forecast's wait, for the alert
+         * to be posted and recorded in. Neither suspends, so this is ample.
+         */
+        const val FORECAST_MARGIN_MILLIS = 500L
 
         /**
          * How old a reading may be and still be decided on.

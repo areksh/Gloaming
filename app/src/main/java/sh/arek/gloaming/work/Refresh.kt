@@ -158,7 +158,8 @@ object Refresh {
      * one included; what they take on a cold radio has not been measured,
      * and "aurora poll timed out" in the journal on ordinary nights would
      * say eleven is too few. The forecast an aurora alert is gated on comes
-     * after them under the same two-second allowance as the others. The
+     * after them and is waited for until the share is nearly over, or two
+     * seconds if it already is. The
      * time went to the sweep, which is arithmetic that cannot be hurried and
      * on an idle phone needs over eleven seconds for the near hours alone,
      * and to the calendar stage, so that a slow comet fetch no longer comes
@@ -292,7 +293,12 @@ object Refresh {
 
         val aurora = answerOf(
             AURORA_STAGE,
-            stage(stageTimeout(remaining(), AURORA_MILLIS)) { Graph.poller(application).poll() },
+            stageTimeout(remaining(), AURORA_MILLIS).let { share ->
+                // Told when its share ends, so that an alert's forecast can be
+                // waited for until then and not for a flat two seconds.
+                val endsAt = System.currentTimeMillis() + share
+                stage(share) { Graph.poller(application).poll(endsAt) }
+            },
         )
 
         if (aurora != null) {

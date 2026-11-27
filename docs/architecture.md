@@ -377,10 +377,12 @@ is a file replacement.
   throttled: about 11 s for the near three hours of passes, 12.5 s for a
   year of calendar. A fetch a check can do without is started apart from
   the check (`domain.awaitApart`), so that the wait is bounded, the fetch is
-  not, and a late answer still lands in its cache. The cloud forecast, for
-  an aurora alert as for a pass or a calendar notice, is waited for two
-  seconds after everything else, which is the most a stage runs past its
-  share; the comet document two seconds before the build, whose deadline
+  not, and a late answer still lands in its cache. The cloud forecast is
+  waited for after everything else: two seconds for a pass or a calendar
+  notice, which is the most a stage runs past its share, and for an aurora
+  alert until its stage is nearly over, since that stage is fetches and has
+  the time. A forecast that does not come is answered by the reading held,
+  if it is under three hours old, as one that fails is (`GateForecast`); the comet document two seconds before the build, whose deadline
   counts from after it. Newer satellite elements are asked for before the
   sweep where the ones held are a day old, and after it where a pass is
   near, and collected only in what the sweep's deadline has left; with none

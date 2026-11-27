@@ -54,9 +54,14 @@ class CheckBudget {
 
 /**
  * A forecast that takes [takesMillis] to arrive, in virtual time, as Open-Meteo
- * does on a bad night. [asked] counts the fetches started.
+ * does on a bad night. [asked] counts the fetches started. [known] is the
+ * reading already held, from the last three hours, if there is one.
  */
-class SlowSky(private val takesMillis: Long, private val cover: CloudCover) : WeatherSource {
+class SlowSky(
+    private val takesMillis: Long,
+    private val cover: CloudCover,
+    private val known: CloudCover? = null,
+) : WeatherSource {
 
     var asked = 0
         private set
@@ -67,7 +72,7 @@ class SlowSky(private val takesMillis: Long, private val cover: CloudCover) : We
         return cover
     }
 
-    override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = null
+    override fun lastKnown(latitude: Double, longitude: Double): CloudCover? = known
 
     override fun forecast(latitude: Double, longitude: Double) = emptyList<HourlyCover>()
 }

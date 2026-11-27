@@ -285,6 +285,60 @@ class SkyPollerTest {
     }
 
     /**
+     * The same fallback a forecast that fails has always had. Slow is not
+     * unknown where an overcast reading from the last three hours is held.
+     */
+    @Test
+    fun `a forecast that does not come in time is answered by the one held`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(
+            takesMillis = 18_000L,
+            cover = CloudCover(0, 0, 0, 0),
+            known = CloudCover(100, 100, 0, 0),
+        )
+
+        val result = poller(70, settingsAt(), State(), notifier, weather = slow).poll()
+
+        assertEquals(PollOutcome.Quiet(70, AlertDecision.TooCloudy), result.outcome)
+        assertEquals(emptyList<Int>(), notifier.notified)
+    }
+
+    /**
+     * An aurora alert under full cloud is the one the gate is for, and its
+     * forecast is the last thing the aurora part of a check does, with most
+     * of that part's eleven seconds usually still in hand. Two seconds was
+     * the pass and calendar checks' figure, where every second comes out of
+     * arithmetic; here it only sent alerts the forecast would have held.
+     */
+    @Test
+    fun `an aurora alert waits for its forecast for as long as its part of the check has`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(takesMillis = 6_000L, cover = CloudCover(100, 100, 0, 0))
+
+        val result = poller(70, settingsAt(), State(), notifier, weather = slow)
+            .poll(endsAt = nowMillis + sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+
+        assertEquals(PollOutcome.Quiet(70, AlertDecision.TooCloudy), result.outcome)
+        assertEquals(emptyList<Int>(), notifier.notified)
+        assertEquals(6_000L, testScheduler.currentTime)
+    }
+
+    /** And no longer: with nothing held either, the alert goes out before its part of the check is over. */
+    @Test
+    fun `a forecast that never comes holds an aurora alert only until its part of the check is ending`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(takesMillis = 60_000L, cover = CloudCover(100, 100, 0, 0))
+
+        val result = kotlinx.coroutines.withTimeoutOrNull(sh.arek.gloaming.work.Refresh.AURORA_MILLIS) {
+            poller(70, settingsAt(), State(), notifier, weather = slow)
+                .poll(endsAt = nowMillis + sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+        }
+
+        assertEquals(PollOutcome.Notified(70), result?.outcome)
+        assertEquals(listOf(70), notifier.notified)
+    }
+
+    /**
      * The poll has the manifest in hand by the time it wants the forecast.
      * Asked for again inside the forecast's two seconds, a manifest that was
      * due and would not come - the fetch a moment earlier having just failed

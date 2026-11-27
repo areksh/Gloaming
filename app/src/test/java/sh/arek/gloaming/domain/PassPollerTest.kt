@@ -915,6 +915,28 @@ class PassPollerTest {
     }
 
     /**
+     * A forecast that fails falls back on the reading held, if it is from the
+     * last three hours: losing the gate to a bad moment lets through exactly
+     * the notice it is there to hold. One that is only slow did not, and was
+     * unknown - which announces - with an overcast reading an hour and a half
+     * old sitting in the cache.
+     */
+    @Test
+    fun `a forecast that does not come in time is answered by the one held`() = runTest {
+        val from = 1637712000000L
+        val start = firstVisiblePass(from).peaksAt - 20 * 60_000L
+        val notifier = Notifier()
+        val weather = SlowSky(takesMillis = 18_000L, cover = CloudCover(0, 0, 0, 0), known = overcast)
+
+        val result = gatedPoller(
+            State(), notifier, weather, clock = { start + testScheduler.currentTime },
+        ).poll()
+
+        assertTrue("${result.decision}", result.decision is PassPlanner.Decision.TooCloudy)
+        assertEquals(0, notifier.announced.size)
+    }
+
+    /**
      * The forecast is a request to a third party carrying the position, and it
      * is only worth making when a pass is close enough to speak about. Asked
      * on every check, it was eight to fourteen requests a day instead of one

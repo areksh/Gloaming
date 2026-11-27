@@ -24,8 +24,10 @@ internal object GateForecast {
      *
      * Open-Meteo answers in well under a second when it answers at all, so
      * two seconds is room for a poor mobile connection and no more. A
-     * forecast that takes longer is an unknown one, and unknown announces: a
-     * notice sent without the gate is better than one lost to a slow server.
+     * forecast that takes longer is answered by the one already held, if
+     * that is recent enough, and is otherwise an unknown one, and unknown
+     * announces: a notice sent without the gate is better than one lost to a
+     * slow server.
      * Every second here is one the sweep and the build do not have, and the
      * sweep in particular needs all it can be given: see
      * `PassPoller.SCAN_BUDGET_MILLIS`.
@@ -62,8 +64,21 @@ internal object GateForecast {
             val endpoint = manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
                 ?: return@awaitApart null
             weather.cloudCover(endpoint, latitude, longitude)
-        }
+        } ?: held(weather, latitude, longitude)
     }
+
+    /**
+     * The reading already held, for a forecast that did not come in time.
+     *
+     * A forecast that fails has always fallen back on the one held, where it
+     * is from the last three hours (`OpenMeteoWeather.STALE_LIMIT_MS`):
+     * losing the gate to a bad moment lets through exactly the notice the
+     * gate is there to hold. One that was only slow got no such answer, and
+     * was unknown with an overcast reading an hour old in the cache. Null
+     * where nothing recent enough is held, which is unknown, and announces.
+     */
+    private fun held(weather: WeatherSource, latitude: Double, longitude: Double): CloudCover? =
+        weather.lastKnown(latitude, longitude)
 
     /**
      * The same reading under the same allowance, for a caller that already
@@ -74,6 +89,9 @@ internal object GateForecast {
      *
      * @param endpoint where the forecast is published, or null where the
      *   manifest names nowhere, which is unknown like any other.
+     * @param allowanceMillis how long to wait, for a caller with more than
+     *   [ALLOWANCE_MILLIS] to give: the aurora poll, whose forecast is the
+     *   last thing in a stage that is fetches and no arithmetic.
      */
     suspend fun cloudCover(
         endpoint: String?,
@@ -81,8 +99,10 @@ internal object GateForecast {
         user: UserSettings,
         latitude: Double,
         longitude: Double,
+        allowanceMillis: Long = ALLOWANCE_MILLIS,
     ): CloudCover? {
         if (!user.cloudGateEnabled || endpoint == null) return null
-        return awaitApart(ALLOWANCE_MILLIS) { weather.cloudCover(endpoint, latitude, longitude) }
+        return awaitApart(allowanceMillis) { weather.cloudCover(endpoint, latitude, longitude) }
+            ?: held(weather, latitude, longitude)
     }
 }

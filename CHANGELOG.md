@@ -179,7 +179,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer holds up an alert.** When a check ran out of time the forecast could
   not be fetched and the alert went out regardless. The forecast now has two
   seconds of its own after the sums are done; without an answer by then the
-  alert goes out, as it does when there is no forecast.
+  one held is used, and with none held the alert goes out, as it does when
+  there is no forecast.
 
 - **Pass alerts are no longer lost on a phone lying idle.** At the moment
   an alert fell due the check fetched newer elements and swept the sky a
@@ -196,9 +197,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   under way could not be stopped, and one started near the end of a check ran
   it past the sixty seconds Android allows, losing whatever it had found.
   A request a check is waiting on now ends with it. The aurora part of a
-  check has eleven seconds for its fetches, and says "timed out" past that;
-  the forecast an aurora alert waits for has two seconds of its own after
-  them, as it has for a pass or a calendar notice.
+  check has eleven seconds for its fetches, and says "timed out" past that.
+
+- **A slow forecast no longer lets an alert through that a recent one would
+  have held.** A forecast that failed has always fallen back on the reading
+  held from the last three hours; one that was only slow did not, and the
+  alert went out as if the cloud were unknown. It now falls back the same
+  way. An aurora alert waits for its forecast until its part of the check is
+  nearly over, which is usually eight or nine seconds, where a pass or
+  calendar notice waits two.
 
 - **A slow comet list no longer stops the calendar check,** and old
   satellite elements no longer cost a pass check its time while new ones are
