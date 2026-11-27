@@ -586,12 +586,39 @@ class PassPollerTest {
     }
 
     /**
-     * And with none to be had, the check has not looked at the sky: it says
-     * so and comes back, where it used to report an empty one and sleep six
-     * hours.
+     * A copy that cannot be read is not one to ask the server about: "not
+     * modified" is true of the file it sent and no use to a phone that
+     * cannot read what it kept. Asked with the ETag, the unreadable copy
+     * stayed for as long as the list went unrepublished.
      */
     @Test
-    fun `no elements held and none to be had is a check that failed, not an empty sky`() = runTest {
+    fun `elements that cannot be read are asked for outright, not on the strength of their ETag`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince("{\"satellites\":[{\"name\":\"ISS", writtenAt = start - 10 * 60_000L)
+        val unchanged = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult =
+                if (etag != null) HttpResult.NotModified else HttpResult.Ok(document.toByteArray(), "fresh")
+        }
+
+        val result = freshening(
+            cache, Charging(start, perReadingMillis = 100L), State(), Notifier(), upstream = unchanged,
+        ).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+    }
+
+    /**
+     * With none held and none to be had the check rests as it does on an
+     * empty sky. That is not what it knows - it has not looked - but the
+     * phone this happens to is one that cannot reach the elements at all: a
+     * new install with no network, one a firewall refuses, or any phone on a
+     * day the manifest names no elements. Coming back every quarter of an
+     * hour, as a check that failed does, woke such a phone ninety-six times
+     * a day for as long as that lasted, to no purpose. The aurora poll and
+     * the next opening of the app fetch them when they can be had.
+     */
+    @Test
+    fun `no elements held and none to be had rests, and does not come back every quarter of an hour`() = runTest {
         val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
         val cache = HeldSince("not elements", writtenAt = start - 10 * 60_000L)
         val offline = object : HttpFetcher {
@@ -600,11 +627,8 @@ class PassPollerTest {
 
         val result = freshening(cache, { start }, State(), Notifier(), upstream = offline).poll()
 
-        assertTrue("said nothing of why: ${result.failure}", result.failure.orEmpty().contains("elements"))
-        assertTrue(
-            "asked for ${(result.nextWakeAtMillis - start) / 60_000L}m",
-            result.nextWakeAtMillis - start <= 15 * 60_000L,
-        )
+        assertEquals(PassPlanner.Decision.Nothing, result.decision)
+        assertEquals(start + PassPlanner.DORMANT_INTERVAL_MILLIS, result.nextWakeAtMillis)
     }
 
     /** Serves [body] as the elements after [takesMillis] of the test's own time. */

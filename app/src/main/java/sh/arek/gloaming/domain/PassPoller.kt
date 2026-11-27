@@ -328,9 +328,6 @@ class PassPoller(
      *   can be expected to cost.
      * @param endedAt on a complete scan, the last of those readings.
      */
-    /** No elements are held and none could be had: nothing was swept. */
-    private class NoElements : java.io.IOException("no satellite elements are held and none could be fetched")
-
     private data class Scan(
         val passes: List<SatellitePass>,
         val complete: Boolean,
@@ -404,10 +401,13 @@ class PassPoller(
             // A check cancelled while it waited stops here, before a sweep
             // nothing could then interrupt.
             coroutineContext.ensureActive()
-            // Not an empty sky: the sky has not been looked at. Thrown, so
-            // that the check says so and comes back, rather than reporting
-            // nothing overhead and sleeping six hours on it.
-            return sweep(fetched ?: throw NoElements())
+            // With none to be had either, the check rests as it does on an
+            // empty sky. It has not looked, and a failure would say so; but a
+            // failure comes back in a quarter of an hour, and the phone this
+            // happens to is one that cannot reach the elements at all - no
+            // network yet, a firewall, a manifest that names none - for which
+            // that is ninety-six wakes a day and nothing to show for them.
+            return fetched?.let(sweep) ?: Scan(emptyList(), complete = true)
         }
 
         val fromHeld = sweep(document)

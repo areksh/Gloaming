@@ -33,9 +33,16 @@ class SatelliteRepository(
     suspend fun refresh(manifest: Manifest): SatellitesDocument? {
         val url = manifest.endpoints[ENDPOINT_SATS] ?: return cached()
         val previous = cache.read()
+        // The ETag is sent only for a copy that can be read. "Not modified"
+        // is true of the file the server sent and no use to a phone that
+        // cannot read what it kept of it - a write cut short, say - which
+        // would then go on holding nothing for as long as the list went
+        // unrepublished.
+        val held = previous?.first?.let { runCatching { Elements.parse(it) }.getOrNull() }
+        val etag = previous?.second?.takeIf { held != null }
 
         val fetched = runCatchingUnlessCancelled {
-            when (val result = http.get(url, previous?.second)) {
+            when (val result = http.get(url, etag)) {
                 HttpResult.NotModified -> null
                 is HttpResult.Ok -> {
                     val body = result.body.toString(Charsets.UTF_8)
@@ -48,7 +55,7 @@ class SatelliteRepository(
             }
         }.getOrNull()
 
-        return fetched ?: cached()
+        return fetched ?: held
     }
 
     fun cached(): SatellitesDocument? =
