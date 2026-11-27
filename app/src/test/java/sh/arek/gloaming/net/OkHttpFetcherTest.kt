@@ -302,7 +302,8 @@ class OkHttpFetcherTest {
             // What kind of fault, as well as what it said of itself.
             assertTrue(
                 "did not say why: ${failure?.message}",
-                failure?.message.orEmpty().contains("SecurityException: Permission denied"),
+                failure?.message.orEmpty()
+                    .startsWith("GET https://sky.arek.sh/v1/status.json failed: SecurityException: Permission denied"),
             )
             assertEquals(emptyList<Throwable>(), uncaught.toList())
         } finally {

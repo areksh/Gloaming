@@ -50,26 +50,6 @@ internal object GateForecast {
      * allowance for the cloud rather than losing it, and with it the gate, on
      * exactly the nights the phone was slow.
      */
-    /**
-     * The same, for a caller that already holds the manifest and so knows
-     * where the forecast is: the aurora poll, which has just fetched it.
-     * Nothing of the allowance is then spent asking for the manifest again -
-     * which, on the day it is due and will not come, would be all of it.
-     *
-     * @param endpoint where the forecast is published, or null where the
-     *   manifest names nowhere, which is unknown like any other.
-     */
-    suspend fun cloudCover(
-        endpoint: String?,
-        weather: WeatherSource,
-        user: UserSettings,
-        latitude: Double,
-        longitude: Double,
-    ): CloudCover? {
-        if (!user.cloudGateEnabled || endpoint == null) return null
-        return awaitApart(ALLOWANCE_MILLIS) { weather.cloudCover(endpoint, latitude, longitude) }
-    }
-
     suspend fun cloudCover(
         manifests: ManifestRepository,
         weather: WeatherSource,
@@ -83,5 +63,26 @@ internal object GateForecast {
                 ?: return@awaitApart null
             weather.cloudCover(endpoint, latitude, longitude)
         }
+    }
+
+    /**
+     * The same reading under the same allowance, for a caller that already
+     * holds the manifest and so knows where the forecast is: the aurora
+     * poll, which has just fetched it. Nothing of the allowance is then
+     * spent asking for the manifest again - which, on the day it is due and
+     * will not come, would be all of it.
+     *
+     * @param endpoint where the forecast is published, or null where the
+     *   manifest names nowhere, which is unknown like any other.
+     */
+    suspend fun cloudCover(
+        endpoint: String?,
+        weather: WeatherSource,
+        user: UserSettings,
+        latitude: Double,
+        longitude: Double,
+    ): CloudCover? {
+        if (!user.cloudGateEnabled || endpoint == null) return null
+        return awaitApart(ALLOWANCE_MILLIS) { weather.cloudCover(endpoint, latitude, longitude) }
     }
 }

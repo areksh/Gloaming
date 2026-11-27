@@ -15,10 +15,13 @@ package sh.arek.gloaming.domain
  * quarters of the interval asked for and fires near the end of it. Measured over
  * thirteen consecutive overnight wakes on a Pixel 8a, exempt and in the active
  * bucket, every one landed between 1.25 and 1.99 times the interval requested,
- * median 1.78. Requested is the interval before `PollAlarm` spreads it - that
- * is what the wake record keeps and what lateness is told from - so the
- * spread of up to an eighth either side is inside these figures and is not to
- * be allowed for a second time:
+ * median 1.78. Requested is what the planner asked for, in whole minutes,
+ * before `PollAlarm` spread it by up to an eighth either side; each of these
+ * wakes carried such a spread, so it is in the figures, though thirteen wakes
+ * do not show the widest spread meeting the longest wait. The arithmetic
+ * does: an eighth later, and then the window's three quarters on top, is
+ * 1.125 x 1.75 = 1.97 of what was asked, still under two. So the spread is
+ * not to be allowed for a second time:
  *
  *   requested 42m -> delivered 82m      requested 28m -> delivered 54m
  *   requested 26m -> delivered 47m      requested 16m -> delivered 32m

@@ -164,7 +164,8 @@ class PassPoller(
          * lands on the alert itself, and a pass rising any later is later
          * still. Below the eighty minutes where the alarm's window stops
          * growing (see [Delivery]) the system's own slack is three quarters
-         * of the hour, so in practice it lands by 105.
+         * of what was asked, so an hour, spread at most an eighth later by
+         * `PollAlarm`, lands by about 118.
          *
          * In Doze that is a near sweep of eleven seconds or so every hour or
          * two, where it was fourteen seconds of sweep that finished nothing
