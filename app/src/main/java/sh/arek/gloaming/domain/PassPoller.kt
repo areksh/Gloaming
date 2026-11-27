@@ -1,6 +1,7 @@
 package sh.arek.gloaming.domain
 
 import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import sh.arek.gloaming.astronomy.Twilight
 import sh.arek.gloaming.data.AlertState
@@ -136,6 +137,24 @@ class PassPoller(
          * hours of passes with it, silently.
          */
         private const val RETRY_AFTER_NO_ANSWER_MILLIS = 15 * 60_000L
+
+        /**
+         * What new elements may take to arrive before the sweep, when the
+         * ones held are too old to keep ([PassPlanner.STALE_AFTER_MILLIS]) but
+         * are there.
+         *
+         * That is not a rare state: it is every check for as long as the list
+         * goes without being republished, which has been days at a time. The
+         * wait is in front of the sweep and comes out of the sweep's budget,
+         * and the sweep cannot be hurried, so it is kept to what the budget
+         * can give - the fourteen seconds, less the eleven and a quarter the
+         * near hours take on an idle phone - and to the forecast's figure,
+         * for the forecast's reason ([GateForecast.ALLOWANCE_MILLIS]). Past
+         * it the held elements are swept, as they were before any were
+         * fetched first, and the new ones land in the cache for the next
+         * check.
+         */
+        const val STALE_FETCH_ALLOWANCE_MILLIS = 2_000L
 
         /** The longest notice the settings offer before a pass's peak. */
         private val LONGEST_LEAD_MILLIS = UserSettings.PASS_LEAD_CHOICES.max() * 60_000L
@@ -346,7 +365,10 @@ class PassPoller(
      * Swept once wherever that can be settled beforehand. Elements that are
      * missing, or older than [PassPlanner.STALE_AFTER_MILLIS], are fetched
      * whatever is coming, so they are fetched first and only what comes back
-     * is swept. Whether elements young enough to keep want freshening depends
+     * is swept. That fetch is waited for apart from the check and for a
+     * bounded time: [STALE_FETCH_ALLOWANCE_MILLIS] where there are old
+     * elements to fall back on, and as long as the sweep has where there are
+     * none, since then there is nothing to sweep without it. Whether elements young enough to keep want freshening depends
      * on how soon the next pass is, which only the sweep can say; there the
      * fresh ones are swept a second time only if a second sweep, going by what
      * the first took, fits in what is left before [deadline].
@@ -376,9 +398,14 @@ class PassPoller(
         }
         val age = satellites.cachedAgeMillis()
         if (PassPlanner.shouldFreshen(age, millisToNextPass = null)) {
-            val fetched = runCatchingUnlessCancelled { satellites.refresh(manifests.refresh()) }
-                .getOrNull()
-            return (fetched ?: satellites.cached())?.let(sweep) ?: Scan(emptyList(), complete = true)
+            val old = satellites.cached()
+            val allowance =
+                if (old != null) STALE_FETCH_ALLOWANCE_MILLIS else (deadline - now()).coerceAtLeast(0L)
+            val fetched = awaitApart(allowance) { satellites.refresh(manifests.refresh()) }
+            // A check cancelled while it waited stops here, before a sweep
+            // nothing could then interrupt.
+            coroutineContext.ensureActive()
+            return (fetched ?: old)?.let(sweep) ?: Scan(emptyList(), complete = true)
         }
 
         val document = satellites.cached() ?: return Scan(emptyList(), complete = true)

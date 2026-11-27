@@ -531,6 +531,42 @@ class PassPollerTest {
         assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(republished, start)) < 1_000L)
     }
 
+    /** Serves [body] as the elements after [takesMillis] of the test's own time. */
+    private class SlowUpstream(private val body: String, private val takesMillis: Long) : HttpFetcher {
+        override suspend fun get(url: String, etag: String?): HttpResult {
+            kotlinx.coroutines.delay(takesMillis)
+            return HttpResult.Ok(body.toByteArray(), "fresh")
+        }
+    }
+
+    /**
+     * Elements a day old are what a phone holds whenever the list has stopped
+     * being republished, which it does for days at a time, and then every
+     * check asks for new ones before it sweeps. Waited for inline, a slow
+     * answer came out of the sweep's fourteen seconds, and the sweep cannot be
+     * hurried: on an idle phone with a poor connection the check ran out of
+     * time on every wake, though the elements it held would have found the
+     * pass. The fetch has two seconds; after that the held ones are swept and
+     * the new ones, when they come, are there for the next check.
+     */
+    @Test
+    fun `a slow fetch of elements too old to keep does not cost the sweep its time`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince(document, writtenAt = start - PassPlanner.STALE_AFTER_MILLIS - 60 * 60_000L)
+        val notifier = Notifier()
+        // A throttled phone, on which the time a fetch is waited for passes too.
+        val charging = Charging(start, perReadingMillis = 3_000L)
+        val clock = { charging() + testScheduler.currentTime }
+
+        val result = freshening(
+            cache, clock, State(), notifier,
+            upstream = SlowUpstream(republished, takesMillis = 10_000L),
+        ).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+        assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(document, start)) < 1_000L)
+    }
+
     /**
      * The same distinction the calendar draws. A pass check that threw does not
      * know the sky is empty; it knows it failed to look. Six hours of silence
