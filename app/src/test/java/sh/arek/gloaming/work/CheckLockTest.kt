@@ -47,6 +47,27 @@ class CheckLockTest {
     }
 
     /** One that really was not had is reported as not had, and nothing is given back that was not taken. */
+    /**
+     * The same instant, reached another way: "Check now" cancelled - the
+     * screen left, the phone turned - just as the lock is handed to it. The
+     * wait then ends in the cancellation, not in an empty answer, and a lock
+     * taken on the way out has to be given back all the same.
+     */
+    @Test
+    fun `a lock taken as its caller is cancelled is given back`() = runTest {
+        val mutex = LateToReturn()
+        val lock = CheckLock(mutex)
+        var ran = false
+
+        val check = launch { lock.within(60_000L) { ran = true } }
+        kotlinx.coroutines.yield()
+        check.cancel()
+        check.join()
+
+        assertFalse("ran after it was cancelled", ran)
+        assertFalse("kept the lock", mutex.isLocked)
+    }
+
     @Test
     fun `a lock another check holds throughout is reported as not held`() = runTest {
         val lock = CheckLock()

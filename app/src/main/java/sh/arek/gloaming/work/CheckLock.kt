@@ -41,12 +41,22 @@ class CheckLock(
      * the coroutines documentation warns of for exactly this pattern - and a
      * lock taken that way and reported as not had was never given back: every
      * later check waited out its budget and skipped everything, and the live
-     * watch never polled again, for the life of the process.
+     * watch never polled again, for the life of the process. A caller
+     * cancelled at that instant - "check now", when its screen is left -
+     * took it the same way, and gives it back the same way.
      */
     suspend fun <T> within(millis: Long, block: suspend (held: Boolean) -> T): T {
         val owner = Any()
-        val held = millis > 0 &&
-            (kotlinx.coroutines.withTimeoutOrNull(millis) { mutex.lock(owner) } != null || mutex.holdsLock(owner))
+        val held = try {
+            millis > 0 &&
+                (kotlinx.coroutines.withTimeoutOrNull(millis) { mutex.lock(owner) } != null || mutex.holdsLock(owner))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            // The same instant from the other side: the caller cancelled as
+            // the lock was handed to it. The wait ends in the cancellation,
+            // not in an answer, and the lock goes back before it goes on up.
+            if (mutex.holdsLock(owner)) mutex.unlock(owner)
+            throw cancelled
+        }
         try {
             return block(held)
         } finally {
