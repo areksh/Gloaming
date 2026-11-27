@@ -244,6 +244,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the cloud gate off.** It never looked at the sky again once running, and
   never started unaided for anyone with the gate off.
 
+- **With "Alert before unlock" off, only the aurora reading on the widget
+  is kept where the phone can read it before you unlock.** Which satellite
+  was last announced and when it peaks where you are, which events have been
+  announced or put in your calendar, and a verdict waiting to be given were
+  all kept there too, and a pass's times place you far more closely than
+  the whole degree that storage is otherwise allowed. They are now kept
+  beside your position. Turning the option on copies what has been
+  announced and synced across, so nothing is repeated, and the option says
+  so.
+
 - **The journal no longer records where a satellite was in your sky.** It
   wrote each pass's directions, height and distance, which together could
   reveal where you were to anyone you sent the log to.
