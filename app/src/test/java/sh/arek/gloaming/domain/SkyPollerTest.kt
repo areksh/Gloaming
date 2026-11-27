@@ -78,9 +78,14 @@ class SkyPollerTest {
     private val statusBody =
         """{"schema":1,"generated":"g","global_activity":"high","max_probability":80,"oval_etag":"e1"}"""
 
-    private class Fetcher(val bodies: Map<String, ByteArray>, val failing: Set<String> = emptySet()) :
-        HttpFetcher {
+    private class Fetcher(
+        val bodies: Map<String, ByteArray>,
+        val failing: Set<String> = emptySet(),
+        /** Told of every request, where a test wants to know what was asked for. */
+        val requests: MutableList<String>? = null,
+    ) : HttpFetcher {
         override suspend fun get(url: String, etag: String?): HttpResult {
+            requests?.add(url)
             if (url in failing) throw java.io.IOException("offline")
             return HttpResult.Ok(bodies.getValue(url), "etag")
         }
@@ -196,6 +201,7 @@ class SkyPollerTest {
         // The repository's own clock, which on a phone is read after the
         // network has answered and so is never the instant the poll began at.
         arrival: () -> Long = { nowMillis },
+        requests: MutableList<String>? = null,
     ): SkyPoller {
         val http = Fetcher(
             mapOf(
@@ -205,6 +211,7 @@ class SkyPollerTest {
                 ovalUrl to grid(probability, gridCell.first, gridCell.second),
             ),
             failing,
+            requests,
         )
         return SkyPoller(
             manifests = ManifestRepository(http, Manifests(null), publicKey, manifestUrl),
@@ -275,6 +282,24 @@ class SkyPollerTest {
         assertEquals(listOf(70), notifier.notified)
         assertEquals(70, state.value.lastAlertProbability)
         assertEquals(GateForecast.ALLOWANCE_MILLIS, testScheduler.currentTime)
+    }
+
+    /**
+     * The poll has the manifest in hand by the time it wants the forecast.
+     * Asked for again inside the forecast's two seconds, a manifest that was
+     * due and would not come - the fetch a moment earlier having just failed
+     * and fallen back on the copy held - spent the two seconds failing a
+     * second time, and the alert went out under whatever cloud there was.
+     */
+    @Test
+    fun `the forecast is asked for where the poll's own manifest says, without asking for the manifest again`() = runTest {
+        val requests = mutableListOf<String>()
+        val notifier = Notifier()
+
+        poller(70, settingsAt(), State(), notifier, requests = requests).poll()
+
+        assertEquals(listOf(70), notifier.notified)
+        assertEquals(1, requests.count { it == manifestUrl })
     }
 
     /**

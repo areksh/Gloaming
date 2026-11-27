@@ -261,7 +261,9 @@ class SkyPoller(
         // The forecast is correspondingly for the region rather than the
         // spot, which is the cost of the privacy choice the user made when
         // they enabled it.
-        val cloud = GateForecast.cloudCover(manifests, weather, user, latitude, longitude)
+        val cloud = GateForecast.cloudCover(
+            manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude,
+        )
         val gated = AlertDecision.cloudGate(cloud, user)
         if (gated != AlertDecision.Notify) {
             return Attempt(
