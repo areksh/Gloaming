@@ -1,6 +1,7 @@
 package sh.arek.gloaming.domain
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -36,12 +37,31 @@ import sh.arek.gloaming.runCatchingUnlessCancelled
  * budget. A caller that should not go on once cancelled says so itself, after
  * this returns.
  */
-internal suspend fun <T> awaitApart(allowanceMillis: Long, fetch: suspend () -> T): T? {
+internal suspend fun <T> awaitApart(allowanceMillis: Long, fetch: suspend () -> T): T? =
+    startApart(fetch).awaitWithin(allowanceMillis)
+
+/**
+ * Starts [fetch] apart from the check, to be collected with [awaitWithin].
+ *
+ * The two halves of [awaitApart], for a fetch wanted whatever happens next:
+ * started before arithmetic that cannot be interrupted, it has that
+ * arithmetic's time to arrive in, on threads of its own, and costs the
+ * arithmetic none.
+ */
+internal suspend fun <T> startApart(fetch: suspend () -> T): Deferred<T> {
     // The caller's dispatcher, outside the caller's job.
     val apart = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob())
-    val started = apart.async { fetch() }
-    return withContext(NonCancellable) {
-        runCatchingUnlessCancelled { withTimeoutOrNull(allowanceMillis) { started.await() } }
-            .getOrNull()
-    }
+    return apart.async { fetch() }
 }
+
+/**
+ * What a fetch started with [startApart] returned, if it has, or does within
+ * [allowanceMillis]; null if it does not, or failed. One that has already
+ * answered is taken whatever the allowance, a spent one included.
+ */
+internal suspend fun <T> Deferred<T>.awaitWithin(allowanceMillis: Long): T? =
+    withContext(NonCancellable) {
+        runCatchingUnlessCancelled {
+            if (isCompleted) await() else withTimeoutOrNull(allowanceMillis) { await() }
+        }.getOrNull()
+    }

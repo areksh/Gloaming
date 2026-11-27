@@ -135,21 +135,6 @@ class RefreshBudgetTest {
         )
     }
 
-    /**
-     * With the wait for elements too old to keep in front of it, which is the
-     * sweep's time too: a phone holding day-old elements asks for new ones
-     * first, and the near hours still have to fit behind the answer.
-     */
-    @Test
-    fun `the sweep budget covers the wait for stale elements and the near hours in Doze`() {
-        val nearHours = 45_000L / 4
-        assertTrue(
-            "sweep ${PassPoller.SCAN_BUDGET_MILLIS}ms against a ${PassPoller.STALE_FETCH_ALLOWANCE_MILLIS}ms " +
-                "wait and ${nearHours}ms for the near hours in Doze",
-            PassPoller.SCAN_BUDGET_MILLIS >= PassPoller.STALE_FETCH_ALLOWANCE_MILLIS + nearHours,
-        )
-    }
-
     /** And the build is still given what a year of calendar measures. */
     @Test
     fun `the build budget covers the measured cost of a calendar`() {

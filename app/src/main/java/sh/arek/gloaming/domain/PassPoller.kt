@@ -138,24 +138,6 @@ class PassPoller(
          */
         private const val RETRY_AFTER_NO_ANSWER_MILLIS = 15 * 60_000L
 
-        /**
-         * What new elements may take to arrive before the sweep, when the
-         * ones held are too old to keep ([PassPlanner.STALE_AFTER_MILLIS]) but
-         * are there.
-         *
-         * That is not a rare state: it is every check for as long as the list
-         * goes without being republished, which has been days at a time. The
-         * wait is in front of the sweep and comes out of the sweep's budget,
-         * and the sweep cannot be hurried, so it is kept to what the budget
-         * can give - the fourteen seconds, less the eleven and a quarter the
-         * near hours take on an idle phone - and to the forecast's figure,
-         * for the forecast's reason ([GateForecast.ALLOWANCE_MILLIS]). Past
-         * it the held elements are swept, as they were before any were
-         * fetched first, and the new ones land in the cache for the next
-         * check.
-         */
-        const val STALE_FETCH_ALLOWANCE_MILLIS = 2_000L
-
         /** The longest notice the settings offer before a pass's peak. */
         private val LONGEST_LEAD_MILLIS = UserSettings.PASS_LEAD_CHOICES.max() * 60_000L
 
@@ -346,6 +328,9 @@ class PassPoller(
      *   can be expected to cost.
      * @param endedAt on a complete scan, the last of those readings.
      */
+    /** No elements are held and none could be had: nothing was swept. */
+    private class NoElements : java.io.IOException("no satellite elements are held and none could be fetched")
+
     private data class Scan(
         val passes: List<SatellitePass>,
         val complete: Boolean,
@@ -362,16 +347,22 @@ class PassPoller(
      * coming makes no request. The prediction is redone only if the fetch
      * actually brought back something different.
      *
-     * Swept once wherever that can be settled beforehand. Elements that are
-     * missing, or older than [PassPlanner.STALE_AFTER_MILLIS], are fetched
-     * whatever is coming, so they are fetched first and only what comes back
-     * is swept. That fetch is waited for apart from the check and for a
-     * bounded time: [STALE_FETCH_ALLOWANCE_MILLIS] where there are old
-     * elements to fall back on, and as long as the sweep has where there are
-     * none, since then there is nothing to sweep without it. Whether elements young enough to keep want freshening depends
-     * on how soon the next pass is, which only the sweep can say; there the
-     * fresh ones are swept a second time only if a second sweep, going by what
-     * the first took, fits in what is left before [deadline].
+     * Elements that are missing, that cannot be read, or that are older than
+     * [PassPlanner.STALE_AFTER_MILLIS] are fetched whatever is coming, so
+     * that fetch is started at once, apart from the check ([startApart]).
+     * With none held there is nothing to sweep without it, and it is waited
+     * for as long as the sweep has. With old ones held it is not waited for
+     * at all: they are swept with the whole of the sweep's time, which on an
+     * idle phone the near hours need nearly all of, and the answer is
+     * collected afterwards. A phone holds elements a day old for as long as
+     * the list goes without being republished, which has been days, so this
+     * is the ordinary path for days at a time and must cost the sweep
+     * nothing.
+     *
+     * Whether elements young enough to keep want freshening depends on how
+     * soon the next pass is, which only the sweep can say. Either way the
+     * fresh ones are swept a second time only if a second sweep, going by
+     * what the first took, fits in what is left before [deadline].
      *
      * When it does not - a phone in Doze at the alert wake, where one near
      * sweep is eleven of the fourteen seconds - the pass is decided from the
@@ -397,25 +388,35 @@ class PassPoller(
             staged(elements, latitude, longitude, at, bar, isDarkAt, user, held, deadline)
         }
         val age = satellites.cachedAgeMillis()
-        if (PassPlanner.shouldFreshen(age, millisToNextPass = null)) {
-            val old = satellites.cached()
-            val allowance =
-                if (old != null) STALE_FETCH_ALLOWANCE_MILLIS else (deadline - now()).coerceAtLeast(0L)
-            val fetched = awaitApart(allowance) { satellites.refresh(manifests.refresh()) }
+        val document = satellites.cached()
+        val refresh: suspend () -> SatellitesDocument? = { satellites.refresh(manifests.refresh()) }
+        // Wanted whatever is coming. A file that will not parse is elements
+        // not held, however new its date: one cut short as it was written is
+        // fresh by its date and empty to read.
+        val early = if (document == null || PassPlanner.shouldFreshen(age, millisToNextPass = null)) {
+            startApart(refresh)
+        } else {
+            null
+        }
+
+        if (document == null) {
+            val fetched = early?.awaitWithin((deadline - now()).coerceAtLeast(0L))
             // A check cancelled while it waited stops here, before a sweep
             // nothing could then interrupt.
             coroutineContext.ensureActive()
-            return (fetched ?: old)?.let(sweep) ?: Scan(emptyList(), complete = true)
+            // Not an empty sky: the sky has not been looked at. Thrown, so
+            // that the check says so and comes back, rather than reporting
+            // nothing overhead and sleeping six hours on it.
+            return sweep(fetched ?: throw NoElements())
         }
 
-        val document = satellites.cached() ?: return Scan(emptyList(), complete = true)
         val fromHeld = sweep(document)
         if (!fromHeld.complete) return fromHeld
 
         val soonest = PassPlanner.next(PassPlanner.visible(fromHeld.passes, isDarkAt), at)
             ?.let { it.risesAt - at }
 
-        if (!PassPlanner.shouldFreshen(age, soonest)) return fromHeld
+        if (early == null && !PassPlanner.shouldFreshen(age, soonest)) return fromHeld
 
         // With the check's budget already spent there is no time to wait for
         // a fetch, and the answer is the one a fetch that failed would get -
@@ -428,9 +429,7 @@ class PassPoller(
         // ran out took the check down with it, and the alert the sweep had
         // just found. Elements that come later land in the cache for the
         // next check.
-        val fresh = awaitApart((deadline - now()).coerceAtLeast(0L)) {
-            satellites.refresh(manifests.refresh())
-        }
+        val fresh = (early ?: startApart(refresh)).awaitWithin((deadline - now()).coerceAtLeast(0L))
         if (fresh == null || fresh == document) return fromHeld
 
         // The same windows again, at about the cost of the first time.

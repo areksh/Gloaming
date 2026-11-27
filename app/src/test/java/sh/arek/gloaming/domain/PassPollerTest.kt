@@ -516,46 +516,41 @@ class PassPollerTest {
 
     /**
      * Elements a day old are fetched again whatever is coming, which is
-     * known before anything is swept: so they are fetched first and only the
-     * fresh ones swept, once, rather than the old ones and then the new.
+     * known before anything is swept: so they are asked for at once, apart
+     * from the check, and the answer collected when the held ones have been
+     * swept. Where there is the time, the fresh ones are then swept in their
+     * place.
      */
     @Test
-    fun `elements too old to keep are replaced before the sweep rather than after it`() = runTest {
+    fun `elements too old to keep are asked for at once and swept when there is the time`() = runTest {
         val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
         val cache = HeldSince(document, writtenAt = start - PassPlanner.STALE_AFTER_MILLIS - 60 * 60_000L)
         val notifier = Notifier()
 
-        val result = freshening(cache, Charging(start, perReadingMillis = 4_000L), State(), notifier).poll()
+        val result = freshening(cache, Charging(start, perReadingMillis = 100L), State(), notifier).poll()
 
         assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
         assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(republished, start)) < 1_000L)
     }
 
-    /** Serves [body] as the elements after [takesMillis] of the test's own time. */
-    private class SlowUpstream(private val body: String, private val takesMillis: Long) : HttpFetcher {
-        override suspend fun get(url: String, etag: String?): HttpResult {
-            kotlinx.coroutines.delay(takesMillis)
-            return HttpResult.Ok(body.toByteArray(), "fresh")
-        }
-    }
-
     /**
-     * Elements a day old are what a phone holds whenever the list has stopped
-     * being republished, which it does for days at a time, and then every
-     * check asks for new ones before it sweeps. Waited for inline, a slow
-     * answer came out of the sweep's fourteen seconds, and the sweep cannot be
-     * hurried: on an idle phone with a poor connection the check ran out of
-     * time on every wake, though the elements it held would have found the
-     * pass. The fetch has two seconds; after that the held ones are swept and
-     * the new ones, when they come, are there for the next check.
+     * And where there is not - one near sweep is most of the budget on an
+     * idle phone - the pass is announced from the elements held, and the
+     * fresh ones are in the cache for the next check. The held ones are
+     * swept first, with the whole of the sweep's time: the fetch is not
+     * waited for in front of them. It was, for two seconds, which left an
+     * idle phone three quarters of a second to spare on its near hours; and
+     * a phone holds elements a day old for as long as the list goes without
+     * being republished, which has been days.
      */
     @Test
-    fun `a slow fetch of elements too old to keep does not cost the sweep its time`() = runTest {
+    fun `elements too old to keep are swept with the whole budget while new ones are fetched`() = runTest {
         val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
         val cache = HeldSince(document, writtenAt = start - PassPlanner.STALE_AFTER_MILLIS - 60 * 60_000L)
         val notifier = Notifier()
-        // A throttled phone, on which the time a fetch is waited for passes too.
-        val charging = Charging(start, perReadingMillis = 3_000L)
+        // A throttled phone, on which the time a fetch is waited for passes
+        // too: twelve of the fourteen seconds for the near hours.
+        val charging = Charging(start, perReadingMillis = 4_000L)
         val clock = { charging() + testScheduler.currentTime }
 
         val result = freshening(
@@ -565,6 +560,59 @@ class PassPollerTest {
 
         assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
         assertTrue(kotlin.math.abs(notifier.announced.single().peaksAt - peakFrom(document, start)) < 1_000L)
+        testScheduler.advanceUntilIdle()
+        assertEquals(republished, cache.stored)
+    }
+
+    /**
+     * A file cut short as it was written is fresh by its date and holds
+     * nothing that can be read. Taken at its date, the check found no
+     * elements, called the sky empty and slept six hours, and did so again
+     * until the file was a day old. Elements that cannot be read are
+     * elements not held, whatever the file's date.
+     */
+    @Test
+    fun `elements that cannot be read are fetched again however new the file is`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince("{\"satellites\":[{\"name\":\"ISS", writtenAt = start - 10 * 60_000L)
+        val notifier = Notifier()
+
+        val result = freshening(
+            cache, Charging(start, perReadingMillis = 100L), State(), notifier,
+            upstream = Upstream(document),
+        ).poll()
+
+        assertTrue("${result.decision}: ${result.failure}", result.decision is PassPlanner.Decision.Announce)
+    }
+
+    /**
+     * And with none to be had, the check has not looked at the sky: it says
+     * so and comes back, where it used to report an empty one and sleep six
+     * hours.
+     */
+    @Test
+    fun `no elements held and none to be had is a check that failed, not an empty sky`() = runTest {
+        val start = firstVisiblePass(1637712000000L).peaksAt - 20 * 60_000L
+        val cache = HeldSince("not elements", writtenAt = start - 10 * 60_000L)
+        val offline = object : HttpFetcher {
+            override suspend fun get(url: String, etag: String?): HttpResult = throw java.io.IOException("offline")
+        }
+
+        val result = freshening(cache, { start }, State(), Notifier(), upstream = offline).poll()
+
+        assertTrue("said nothing of why: ${result.failure}", result.failure.orEmpty().contains("elements"))
+        assertTrue(
+            "asked for ${(result.nextWakeAtMillis - start) / 60_000L}m",
+            result.nextWakeAtMillis - start <= 15 * 60_000L,
+        )
+    }
+
+    /** Serves [body] as the elements after [takesMillis] of the test's own time. */
+    private class SlowUpstream(private val body: String, private val takesMillis: Long) : HttpFetcher {
+        override suspend fun get(url: String, etag: String?): HttpResult {
+            kotlinx.coroutines.delay(takesMillis)
+            return HttpResult.Ok(body.toByteArray(), "fresh")
+        }
     }
 
     /**
