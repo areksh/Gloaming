@@ -363,6 +363,32 @@ is a file replacement.
   request flow; and storm-mode as a `specialUse` foreground service that runs
   only for the duration of an event.
 
+  **One wake's time.** The poll runs inside a broadcast Android kills at sixty
+  seconds, six of which are the process starting, so `work.Refresh` gives it
+  forty-five (`POLL_BUDGET_MILLIS`) in three shares: aurora 11 s, passes 16 s,
+  calendar 18 s. One check runs at a time (`work.CheckLock`); a check that
+  waits out its budget for another skips every stage. Two kinds of work
+  spend a share and they are bounded differently. A fetch is cancelled with
+  the coroutine waiting on it (`OkHttpFetcher.get`), so a share is the most a
+  stage's fetches take. The astronomy is a tight loop no timeout can
+  interrupt, so the pass sweep and the calendar build carry deadlines of
+  their own (`PassPoller.SCAN_BUDGET_MILLIS`, `EventPoller.BUILD_BUDGET_MILLIS`,
+  14 s each), sized to what they measure on an idle phone, where the CPU is
+  throttled: about 11 s for the near three hours of passes, 12.5 s for a
+  year of calendar. A fetch a check can do without - the cloud forecast,
+  the comet document, newer elements - is started apart from the check and
+  waited for two seconds (`domain.awaitApart`), so that the wait is bounded
+  and a late answer still lands in its cache; none of them comes out of the
+  arithmetic's time. `RefreshBudgetTest` holds the sums.
+
+  The whole twelve-hour pass horizon takes over 45 s on an idle phone and
+  cannot be swept in one wake there. The near three hours are swept first,
+  and the far nine only when three times what the near ones took still
+  fits. When they do not, a near sweep with nothing in it worth announcing
+  is still an answer: the check comes back in an hour
+  (`PassPoller.SEAM_MARGIN_MILLIS`), in time for a pass rising just past the
+  window to get the longest lead the settings offer.
+
   **The background location refresh has an alarm of its own** (ADR-0016).
   `work.LocationAlarm` arms an inexact `setAndAllowWhileIdle` at
   `domain.LocationRefresh.nextAt` - one interval after the last refresh, never

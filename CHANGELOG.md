@@ -181,6 +181,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   seconds of its own after the sums are done; without an answer by then the
   alert goes out, as it does when there is no forecast.
 
+- **Pass alerts are no longer lost on a phone lying idle.** At the moment
+  an alert fell due the check fetched newer elements and swept the sky a
+  second time, which an idle phone has no time for: it ran out, and the retry
+  came after the pass. The pass is now announced from the elements that found
+  it when there is no time for the second sweep.
+
+- **An idle phone with no pass in the next three hours checks once an hour,
+  not every fifteen minutes.** The check went on to sweep the following nine
+  hours, could never finish on a throttled phone, remembered nothing and came
+  straight back to do it again, all day.
+
+- **A connection that hangs can no longer get a check killed.** A request
+  under way could not be stopped, and one started near the end of a check ran
+  it past the sixty seconds Android allows, losing whatever it had found.
+  Requests now end with the check that made them. The aurora part of a check
+  has eleven seconds for its fetches, and says "timed out" past that.
+
+- **A slow comet list no longer stops the calendar check,** and old
+  satellite elements no longer cost a pass check its time while new ones are
+  awaited. Each is waited for two seconds; later than that it is there for
+  the next check.
+
+- **A notice is not repeated when writing to the calendar fails.** What was
+  said is recorded before the calendar is touched.
+
+- **A phone not yet unlocked after a restart, with alerts before unlocking
+  off, no longer wakes every fifteen minutes.** It could do nothing on any of
+  them, and each recorded the one before as killed.
+
 - **With alerts off, the app no longer wakes in the background.** One pull to
   refresh started a chain of wakes that lasted until the next reboot.
 
