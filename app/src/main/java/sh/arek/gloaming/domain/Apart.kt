@@ -26,7 +26,9 @@ import sh.arek.gloaming.runCatchingUnlessCancelled
  * run inside the check, giving up the wait would give up the answer on its
  * way too. Waited for from outside, the check waits the allowance and no
  * more, and an answer that arrives after that still lands in its cache,
- * where the next check finds it.
+ * where the next check finds it - if the process lives that long, which
+ * after a broadcast has finished it may not. The caches are written whole
+ * or not at all for that reason (see `replaceWith`).
  *
  * And the wait is not cancellable. The arithmetic before it has no suspension
  * point, so on a phone slow enough to run it past the stage's budget the check

@@ -27,8 +27,11 @@ class FileCometCache(directory: File) : CometCache {
 
     override fun write(body: String, etag: String?) {
         runCatching {
-            bodyFile.writeText(body)
-            if (etag == null) etagFile.delete() else etagFile.writeText(etag)
+            // Each whole or not at all: see replaceWith. The body first, so
+            // that a write ended between the two leaves the old ETag on the
+            // new body, which costs one more download and nothing else.
+            bodyFile.replaceWith(body)
+            if (etag == null) etagFile.delete() else etagFile.replaceWith(etag)
         }
     }
 

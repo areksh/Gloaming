@@ -54,7 +54,7 @@ class FileWeatherCache(directory: File) : WeatherCache {
 
     override fun write(cached: CachedCloud) {
         runCatching {
-            file.writeText(
+            file.replaceWith(
                 json.encodeToString(
                     Stored.serializer(),
                     Stored(

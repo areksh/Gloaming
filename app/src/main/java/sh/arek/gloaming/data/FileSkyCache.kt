@@ -44,6 +44,8 @@ class FileSkyCache(directory: File) : SkyCache {
     }
 
     override fun gridSeenCurrent(at: Long) {
+        // In place: written on every poll, and one cut short reads as no
+        // note at all, which falls back to the grid's own date.
         runCatching { gridCurrentFile.writeText(at.toString()) }
     }
 
@@ -56,8 +58,9 @@ class FileSkyCache(directory: File) : SkyCache {
 
     override fun writeStatus(body: String, etag: String?) {
         runCatching {
-            statusFile.writeText(body)
-            if (etag == null) statusEtagFile.delete() else statusEtagFile.writeText(etag)
+            // Each whole or not at all: see replaceWith.
+            statusFile.replaceWith(body)
+            if (etag == null) statusEtagFile.delete() else statusEtagFile.replaceWith(etag)
         }
     }
 
@@ -77,8 +80,8 @@ class FileSkyCache(directory: File) : SkyCache {
      */
     override fun writeGrid(cached: CachedGrid) {
         runCatching {
-            gridFile.writeBytes(cached.gzipped)
-            if (cached.etag == null) gridEtagFile.delete() else gridEtagFile.writeText(cached.etag)
+            gridFile.replaceWith(cached.gzipped)
+            if (cached.etag == null) gridEtagFile.delete() else gridEtagFile.replaceWith(cached.etag)
         }
     }
 }
