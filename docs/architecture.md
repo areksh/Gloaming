@@ -379,15 +379,19 @@ is a file replacement.
   the comet document, newer elements - is started apart from the check and
   waited for two seconds (`domain.awaitApart`), so that the wait is bounded
   and a late answer still lands in its cache; none of them comes out of the
-  arithmetic's time. `RefreshBudgetTest` holds the sums.
+  arithmetic's time. Each cache file is replaced whole or not at all
+  (`data.replaceWith`), since such a fetch can be writing when the process
+  ends. `RefreshBudgetTest` holds the sums.
 
   The whole twelve-hour pass horizon takes over 45 s on an idle phone and
   cannot be swept in one wake there. The near three hours are swept first,
   and the far nine only when three times what the near ones took still
   fits. When they do not, a near sweep with nothing in it worth announcing
-  is still an answer: the check comes back in an hour
-  (`PassPoller.SEAM_MARGIN_MILLIS`), in time for a pass rising just past the
-  window to get the longest lead the settings offer.
+  is still an answer: the check comes back in a little under an hour
+  (`PassPoller.SEAM_MARGIN_MILLIS`), early enough that an alarm landing at
+  twice what was asked, and spread an eighth later besides, is still in
+  time for a pass rising just past the window to get the longest lead the
+  settings offer.
 
   **The background location refresh has an alarm of its own** (ADR-0016).
   `work.LocationAlarm` arms an inexact `setAndAllowWhileIdle` at

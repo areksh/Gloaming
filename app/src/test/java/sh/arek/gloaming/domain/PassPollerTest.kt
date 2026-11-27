@@ -347,6 +347,29 @@ class PassPollerTest {
      * On a phone that is awake the whole horizon fits, and the far hours are
      * swept as they always were: the same answer as a clock that never moves.
      */
+    /**
+     * The early bookmark is a deadline: the check it asks for has to come
+     * before the alert of a pass rising just past the near hours falls due.
+     * The alarm can land at twice what was asked, and is armed with a spread
+     * of up to an eighth later on top; the first reckoning allowed for the
+     * one and not the other, and a sixty-minute lead could be ten minutes
+     * short.
+     */
+    @Test
+    fun `the early bookmark comes in time at the alarm's latest and its widest spread`() {
+        val nearHours = PassPlanner.FRESHEN_BEFORE_MILLIS
+        val longestLead = UserSettings.PASS_LEAD_CHOICES.max() * 60_000L
+        val asked = nearHours - PassPoller.SEAM_MARGIN_MILLIS
+
+        val latest = asked * Delivery.SLACK_DIVISOR * (Delivery.JITTER_DIVISOR + 1) / Delivery.JITTER_DIVISOR
+
+        assertTrue(
+            "asked ${asked / 60_000L}m out, lands by ${latest / 60_000L}m, " +
+                "against an alert due ${(nearHours - longestLead) / 60_000L}m out",
+            latest <= nearHours - longestLead,
+        )
+    }
+
     @Test
     fun `a phone with the time for the whole horizon still sweeps it`() = runTest {
         val still = poller(

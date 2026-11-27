@@ -72,6 +72,19 @@ object Delivery {
     const val SLACK_DIVISOR = 2
 
     /**
+     * The spread `PollAlarm` puts on every wake it arms: up to this fraction
+     * of the interval asked for, either side, so that installs do not all
+     * wake on the same boundary.
+     *
+     * Kept here, with the other half of what stands between an instant asked
+     * for and the instant delivered, because arithmetic that has to land
+     * before a moment has to allow for both. [askAt] does not: the spread
+     * can put a wake it asked for an eighth later again, which at the worst
+     * lateness measured is twelve per cent past the deadline.
+     */
+    const val JITTER_DIVISOR = 8
+
+    /**
      * The instant to ask for, so that a wake wanted by [deadline] arrives in
      * time.
      *
