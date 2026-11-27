@@ -12,6 +12,7 @@ import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
 import sh.arek.gloaming.data.AlertState
 import sh.arek.gloaming.data.AlertStateStore
+import sh.arek.gloaming.data.CalendarSync
 import sh.arek.gloaming.data.CloudCover
 import sh.arek.gloaming.data.CometCache
 import sh.arek.gloaming.data.CometRepository
@@ -175,6 +176,51 @@ class EventPollerTest {
         // The poller reads the settings and does not write them: the star as
         // stored is put right by the screen, when it is next opened.
         assertEquals(setOf(starredBefore), settings.value.starredEvents)
+    }
+
+    /** A calendar provider that fails whatever it is asked, as one that hangs and is killed does. */
+    private object BrokenCalendar : CalendarWriter {
+        override fun write(event: SkyEvent, destination: CalendarSync, rowId: String?): String? =
+            throw IllegalStateException("the calendar provider went away")
+        override fun remove(rowId: String) = throw IllegalStateException("the calendar provider went away")
+        override fun discardOwnCalendar() = throw IllegalStateException("the calendar provider went away")
+        override fun isPermitted(): Boolean = throw IllegalStateException("the calendar provider went away")
+        override fun destinationName(destination: CalendarSync): String? = null
+    }
+
+    /**
+     * The notice goes out, then the calendar is synced - round trips to a
+     * provider that can hang - and only then was anything written down. A
+     * check killed or failing in between had said it and not recorded it,
+     * and the next check said it again.
+     */
+    @Test
+    fun `a notice is on record before the calendar is synced`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val state = State()
+        val notifier = Notifier()
+        val now = at("2027-07-31T08:11:11Z")
+        val poller = { at: Long ->
+            EventPoller(
+                calendar = { _, _, _, _ -> listOf(eclipse) },
+                comets = CometRepository(Offline, EmptyComets),
+                manifests = SignedManifest.repository(),
+                weather = NoWeather,
+                settings = settings,
+                state = state,
+                notifier = notifier,
+                calendarWriter = BrokenCalendar,
+                now = { at },
+                localMinuteOfDay = { 12 * 60 },
+            )
+        }
+
+        poller(now).poll()
+        assertEquals(1, notifier.told.size)
+        assertTrue("the notice was not recorded", state.value.announcedEvents.isNotEmpty())
+
+        poller(now + EventPoller.RETRY_AFTER_NO_ANSWER_MILLIS).poll()
+        assertEquals("said again", 1, notifier.told.size)
     }
 
     /** A wake that is not this poller's costs nothing at all - not even the calendar. */

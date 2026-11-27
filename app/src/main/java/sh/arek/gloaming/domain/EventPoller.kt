@@ -213,6 +213,31 @@ class EventPoller(
             ?.let { decision -> byComet.entries.firstOrNull { it.value === decision.event }?.key }
 
         for (name in watch.faded) notifier.notifyCometFaded(name)
+
+        // What was said, recorded as soon as it is said and before anything
+        // else can go wrong: the calendar sync below talks to a provider that
+        // can hang, and a check killed or failing there used to have said
+        // its notice without recording it, so the next check said it again.
+        //
+        // On the state as it stands now, not on the copy read before the year
+        // was worked out: everything else that writes here has had those
+        // seconds to do it in, and only the fields below are this poller's.
+        // See AlertStateStore.update.
+        state.update { current ->
+            // A comet's notices are kept while it is followed, and no longer:
+            // the same rule as above, applied to what is on record now.
+            val stillSaid = watch.release(current.announcedEvents, current.announcedComets)
+            current.copy(
+                announcedEvents = EventPlanner.prune(stillSaid + listOfNotNull(said), at),
+                announcedComets = watch.stillFollowed(current.announcedComets) +
+                    listOfNotNull(spokenAbout),
+                fadedComets = EventPlanner.recentFades(
+                    current.fadedComets + watch.faded.associateWith { at },
+                    at,
+                ) - listOfNotNull(spokenAbout).toSet(),
+            )
+        }
+
         val wake = EventPlanner.nextWake(
             decision,
             alertable,
@@ -243,26 +268,13 @@ class EventPoller(
             syncedTo = syncedTo,
         )
 
-        // On the state as it stands now, not on the copy read before the year
-        // was worked out: everything else that writes here has had those
-        // seconds to do it in, and only the fields below are this poller's.
-        // See AlertStateStore.update.
+        // And then what the sync did, with the bookmark: on the state as it
+        // stands now, again, the sync having taken as long as it took. A check
+        // that never gets here leaves no bookmark, so the next wake checks
+        // again and the sync is tried again - and finds the notice on record.
         state.update { current ->
-            // A comet's notices are kept while it is followed, and no longer:
-            // the same rule as above, applied to what is on record now.
-            val stillSaid = watch.release(current.announcedEvents, current.announcedComets)
             AlertStateChange.synced(syncedBefore, syncedAfter)(
-                current.copy(
-                    announcedEvents = EventPlanner.prune(stillSaid + listOfNotNull(said), at),
-                    announcedComets = watch.stillFollowed(current.announcedComets) +
-                        listOfNotNull(spokenAbout),
-                    fadedComets = EventPlanner.recentFades(
-                        current.fadedComets + watch.faded.associateWith { at },
-                        at,
-                    ) - listOfNotNull(spokenAbout).toSet(),
-                    nextEventCheckAt = wake,
-                    eventCheckFingerprint = inputs,
-                ),
+                current.copy(nextEventCheckAt = wake, eventCheckFingerprint = inputs),
             )
         }
         return EventPollResult(decision, wake)
