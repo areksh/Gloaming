@@ -382,8 +382,9 @@ is a file replacement.
   notice, which is the most a stage runs past its share, and for an aurora
   alert until its stage is nearly over, since that stage is fetches and has
   the time. A forecast that does not come is answered by the reading held,
-  if it is under three hours old, as one that fails is (`GateForecast`); the comet document two seconds before the build, whose deadline
-  counts from after it. Newer satellite elements are asked for before the
+  if it is under three hours old, as one that fails is (`GateForecast`).
+  The comet document is waited for two seconds before the build, whose
+  deadline counts from after it. Newer satellite elements are asked for before the
   sweep where the ones held are a day old, and after it where a pass is
   near, and collected only in what the sweep's deadline has left; with none
   held at all they are waited for in the sweep's time, there being nothing

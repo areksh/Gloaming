@@ -41,8 +41,9 @@ internal object GateForecast {
     const val ALLOWANCE_MILLIS: Long = 2_000L
 
     /**
-     * The reading, or null for unknown: the gate is off, the forecast could not
-     * be had, or it did not come within [ALLOWANCE_MILLIS].
+     * The reading, or null for unknown: the gate is off, the manifest names
+     * no forecast, or none came within [ALLOWANCE_MILLIS] and none recent
+     * enough is held either (see [held]).
      *
      * The allowance is counted here, and nothing else ends the wait: the fetch
      * is started apart from the check and waited for, by [awaitApart], so a
@@ -60,11 +61,17 @@ internal object GateForecast {
         longitude: Double,
     ): CloudCover? {
         if (!user.cloudGateEnabled) return null
+        // Set where the manifest was read and names no forecast: that is the
+        // forecast withdrawn, and unknown, not one that was late.
+        val withdrawn = java.util.concurrent.atomic.AtomicBoolean(false)
         return awaitApart(ALLOWANCE_MILLIS) {
             val endpoint = manifests.refresh().endpoints[SkyPoller.ENDPOINT_WEATHER]
-                ?: return@awaitApart null
+            if (endpoint == null) {
+                withdrawn.set(true)
+                return@awaitApart null
+            }
             weather.cloudCover(endpoint, latitude, longitude)
-        } ?: held(weather, latitude, longitude)
+        } ?: if (withdrawn.get()) null else held(weather, latitude, longitude)
     }
 
     /**
@@ -76,12 +83,16 @@ internal object GateForecast {
      * gate is there to hold. One that was only slow got no such answer, and
      * was unknown with an overcast reading an hour old in the cache. Null
      * where nothing recent enough is held, which is unknown, and announces.
+     *
+     * Not where the manifest names no forecast at all. That is the forecast
+     * withdrawn, and a reading from before is not one to go on holding
+     * notices back with.
      */
     private fun held(weather: WeatherSource, latitude: Double, longitude: Double): CloudCover? =
         weather.lastKnown(latitude, longitude)
 
     /**
-     * The same reading under the same allowance, for a caller that already
+     * The same reading, for a caller that already
      * holds the manifest and so knows where the forecast is: the aurora
      * poll, which has just fetched it. Nothing of the allowance is then
      * spent asking for the manifest again - which, on the day it is due and

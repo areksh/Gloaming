@@ -316,7 +316,7 @@ class SkyPollerTest {
         val slow = SlowSky(takesMillis = 6_000L, cover = CloudCover(100, 100, 0, 0))
 
         val result = poller(70, settingsAt(), State(), notifier, weather = slow)
-            .poll(endsAt = nowMillis + sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+            .poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
 
         assertEquals(PollOutcome.Quiet(70, AlertDecision.TooCloudy), result.outcome)
         assertEquals(emptyList<Int>(), notifier.notified)
@@ -331,11 +331,58 @@ class SkyPollerTest {
 
         val result = kotlinx.coroutines.withTimeoutOrNull(sh.arek.gloaming.work.Refresh.AURORA_MILLIS) {
             poller(70, settingsAt(), State(), notifier, weather = slow)
-                .poll(endsAt = nowMillis + sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+                .poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
         }
 
         assertEquals(PollOutcome.Notified(70), result?.outcome)
         assertEquals(listOf(70), notifier.notified)
+    }
+
+    /**
+     * The wait is the one part of a poll nothing can cut short, so its length
+     * must not hang on the wall clock agreeing with itself. Reckoned as the
+     * time until an instant the caller named, a clock stepped back an hour
+     * between the two readings made it an hour and a little: the forecast's
+     * own twenty-second limit was then all that ended it, and the stages
+     * after it, given their full time by the same stepped clock, took the
+     * check past the sixty seconds a broadcast has.
+     */
+    @Test
+    fun `a clock stepped back during the poll does not lengthen the wait for the forecast`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(takesMillis = 19_000L, cover = CloudCover(100, 100, 0, 0))
+        val steppedBack = nowMillis - 3_600_000L
+        var readings = 0
+
+        poller(
+            70, settingsAt(), State(), notifier, weather = slow,
+            now = { if (readings++ == 0) nowMillis else steppedBack },
+            arrival = { steppedBack },
+        ).poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+
+        assertEquals(listOf(70), notifier.notified)
+        assertEquals(
+            sh.arek.gloaming.work.Refresh.AURORA_MILLIS - SkyPoller.FORECAST_MARGIN_MILLIS,
+            testScheduler.currentTime,
+        )
+    }
+
+    /** And with its share already spent by the time it asks, the forecast still has the two seconds it has everywhere. */
+    @Test
+    fun `a forecast asked for after the share is spent is waited for two seconds`() = runTest {
+        val notifier = Notifier()
+        val slow = SlowSky(takesMillis = 19_000L, cover = CloudCover(100, 100, 0, 0))
+        val later = nowMillis + 20_000L
+        var readings = 0
+
+        poller(
+            70, settingsAt(), State(), notifier, weather = slow,
+            now = { if (readings++ == 0) nowMillis else later },
+            arrival = { later },
+        ).poll(shareMillis = sh.arek.gloaming.work.Refresh.AURORA_MILLIS)
+
+        assertEquals(listOf(70), notifier.notified)
+        assertEquals(GateForecast.ALLOWANCE_MILLIS, testScheduler.currentTime)
     }
 
     /**

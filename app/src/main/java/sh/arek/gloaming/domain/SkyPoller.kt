@@ -147,17 +147,20 @@ class SkyPoller(
 ) {
 
     /**
-     * @param endsAt when the caller will stop waiting for this poll, by this
-     *   poller's clock, where it knows: the end of the aurora stage of a
-     *   check. An alert's forecast is then waited for until just short of
-     *   it, and otherwise for [GateForecast.ALLOWANCE_MILLIS].
+     * @param shareMillis how long the caller will wait for this poll, where
+     *   it knows: the aurora stage's share of a check. An alert's forecast is
+     *   then waited for until that is nearly up, and otherwise for
+     *   [GateForecast.ALLOWANCE_MILLIS]. A length and not an instant, so that
+     *   the wait - which nothing can cut short - never hangs on two readings
+     *   of the wall clock agreeing: it is at most the share, whatever the
+     *   clock does.
      */
-    suspend fun poll(endsAt: Long? = null): PollResult {
+    suspend fun poll(shareMillis: Long? = null): PollResult {
         val user = settings.read()
         val previous = state.read()
         val at = now()
 
-        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at, endsAt) }
+        val attempt = runCatchingUnlessCancelled { pollOnce(user, previous, at, shareMillis) }
             .getOrElse { Attempt(PollOutcome.Failed(it.describe())) }
 
         record(attempt)
@@ -186,7 +189,7 @@ class SkyPoller(
         val readingAt: Long? = null,
     )
 
-    private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long, endsAt: Long?): Attempt {
+    private suspend fun pollOnce(user: UserSettings, previous: AlertState, at: Long, shareMillis: Long?): Attempt {
         if (!user.alertsEnabled) return Attempt(PollOutcome.AlertsDisabled)
 
         val latitude = user.latitude ?: return Attempt(PollOutcome.NoLocation)
@@ -276,9 +279,16 @@ class SkyPoller(
         // full cloud because the forecast took three seconds is the alert
         // the gate exists to hold. Never less than the two seconds, so a
         // stage already spent costs what it costs everywhere else.
-        val allowance = endsAt
-            ?.let { it - FORECAST_MARGIN_MILLIS - now() }
-            ?.coerceAtLeast(GateForecast.ALLOWANCE_MILLIS)
+        //
+        // What is left of the share, by this poll's own count of what it has
+        // used, and held between the two seconds and the share itself: a
+        // clock stepped back while the poll ran reads as no time used, or
+        // less than none, and must not buy a longer wait than the share.
+        val allowance = shareMillis
+            ?.let { share ->
+                val longest = (share - FORECAST_MARGIN_MILLIS).coerceAtLeast(GateForecast.ALLOWANCE_MILLIS)
+                (longest - (now() - at)).coerceIn(GateForecast.ALLOWANCE_MILLIS, longest)
+            }
             ?: GateForecast.ALLOWANCE_MILLIS
         val cloud = GateForecast.cloudCover(
             manifest.endpoints[ENDPOINT_WEATHER], weather, user, latitude, longitude, allowance,

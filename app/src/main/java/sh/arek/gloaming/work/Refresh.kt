@@ -168,8 +168,9 @@ object Refresh {
      * Together: eleven, sixteen and eighteen are the forty-five of
      * [POLL_BUDGET_MILLIS], and with the six seconds of process start that is
      * fifty-one against the broadcast's sixty. The forecast cannot add to it
-     * where a stage keeps to its share: its wait is the allowance, inside the
-     * stage. A check that had spent its share by the time it asked - the
+     * where a stage keeps to its share: its wait is inside the stage - the
+     * two-second allowance for a pass or a calendar notice, and for an
+     * aurora alert whatever [forecastShare] says the stage can spare. A check that had spent its share by the time it asked - the
      * arithmetic overrunning, or the aurora stage's fetches taking all
      * eleven seconds - still waits out the allowance before it decides, so
      * two seconds is the most a stage can run past its share on the
@@ -195,6 +196,22 @@ object Refresh {
      */
     fun stageTimeout(remainingMillis: Long, preferredMillis: Long): Long =
         minOf(preferredMillis, remainingMillis).coerceAtLeast(0L)
+
+    /**
+     * How much of the aurora stage's share an alert's forecast may be waited
+     * for in: the share, less whatever the pass and calendar stages would be
+     * left short by.
+     *
+     * With the whole budget in hand that is the share. A check that began
+     * late - it waited its turn behind another - has less than the three
+     * shares left, the two later stages are cut to fit, and their arithmetic
+     * runs to its own deadlines regardless: a ten-second wait for cloud would
+     * then be time the sweep and the build overran by. So the wait gives way
+     * first, down to the two seconds it has everywhere (which the poller
+     * holds it to, whatever this says).
+     */
+    fun forecastShare(remainingMillis: Long, shareMillis: Long): Long =
+        minOf(shareMillis, remainingMillis - PASSES_MILLIS - EVENTS_MILLIS).coerceAtLeast(0L)
 
     /**
      * The stage budgets apply to the button as much as to the alarm, and that
@@ -293,11 +310,12 @@ object Refresh {
 
         val aurora = answerOf(
             AURORA_STAGE,
-            stageTimeout(remaining(), AURORA_MILLIS).let { share ->
-                // Told when its share ends, so that an alert's forecast can be
+            remaining().let { left ->
+                val share = stageTimeout(left, AURORA_MILLIS)
+                // Told how long it has, so that an alert's forecast can be
                 // waited for until then and not for a flat two seconds.
-                val endsAt = System.currentTimeMillis() + share
-                stage(share) { Graph.poller(application).poll(endsAt) }
+                val forForecast = forecastShare(left, share)
+                stage(share) { Graph.poller(application).poll(forForecast) }
             },
         )
 

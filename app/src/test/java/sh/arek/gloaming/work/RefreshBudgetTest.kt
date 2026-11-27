@@ -135,6 +135,26 @@ class RefreshBudgetTest {
         )
     }
 
+    /**
+     * An aurora alert may wait for its forecast for as long as the aurora
+     * stage has - but only time the later stages would not miss. A check
+     * that began late, behind another, has less than the three shares left,
+     * and a ten-second wait for cloud would then come out of the sweep's and
+     * the build's time, which they cannot do without.
+     */
+    @Test
+    fun `the forecast's longer wait is only ever time the later stages can spare`() {
+        assertEquals(
+            Refresh.AURORA_MILLIS,
+            Refresh.forecastShare(remainingMillis = Refresh.POLL_BUDGET_MILLIS, shareMillis = Refresh.AURORA_MILLIS),
+        )
+        // Twenty seconds spent waiting for the lock: twenty-five left, and the
+        // two later stages want thirty-four of them.
+        assertEquals(0L, Refresh.forecastShare(remainingMillis = 25_000L, shareMillis = Refresh.AURORA_MILLIS))
+        // Five spent: forty left, six of them to spare.
+        assertEquals(6_000L, Refresh.forecastShare(remainingMillis = 40_000L, shareMillis = Refresh.AURORA_MILLIS))
+    }
+
     /** And the build is still given what a year of calendar measures. */
     @Test
     fun `the build budget covers the measured cost of a calendar`() {
