@@ -102,8 +102,7 @@ fun NightStripView(timeline: Timeline, tolerance: Int, palette: Palette, modifie
 
     val chart = timeline.chart
     val bodies = chart?.bodies.orEmpty().filter { !window.zoomed || isUpIn(it, chart!!, inWindow) }
-    val ticks = remember(timeline) { NightStrips.withGoOut(NightStrips.ticks(timeline), timeline.trip) }
-        .filter { it.atMillis in inWindow }
+    val ticks = remember(timeline, window) { NightStrips.stripTicks(timeline, window) }
     val trip = timeline.trip.filter { it in inWindow }
     val anyHidden = chart != null && bodies.any { body -> segments(body, chart, inWindow).any { NightStrips.hidden(timeline.cloud, it.mid, tolerance) } }
 

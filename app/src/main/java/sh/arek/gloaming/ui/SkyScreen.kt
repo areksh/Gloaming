@@ -271,7 +271,7 @@ fun SkyScreen(
     }
 
     val shown = handed ?: openedTag?.let { tag ->
-        sky?.let { subjectsOf(it, list, onPage).firstOrNull { s -> skyRowTag(s) == tag } }
+        sky?.let { subjectsOf(it, list).firstOrNull { s -> skyRowTag(s) == tag } }
     }
     shown?.let { subject ->
         val dismiss = {
@@ -398,17 +398,18 @@ private fun AllPassesPage(
     }
 }
 
-/** Every subject on the view showing, to find the open one again by its tag. */
-private fun subjectsOf(sky: SkyList, list: TonightList?, onPage: Boolean): List<RowSubject> =
-    if (onPage) {
-        (sky.earlierPasses + sky.passHours.flatMap { it.second }).map { RowSubject.Pass(it) }
-    } else {
-        sky.goodAhead.map { RowSubject.Pass(it) } +
-            sky.planets.map { RowSubject.Planet(it) } +
-            (sky.seasonal + sky.alwaysUp).map { RowSubject.Constellation(it) } +
-            listOfNotNull(list?.moon?.let { RowSubject.Moon }) +
-            sky.events.map { RowSubject.Event(it) }
-    }
+/**
+ * Every subject of the night, to find the open one again by its tag: every
+ * pass, unfiltered, whichever view is showing. Not only the rows on view, or
+ * a sheet would close by itself when its pass set and left the short view's
+ * five, and come back unasked when the page that lists it was opened.
+ */
+private fun subjectsOf(sky: SkyList, list: TonightList?): List<RowSubject> =
+    list?.passes.orEmpty().map { RowSubject.Pass(it) } +
+        sky.planets.map { RowSubject.Planet(it) } +
+        (sky.seasonal + sky.alwaysUp).map { RowSubject.Constellation(it) } +
+        listOfNotNull(list?.moon?.let { RowSubject.Moon }) +
+        sky.events.map { RowSubject.Event(it) }
 
 /** Why the short view has no passes at all, where it is not just that none are good. */
 private fun emptyNightNote(list: TonightList, state: MainUiState): String? = when {

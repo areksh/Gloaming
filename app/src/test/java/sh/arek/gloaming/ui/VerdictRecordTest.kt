@@ -152,6 +152,14 @@ class VerdictRecordTest {
         assertEquals("Perseids", describe(bare))
     }
 
+    /** The record keeps the catalogue name; what is read off it says it in words. */
+    @Test
+    fun `names a rocket body in words`() {
+        val stage = Conditions(atMillis = 0L, channel = VerdictChannel.Pass, subject = "SL-16 R/B")
+
+        assertEquals("SL-16 rocket body", describe(stage))
+    }
+
     @Test
     fun `has something to say about a record with nothing in it`() {
         val empty = Conditions(atMillis = 0L, channel = VerdictChannel.Event)

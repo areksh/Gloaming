@@ -32,6 +32,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import sh.arek.gloaming.data.Answer
 import sh.arek.gloaming.domain.FindTarget
+import sh.arek.gloaming.satellites.displayName
 import sh.arek.gloaming.ui.theme.LocalPalette
 
 /** Tonight's scrolling column, which is what pulling down to check acts on. */
@@ -227,7 +228,7 @@ private fun WorthItCard(state: MainUiState, onVerdict: (Answer) -> Unit) {
         Text("Was it worth it?", style = MaterialTheme.typography.titleMedium)
         Text(
             "Gloaming alerted you at ${clock(pending.atMillis)} about " +
-                "${pending.subject ?: "something in the sky"}. Saying whether it was worth " +
+                "${pending.subject?.let(::displayName) ?: "something in the sky"}. Saying whether it was worth " +
                 "going out for is the one thing that lets it work out where your alert " +
                 "settings should actually sit - and nothing about this leaves the phone.",
             style = MaterialTheme.typography.bodySmall,

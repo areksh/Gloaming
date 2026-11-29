@@ -4,6 +4,7 @@ import sh.arek.gloaming.data.Answer
 import sh.arek.gloaming.data.Conditions
 import sh.arek.gloaming.data.Verdict
 import sh.arek.gloaming.data.VerdictChannel
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * The record of "was it worth it?" answers, as the settings screen says it back.
@@ -93,7 +94,8 @@ fun describe(conditions: Conditions): String {
         conditions.cloudTotal?.let { add("$it% cloud") }
         conditions.threshold?.let { add("threshold $it") }
     }
-    val subject = conditions.subject
+    // Said in words; the record itself keeps the catalogue name.
+    val subject = conditions.subject?.let(::displayName)
     return when {
         subject != null && parts.isEmpty() -> subject
         subject != null -> "$subject, ${parts.joinToString(", ")}"

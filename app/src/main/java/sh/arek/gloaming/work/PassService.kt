@@ -32,6 +32,7 @@ import sh.arek.gloaming.satellites.LiveTracker
 import sh.arek.gloaming.satellites.PassFinder
 import sh.arek.gloaming.satellites.SatellitePass
 import sh.arek.gloaming.satellites.TrainFinder
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * Follows one pass, second by second, while it happens.
@@ -195,7 +196,7 @@ class PassService : Service() {
             val now = System.currentTimeMillis()
             update(
                 LivePass.describe(tracker.fixAt(now), pass, now),
-                pass.name,
+                displayName(pass.name),
                 SubjectRef.Pass(pass.catalogue, pass.risesAt),
             )
 

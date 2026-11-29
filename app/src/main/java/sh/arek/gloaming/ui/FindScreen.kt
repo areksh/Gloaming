@@ -99,6 +99,7 @@ import sh.arek.gloaming.domain.TargetFix
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.domain.decode
 import sh.arek.gloaming.domain.encode
+import sh.arek.gloaming.satellites.displayName
 import sh.arek.gloaming.ui.theme.NightVisionWhen
 import sh.arek.gloaming.ui.theme.LocalPalette
 import sh.arek.gloaming.ui.theme.Palette
@@ -837,7 +838,8 @@ private fun FindView(
     // where a reading is read, so a reading redraws this and recomposes nothing.
     Spacer(modifier.graphicsLayer {}.drawWithCache {
         val backdrop = backdrop(measurer, horizonStyle)
-        val targetLayout = fix?.let { measurer.measure(it.label, labelStyle) }
+        // Wrapped here, not in the fix: its label is also a LaunchedEffect key.
+        val targetLayout = fix?.let { measurer.measure(displayName(it.label), labelStyle) }
         val figure = fix?.figure
         val magnitudes = figure?.stars?.map { it.magnitude }.orEmpty()
         val figurePoints = MutableList<Offset?>(figure?.positions?.size ?: 0) { null }

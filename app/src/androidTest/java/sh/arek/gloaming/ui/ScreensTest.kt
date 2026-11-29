@@ -1635,6 +1635,14 @@ class ScreensTest {
         compose.onNodeWithText("Gloaming alerted you at", substring = true).assertExists()
     }
 
+    /** The card names a rocket body in words, though the record keeps the catalogue name. */
+    @Test
+    fun theWorthItCardNamesARocketBodyInWords() {
+        show(pendingVerdict = alerted(now - 3 * 3_600_000L).copy(channel = VerdictChannel.Pass, subject = "SL-16 R/B"))
+
+        compose.onNodeWithText("about SL-16 rocket body.", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
     /**
      * Three answers here where the notification offers two. "Did not look" is
      * the honest answer for a night somebody slept through, and counting those

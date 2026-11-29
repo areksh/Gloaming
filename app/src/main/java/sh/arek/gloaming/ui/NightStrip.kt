@@ -106,11 +106,24 @@ object NightStrips {
     }
 
     /**
+     * The ticks [window] shows: [ticks] and the trip both cut to the window
+     * first, then [withGoOut], so a trip moment in view whose Go tick is out
+     * of it still says go out, and a trip wholly out of view adds nothing.
+     */
+    fun stripTicks(timeline: Timeline, window: StripWindow): List<StripTick> {
+        val inWindow = window.fromMillis..window.untilMillis
+        return withGoOut(ticks(timeline).filter { it.atMillis in inWindow }, timeline.trip.filter { it in inWindow })
+    }
+
+    /**
      * Where each label's left edge goes, in [spans]' order, or null for one
      * with no room. The Go label is placed first, so it is the one that always
      * gets its place; the rest follow in order. Each tries the right of its
      * tick and then the left, and takes the first that is on the strip and
-     * clear of every label already placed by at least [pad].
+     * clear of every label already placed by at least [pad]. A Go label that
+     * fits neither side - one wider than half the strip, near its middle -
+     * sits centred on its tick, kept on the strip: it is the only "go out"
+     * the strip has, so it never simply vanishes.
      */
     fun placeLabels(spans: List<LabelSpan>, stripWidth: Float, pad: Float): List<Float?> {
         val placed = arrayOfNulls<Float>(spans.size)
@@ -118,9 +131,11 @@ object NightStrips {
         val order = spans.indices.sortedBy { if (spans[it].go) 0 else 1 }
         for (i in order) {
             val span = spans[i]
-            val at = listOf(span.x + pad, span.x - pad - span.width).firstOrNull { left ->
+            val centred = (span.x - span.width / 2).coerceIn(0f, (stripWidth - span.width).coerceAtLeast(0f))
+            val tries = listOf(span.x + pad, span.x - pad - span.width) + if (span.go) listOf(centred) else emptyList()
+            val at = tries.firstOrNull { left ->
                 val right = left + span.width
-                left >= 0f && right <= stripWidth &&
+                left >= 0f && (right <= stripWidth || left == 0f && span.go) &&
                     taken.none { left < it.endInclusive + pad && right > it.start - pad }
             } ?: continue
             placed[i] = at

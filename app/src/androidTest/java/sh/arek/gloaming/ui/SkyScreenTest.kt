@@ -265,6 +265,34 @@ class SkyScreenTest {
         assertEquals(listOf<FindTarget>(FindTarget.Pass(pass.catalogue, pass.risesAt)), found)
     }
 
+    /**
+     * Someone watching a pass with its sheet open: the pass sets and leaves
+     * the short view's five, and the sheet stays until they close it.
+     */
+    @Test
+    fun aSheetStaysOpenWhenItsPassSets() {
+        val pass = ahead.first()
+        var clock by mutableStateOf(now)
+        compose.setContent {
+            SkyScreen(
+                state = state(),
+                actions = UiActions(),
+                listState = rememberLazyListState(),
+                onFindIt = {},
+                nowMillis = clock,
+            )
+        }
+        val tag = skyRowTag(RowSubject.Pass(pass))
+        scrollTo(tag)
+        compose.onNodeWithTag(tag).performClick()
+        compose.onNodeWithTag(ROW_SHEET_TAG).assertIsDisplayed()
+
+        clock = pass.setsAt + 2 * minute
+
+        compose.waitForIdle()
+        compose.onNodeWithTag(ROW_SHEET_TAG).assertIsDisplayed()
+    }
+
     @Test
     fun anAlwaysUpPatternHasASheet() {
         show()

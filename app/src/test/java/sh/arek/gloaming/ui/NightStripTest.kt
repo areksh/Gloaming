@@ -172,6 +172,30 @@ class NightStripTest {
         )
     }
 
+    /**
+     * Zoomed, a trip moment in view whose Go pass tick is not - a planet
+     * picked beside it - still says go out; one wholly out of view does not.
+     */
+    @Test
+    fun `the zoomed strip marks a trip moment in view whose go tick is not`() {
+        val passAt = sunset + 2 * hour
+        val planetAt = sunset + 4 * hour
+        val t = timeline(now = planetAt, rows = listOf(passRow("ISS (ZARYA)", passAt, PickTag.Go)))
+            .copy(trip = listOf(passAt, planetAt))
+        val window = NightStrips.window(t, zoom = true)
+
+        assertEquals(listOf(StripTick(planetAt, "go out", PickTag.Go)), NightStrips.stripTicks(t, window))
+    }
+
+    @Test
+    fun `the zoomed strip adds no mark for a trip out of view`() {
+        val tripAt = sunset + 9 * hour
+        val t = timeline(now = sunset + hour).copy(trip = listOf(tripAt))
+        val window = NightStrips.window(t, zoom = true)
+
+        assertEquals(emptyList<StripTick>(), NightStrips.stripTicks(t, window))
+    }
+
     /** The Go label is placed first, so it is the one that always gets its room. */
     @Test
     fun `the go label wins a crowded spot`() {
@@ -183,6 +207,23 @@ class NightStripTest {
     fun `a label is placed left where the right runs off the strip`() {
         val spans = listOf(LabelSpan(380f, 80f, go = false))
         assertEquals(listOf(297f), NightStrips.placeLabels(spans, stripWidth = 400f, pad = 3f))
+    }
+
+    /**
+     * A Go label wider than half the strip fits neither side of a tick in the
+     * middle; with the bracket gone it is the only "go out" there is, so it
+     * sits centred on its tick, kept on the strip, rather than vanish.
+     */
+    @Test
+    fun `a go label too wide for either side is centred on its tick`() {
+        val spans = listOf(LabelSpan(164f, 233f, go = true))
+        assertEquals(listOf(47.5f), NightStrips.placeLabels(spans, stripWidth = 328f, pad = 3f))
+    }
+
+    @Test
+    fun `a centred go label is kept on the strip`() {
+        val spans = listOf(LabelSpan(100f, 233f, go = true))
+        assertEquals(listOf(0f), NightStrips.placeLabels(spans, stripWidth = 328f, pad = 3f))
     }
 
     @Test
