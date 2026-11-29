@@ -20,9 +20,15 @@ data class HourTick(val atMillis: Long, val hour: Int, val named: Boolean)
 data class StripTick(val atMillis: Long, val label: String, val tag: PickTag)
 
 /**
+ * A tick's label to be placed: the tick's [x] on the strip, the label's
+ * [width], and whether it is the go-out one, which is placed first.
+ */
+data class LabelSpan(val x: Float, val width: Float, val go: Boolean)
+
+/**
  * The night as one horizontal strip, from sunset to sunrise: the sky, the
- * cloud, a bar for each body, ticks for what was picked and a bracket over the
- * trip out. Pure and clock-free; the drawing is [NightStripView].
+ * cloud, a bar for each body, and ticks for what was picked, the go-out one
+ * named so. Pure and clock-free; the drawing is [NightStripView].
  *
  * Everything is in real milliseconds and only the labels read the wall clock,
  * so the night the clocks change is as long on the axis as it really is.
@@ -34,6 +40,9 @@ object NightStrips {
 
     /** How far ahead of now the zoomed strip runs. */
     const val ZOOM_AHEAD_MILLIS: Long = 150 * 60 * 1000L
+
+    /** Below this width on the strip, in dp, the trip out is its tick alone; at or above it, a band too. */
+    const val GO_BAND_MIN_DP: Float = 6f
 
     /** Cover at or above which a stretch of the night is called mostly cloudy. */
     private const val CLOUDY_PERCENT: Int = 50
@@ -72,12 +81,53 @@ object NightStrips {
         return ticks
     }
 
-    /** The picked passes and events, in time order. A picked planet has its bar instead. */
+    /**
+     * The picked passes and events, in time order, the Go pick's labelled
+     * "go out · ..." so the one mark says both what and when to be outside.
+     * A picked planet has its bar instead.
+     */
     fun ticks(timeline: Timeline): List<StripTick> =
         timeline.rows
             .filter { it.pick != null && (it.subject is RowSubject.Pass || it.subject is RowSubject.Event) }
             .sortedBy { it.atMillis }
-            .map { StripTick(it.atMillis, shortLabel(it), it.pick!!) }
+            .map { row ->
+                val tag = row.pick!!
+                StripTick(row.atMillis, if (tag == PickTag.Go) "$GO_OUT · ${shortLabel(row)}" else shortLabel(row), tag)
+            }
+
+    /**
+     * [ticks] with a bare "go out" tick at the start of [trip] where none of
+     * them is the Go pick's - a go pick that is a planet has a bar but no
+     * tick, and the trip out must still be marked.
+     */
+    fun withGoOut(ticks: List<StripTick>, trip: List<Long>): List<StripTick> {
+        if (trip.isEmpty() || ticks.any { it.tag == PickTag.Go }) return ticks
+        return (ticks + StripTick(trip.min(), GO_OUT, PickTag.Go)).sortedBy { it.atMillis }
+    }
+
+    /**
+     * Where each label's left edge goes, in [spans]' order, or null for one
+     * with no room. The Go label is placed first, so it is the one that always
+     * gets its place; the rest follow in order. Each tries the right of its
+     * tick and then the left, and takes the first that is on the strip and
+     * clear of every label already placed by at least [pad].
+     */
+    fun placeLabels(spans: List<LabelSpan>, stripWidth: Float, pad: Float): List<Float?> {
+        val placed = arrayOfNulls<Float>(spans.size)
+        val taken = mutableListOf<ClosedFloatingPointRange<Float>>()
+        val order = spans.indices.sortedBy { if (spans[it].go) 0 else 1 }
+        for (i in order) {
+            val span = spans[i]
+            val at = listOf(span.x + pad, span.x - pad - span.width).firstOrNull { left ->
+                val right = left + span.width
+                left >= 0f && right <= stripWidth &&
+                    taken.none { left < it.endInclusive + pad && right > it.start - pad }
+            } ?: continue
+            placed[i] = at
+            taken += at..(at + span.width)
+        }
+        return placed.toList()
+    }
 
     /**
      * Whether the forecast puts more cloud than [tolerance] over [atMillis],
@@ -135,6 +185,9 @@ internal fun shortLabel(row: TimelineRow): String = when (val subject = row.subj
     is RowSubject.Pass -> displayName(subject.pass.name.substringBefore(" ("))
     else -> row.title.substringBefore(",")
 }
+
+/** What the go-out mark says, alone or before the Go pick's name. */
+private const val GO_OUT = "go out"
 
 /** An hour of real time: the ticks step by this, so the night the clocks go back shows one o'clock twice. */
 private const val TICK_STEP_MILLIS = 3_600_000L

@@ -115,7 +115,7 @@ data class Timeline(
     val nowMillis: Long?,
     /** How far down the sun is through the night, for colouring the sky on the strip. */
     val sun: List<SunSample> = emptyList(),
-    /** The moments of the headline's trip out, which a bracket joins. */
+    /** The moments of the headline's trip out, which the strip shades and marks "go out". */
     val trip: List<Long> = emptyList(),
     /** The moments the line under the headline names. */
     val alsoAt: List<Long> = emptyList(),

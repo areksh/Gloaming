@@ -130,9 +130,65 @@ class NightStripTest {
             ),
         )
         assertEquals(
-            listOf(StripTick(issAt, "ISS", PickTag.Go), StripTick(showerAt, "Geminids at their best", PickTag.Also)),
+            listOf(StripTick(issAt, "go out · ISS", PickTag.Go), StripTick(showerAt, "Geminids at their best", PickTag.Also)),
             NightStrips.ticks(timeline(rows = rows)),
         )
+    }
+
+    /** The go-out mark is the Go pick's own tick, named so, not a bracket of its own. */
+    @Test
+    fun `the go tick says go out`() {
+        val issAt = sunset + 3 * hour
+        val ticks = NightStrips.ticks(timeline(rows = listOf(passRow("ISS (ZARYA)", issAt, PickTag.Go))))
+        assertEquals(listOf(StripTick(issAt, "go out · ISS", PickTag.Go)), ticks)
+    }
+
+    @Test
+    fun `an also tick keeps its plain label`() {
+        val issAt = sunset + 3 * hour
+        val ticks = NightStrips.ticks(timeline(rows = listOf(passRow("ISS (ZARYA)", issAt, PickTag.Also))))
+        assertEquals(listOf(StripTick(issAt, "ISS", PickTag.Also)), ticks)
+    }
+
+    /** A go pick that is a planet has a bar and no tick, and the trip out must still be marked. */
+    @Test
+    fun `a planet trip without a tick still says go out`() {
+        val t = sunset + 2 * hour
+        assertEquals(listOf(StripTick(t, "go out", PickTag.Go)), NightStrips.withGoOut(emptyList(), listOf(t + hour, t)))
+    }
+
+    @Test
+    fun `a trip with a go tick adds nothing`() {
+        val ticks = listOf(StripTick(sunset + hour, "go out · ISS", PickTag.Go))
+        assertEquals(ticks, NightStrips.withGoOut(ticks, listOf(sunset + hour)))
+    }
+
+    @Test
+    fun `the go out mark joins the ticks in time order`() {
+        val also = StripTick(sunset + 3 * hour, "ISS", PickTag.Also)
+        assertEquals(
+            listOf(StripTick(sunset + hour, "go out", PickTag.Go), also),
+            NightStrips.withGoOut(listOf(also), listOf(sunset + hour)),
+        )
+    }
+
+    /** The Go label is placed first, so it is the one that always gets its room. */
+    @Test
+    fun `the go label wins a crowded spot`() {
+        val spans = listOf(LabelSpan(100f, 80f, go = false), LabelSpan(105f, 80f, go = true))
+        assertEquals(listOf(17f, 108f), NightStrips.placeLabels(spans, stripWidth = 400f, pad = 3f))
+    }
+
+    @Test
+    fun `a label is placed left where the right runs off the strip`() {
+        val spans = listOf(LabelSpan(380f, 80f, go = false))
+        assertEquals(listOf(297f), NightStrips.placeLabels(spans, stripWidth = 400f, pad = 3f))
+    }
+
+    @Test
+    fun `a label with no room either side is dropped`() {
+        val spans = listOf(LabelSpan(200f, 80f, go = true), LabelSpan(240f, 80f, go = false))
+        assertEquals(listOf(203f, null), NightStrips.placeLabels(spans, stripWidth = 290f, pad = 3f))
     }
 
     @Test

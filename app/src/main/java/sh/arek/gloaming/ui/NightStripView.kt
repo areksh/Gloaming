@@ -58,11 +58,9 @@ private val CLOUD_BAND = 12.dp
 private val BODY_ROW = 24.dp
 private val BAR_HEIGHT = 4.dp
 private val TICK_BAND = 18.dp
-private val BRACKET_BAND = 20.dp
 private val OVERVIEW_HEIGHT = 10.dp
 private val HATCH_SPACING = 5.dp
 private val HATCH_STROKE = 1.5.dp
-private val MIN_BRACKET = 6.dp
 
 /** Altitude at which a bar is drawn at full strength; lower, it fades. */
 private const val FULL_ALTITUDE = 30f
@@ -72,6 +70,9 @@ private const val FAINTEST = 0.15f
 private const val DAYLIGHT_FADE = 0.35f
 private const val CIVIL_DEGREES = -6.0
 
+/** How strongly the trip out is shaded on the sky. */
+private const val GO_BAND_ALPHA = 0.25f
+
 /** How much of the past is dimmed behind the line at now. */
 private const val PAST_DIM = 0.55f
 
@@ -79,8 +80,8 @@ private const val PAST_DIM = 0.55f
  * Tonight from sunset to sunrise on one horizontal axis, in place of the
  * chart and the vertical timeline it replaced: the sky by how far down the sun
  * is, the cloud as hatching, a bar for the moon and each planet and comet,
- * ticks for the passes and events the outlook picked, and a bracket over the
- * trip out.
+ * ticks for the passes and events the outlook picked, the go-out one named
+ * so, and the trip out shaded on the sky where it is wide enough to see.
  *
  * A bar is solid where its body is up in a clear sky and dotted where the
  * forecast puts more cloud than [tolerance] over it, so night vision's one red
@@ -101,12 +102,13 @@ fun NightStripView(timeline: Timeline, tolerance: Int, palette: Palette, modifie
 
     val chart = timeline.chart
     val bodies = chart?.bodies.orEmpty().filter { !window.zoomed || isUpIn(it, chart!!, inWindow) }
-    val ticks = remember(timeline) { NightStrips.ticks(timeline) }.filter { it.atMillis in inWindow }
+    val ticks = remember(timeline) { NightStrips.withGoOut(NightStrips.ticks(timeline), timeline.trip) }
+        .filter { it.atMillis in inWindow }
     val trip = timeline.trip.filter { it in inWindow }
     val anyHidden = chart != null && bodies.any { body -> segments(body, chart, inWindow).any { NightStrips.hidden(timeline.cloud, it.mid, tolerance) } }
 
     val height = HOURS_BAND + SKY_BAND + BAND_GAP + CLOUD_BAND + BAND_GAP + BODY_ROW * bodies.size +
-        (if (ticks.isNotEmpty()) TICK_BAND else 0.dp) + (if (trip.isNotEmpty()) BRACKET_BAND else 0.dp)
+        (if (ticks.isNotEmpty()) TICK_BAND else 0.dp)
     val small = MaterialTheme.typography.labelSmall
     val label = MaterialTheme.typography.labelMedium
 
@@ -187,7 +189,6 @@ private fun DrawScope.drawStrip(
     val cloudBottom = cloudTop + CLOUD_BAND.toPx()
     val bodiesTop = cloudBottom + BAND_GAP.toPx()
     val ticksTop = bodiesTop + BODY_ROW.toPx() * scene.bodies.size
-    val bracketTop = ticksTop + if (scene.ticks.isNotEmpty()) TICK_BAND.toPx() else 0f
 
     // Hours along the top: every third, or every one when only three are shown.
     for (tick in NightStrips.hourTicks(window.fromMillis, window.untilMillis, scene.zone)) {
@@ -267,44 +268,36 @@ private fun DrawScope.drawStrip(
         }
     }
 
+    // The trip out, shaded on the sky under the ticks - only where it spans
+    // enough of the strip to read as a span; shorter, the go-out tick says it.
+    if (scene.trip.isNotEmpty()) {
+        val from = x(scene.trip.min())
+        val until = x(scene.trip.max())
+        if (until - from >= NightStrips.GO_BAND_MIN_DP.dp.toPx()) {
+            drawRect(palette.accent.copy(alpha = GO_BAND_ALPHA), Offset(from, skyTop), Size(until - from, skyBottom - skyTop))
+        }
+    }
+
     // Ticks for the picked passes and events, through the sky; dashed for the line under the headline.
     val dashed = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))
-    var labelsUntil = Float.NEGATIVE_INFINITY
-    for (tick in scene.ticks) {
+    val pad = 3.dp.toPx()
+    val texts = scene.ticks.map { tick ->
+        val style = small.copy(color = palette.accent, fontWeight = if (tick.tag == PickTag.Go) FontWeight.Bold else null)
+        measurer.measure(tick.label, style)
+    }
+    // The go-out label is placed before the rest, so it is never the one crowded out.
+    val placed = NightStrips.placeLabels(
+        scene.ticks.mapIndexed { i, tick -> LabelSpan(x(tick.atMillis), texts[i].size.width.toFloat(), tick.tag == PickTag.Go) },
+        stripWidth = width,
+        pad = pad,
+    )
+    scene.ticks.forEachIndexed { i, tick ->
         val tx = x(tick.atMillis)
         drawLine(
             palette.accent, Offset(tx, skyTop - 3.dp.toPx()), Offset(tx, skyBottom + 3.dp.toPx()), 2.dp.toPx(),
             pathEffect = if (tick.tag == PickTag.Also) dashed else null,
         )
-        val style = small.copy(color = palette.accent, fontWeight = if (tick.tag == PickTag.Go) FontWeight.Bold else null)
-        val text = measurer.measure(tick.label, style)
-        val pad = 3.dp.toPx()
-        val right = tx + pad
-        val left = tx - pad - text.size.width
-        val lx = when {
-            right >= labelsUntil && right + text.size.width <= width -> right
-            left >= labelsUntil && left >= 0f -> left
-            else -> null
-        }
-        if (lx != null) {
-            drawText(text, topLeft = Offset(lx, ticksTop + 2.dp.toPx()))
-            labelsUntil = lx + text.size.width + pad
-        }
-    }
-
-    // The trip out, bracketed, with "go out" beside it: a trip is often too short to centre a word under.
-    if (scene.trip.isNotEmpty()) {
-        val from = x(scene.trip.min())
-        val until = maxOf(x(scene.trip.max()), from + MIN_BRACKET.toPx())
-        val y = bracketTop + 4.dp.toPx()
-        val drop = 8.dp.toPx()
-        val stroke = 2.dp.toPx()
-        drawLine(palette.accent, Offset(from, y), Offset(until, y), stroke, StrokeCap.Round)
-        drawLine(palette.accent, Offset(from, y), Offset(from, y + drop), stroke, StrokeCap.Round)
-        drawLine(palette.accent, Offset(until, y), Offset(until, y + drop), stroke, StrokeCap.Round)
-        val text = measurer.measure("go out", small.copy(color = palette.accent, fontWeight = FontWeight.Bold))
-        val gx = if (until + 6.dp.toPx() + text.size.width <= width) until + 6.dp.toPx() else from - 6.dp.toPx() - text.size.width
-        drawText(text, topLeft = Offset(gx.coerceAtLeast(0f), y))
+        placed[i]?.let { lx -> drawText(texts[i], topLeft = Offset(lx, ticksTop + 2.dp.toPx())) }
     }
 
     // Now: the past dimmed, and a line through everything.
