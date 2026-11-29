@@ -13,11 +13,11 @@ import sh.arek.gloaming.astronomy.PlanetTonight
 import sh.arek.gloaming.astronomy.SkyBody
 import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
+import sh.arek.gloaming.data.FindAim
 import sh.arek.gloaming.domain.CompassAccuracy
-import sh.arek.gloaming.domain.CompassCheck
 import sh.arek.gloaming.domain.FindTarget
 import sh.arek.gloaming.domain.Guidance
-import sh.arek.gloaming.domain.Guide
+import sh.arek.gloaming.domain.LineUp
 import sh.arek.gloaming.domain.MoonTonight
 import sh.arek.gloaming.domain.TargetFix
 import sh.arek.gloaming.domain.TonightList
@@ -274,22 +274,57 @@ class FindWordsTest {
     }
 
     @Test
-    fun `refuses to line up on a moon too low`() {
+    fun `names why Line up refused`() {
+        assertEquals("The moon is too low to line up on.", lineUpWords(LineUp.MoonTooLow))
+        assertEquals("The moon is too high to line up on.", lineUpWords(LineUp.MoonTooHigh))
+        assertEquals("Point at the moon first.", lineUpWords(LineUp.NotOnMoon))
+        assertEquals("Waiting for the compass.", lineUpWords(LineUp.NoReading))
+    }
+
+    @Test
+    fun `says a compass too far out needs a figure of eight, not more pointing`() {
         assertEquals(
-            "The moon is too low to line up on.",
-            lineUpRefusal(AltAz(CompassCheck.MIN_MOON_ALTITUDE - 0.1, 120.0)),
+            "That would move the compass 88 degrees, more than a compass is usually out. " +
+                "Move the phone in a slow figure of eight, then line up again.",
+            lineUpWords(LineUp.TooFarOut(-87.6)),
         )
     }
 
     @Test
-    fun `refuses to line up on a moon too high`() {
-        assertEquals("The moon is too high to line up on.", lineUpRefusal(AltAz(Guide.ZENITH_DEGREES, 120.0)))
+    fun `says how far the compass was out when Line up corrected it`() {
+        assertEquals("Lined up. The compass was 90 degrees out.", lineUpWords(LineUp.Corrected(-89.0, -90.0)))
     }
 
     @Test
-    fun `otherwise asks to be pointed at the moon`() {
-        assertEquals("Point at the moon first.", lineUpRefusal(AltAz(CompassCheck.MIN_MOON_ALTITUDE, 120.0)))
-        assertEquals("Point at the moon first.", lineUpRefusal(AltAz(Guide.ZENITH_DEGREES - 0.1, 120.0)))
+    fun `notes what Line up decided for the journal`() {
+        assertEquals(
+            "line up corrected by -90° to -89° (accuracy Low, aim TopEdge)",
+            lineUpNote(LineUp.Corrected(-89.4, -90.2), CompassAccuracy.Low, FindAim.TopEdge),
+        )
+        assertEquals(
+            "line up refused: too far out, +88° (accuracy High, aim LookThrough)",
+            lineUpNote(LineUp.TooFarOut(87.6), CompassAccuracy.High, FindAim.LookThrough),
+        )
+        assertEquals(
+            "line up refused: no compass reading (accuracy unknown, aim TopEdge)",
+            lineUpNote(LineUp.NoReading, null, FindAim.TopEdge),
+        )
+        assertEquals(
+            "line up refused: tilt not on the moon (accuracy Medium, aim TopEdge)",
+            lineUpNote(LineUp.NotOnMoon, CompassAccuracy.Medium, FindAim.TopEdge),
+        )
+    }
+
+    @Test
+    fun `leaves the moon's height out of the journal`() {
+        // At a known instant it would say where the user stood.
+        assertNull(lineUpNote(LineUp.MoonTooLow, CompassAccuracy.High, FindAim.TopEdge))
+        assertNull(lineUpNote(LineUp.MoonTooHigh, CompassAccuracy.High, FindAim.TopEdge))
+    }
+
+    @Test
+    fun `never rounds a refused change down to the limit it broke`() {
+        assertTrue(lineUpWords(LineUp.TooFarOut(30.4)).startsWith("That would move the compass 31 degrees"))
     }
 
     @Test

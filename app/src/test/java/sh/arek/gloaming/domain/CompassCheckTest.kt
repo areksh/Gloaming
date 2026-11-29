@@ -23,7 +23,15 @@ class CompassCheckTest {
         pointing: AltAz = AltAz(30.0, 100.0),
         moon: AltAz = AltAz(30.0, 104.0),
         current: Double = 1.0,
-    ): Double? = CompassCheck.offsetFromMoon(pointing, moon, current)
+        accuracy: CompassAccuracy = CompassAccuracy.High,
+    ): Double? = (lineUp(pointing, moon, current, accuracy) as? LineUp.Corrected)?.offset
+
+    private fun lineUp(
+        pointing: AltAz? = AltAz(30.0, 100.0),
+        moon: AltAz = AltAz(30.0, 104.0),
+        current: Double = 1.0,
+        accuracy: CompassAccuracy? = CompassAccuracy.High,
+    ): LineUp = CompassCheck.lineUp(pointing, moon, current, accuracy)
 
     @Test
     fun `maps the platform's sensor statuses`() {
@@ -122,5 +130,77 @@ class CompassCheckTest {
     @Test
     fun `normalises the new total into minus 180 to 180`() {
         assertEquals(-175.0, offset(moon = AltAz(30.0, 110.0), current = 175.0)!!, 1e-9)
+    }
+
+    @Test
+    fun `says how far the correction moved the compass`() {
+        assertEquals(LineUp.Corrected(offset = 5.0, change = 4.0), lineUp())
+    }
+
+    @Test
+    fun `names why it refused`() {
+        assertEquals(LineUp.MoonTooLow, lineUp(moon = AltAz(4.0, 104.0)))
+        assertEquals(LineUp.MoonTooHigh, lineUp(moon = AltAz(86.0, 104.0)))
+        assertEquals(LineUp.NotOnMoon, lineUp(pointing = AltAz(20.0, 100.0)))
+        assertEquals(LineUp.NoReading, lineUp(pointing = null))
+    }
+
+    @Test
+    fun `refuses a large correction to a compass the platform calls sound, saying how large`() {
+        assertEquals(LineUp.TooFarOut(-90.0), lineUp(pointing = AltAz(30.0, 100.0), moon = AltAz(30.0, 10.0)))
+        assertEquals(
+            LineUp.TooFarOut(-90.0),
+            lineUp(pointing = AltAz(30.0, 100.0), moon = AltAz(30.0, 10.0), accuracy = CompassAccuracy.Medium),
+        )
+    }
+
+    @Test
+    fun `corrects an unsure compass however far it is out`() {
+        // A compass the platform will not vouch for can be a quarter turn out;
+        // refusing that left only creeping up on it thirty degrees at a time.
+        for (accuracy in listOf(CompassAccuracy.Unreliable, CompassAccuracy.Low)) {
+            assertEquals(
+                LineUp.Corrected(offset = -89.0, change = -90.0),
+                lineUp(pointing = AltAz(30.0, 100.0), moon = AltAz(30.0, 10.0), accuracy = accuracy),
+            )
+            assertEquals(
+                LineUp.Corrected(offset = 171.0, change = 170.0),
+                lineUp(pointing = AltAz(30.0, 100.0), moon = AltAz(30.0, 270.0), accuracy = accuracy),
+            )
+        }
+    }
+
+    @Test
+    fun `still refuses an unsure compass when the phone is not on the moon`() {
+        assertEquals(
+            LineUp.NotOnMoon,
+            lineUp(pointing = AltAz(10.0, 100.0), moon = AltAz(30.0, 10.0), accuracy = CompassAccuracy.Unreliable),
+        )
+    }
+
+    @Test
+    fun `undoes a large correction once the compass is sound again`() {
+        // Stored at -89 while the compass was unsure; recalibrated, it now
+        // reads true, so lining up asks for +89 back to none.
+        assertEquals(
+            LineUp.Corrected(offset = 0.0, change = 89.0),
+            lineUp(pointing = AltAz(30.0, 15.0), moon = AltAz(30.0, 104.0), current = -89.0),
+        )
+    }
+
+    @Test
+    fun `refuses a large change that leaves a sound compass further out`() {
+        assertEquals(
+            LineUp.TooFarOut(40.0),
+            lineUp(pointing = AltAz(30.0, 64.0), moon = AltAz(30.0, 104.0), current = 20.0),
+        )
+    }
+
+    @Test
+    fun `holds a compass of unknown accuracy to the cap`() {
+        assertEquals(
+            LineUp.TooFarOut(-90.0),
+            lineUp(pointing = AltAz(30.0, 100.0), moon = AltAz(30.0, 10.0), accuracy = null),
+        )
     }
 }

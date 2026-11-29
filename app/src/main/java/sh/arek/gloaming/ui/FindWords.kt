@@ -1,18 +1,19 @@
 package sh.arek.gloaming.ui
 
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import sh.arek.gloaming.astronomy.AltAz
 import sh.arek.gloaming.astronomy.Compass
 import sh.arek.gloaming.astronomy.EventKind
 import sh.arek.gloaming.astronomy.SkyEvent
+import sh.arek.gloaming.data.FindAim
 import sh.arek.gloaming.domain.CompassAccuracy
-import sh.arek.gloaming.domain.CompassCheck
 import sh.arek.gloaming.domain.FindTarget
 import sh.arek.gloaming.domain.FindTargets
 import sh.arek.gloaming.domain.Guidance
-import sh.arek.gloaming.domain.Guide
 import sh.arek.gloaming.domain.GuideWords
+import sh.arek.gloaming.domain.LineUp
 import sh.arek.gloaming.domain.TargetFix
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.SatellitesDocument
@@ -121,17 +122,53 @@ fun accuracyLine(accuracy: CompassAccuracy): String = when (accuracy) {
 }
 
 /**
- * Why Line up did nothing, for a [CompassCheck.offsetFromMoon] that refused.
+ * What Line up says it did: how far out the compass was, or why it did nothing.
  *
- * The moon's own height decides two of the causes, and those are worth naming
- * because no amount of pointing will fix them. Anything else - a tilt that
- * does not match the moon's, or a correction too large to be the compass's -
- * means the phone was not on the moon.
+ * The moon's own height decides two of the refusals, and those are worth
+ * naming because no amount of pointing will fix them. A tilt that does not
+ * match the moon's means the phone was not on it. A correction too large for
+ * a compass the phone calls sound is the one refusal that is not the user's
+ * aim, so it says what to do instead of asking them to point again: they may
+ * already be on the moon.
  */
-fun lineUpRefusal(moon: AltAz): String = when {
-    moon.altitude < CompassCheck.MIN_MOON_ALTITUDE -> "The moon is too low to line up on."
-    moon.altitude >= Guide.ZENITH_DEGREES -> "The moon is too high to line up on."
-    else -> "Point at the moon first."
+fun lineUpWords(outcome: LineUp): String = when (outcome) {
+    is LineUp.Corrected -> lineUpResult(outcome.change)
+    LineUp.MoonTooLow -> "The moon is too low to line up on."
+    LineUp.MoonTooHigh -> "The moon is too high to line up on."
+    LineUp.NoReading -> "Waiting for the compass."
+    LineUp.NotOnMoon -> "Point at the moon first."
+    is LineUp.TooFarOut ->
+        "That would move the compass ${ceil(abs(outcome.change)).toInt()} degrees, more than a compass " +
+            "is usually out. Move the phone in a slow figure of eight, then line up again."
+}
+
+/**
+ * The journal's line for one tap of Line up.
+ *
+ * Only what the check decided: the outcome, the change and the correction it
+ * left, the compass accuracy and how Find is aimed. Never where the moon was
+ * or where the phone pointed - the moon's height and bearing at a known
+ * instant fix where the user stood, and the journal must not (see Notes).
+ * For the same reason a refusal for the moon's height is not noted at all
+ * (null): "too low" at a known instant puts the moon within five degrees of
+ * the horizon, and the next line that is not brackets when it crossed. What
+ * is left says only that the moon was between those heights, which it is
+ * over much of the night side of the Earth.
+ */
+fun lineUpNote(outcome: LineUp, accuracy: CompassAccuracy?, aim: FindAim): String? {
+    val what = when (outcome) {
+        is LineUp.Corrected -> "corrected by ${signedDegrees(outcome.change)} to ${signedDegrees(outcome.offset)}"
+        LineUp.MoonTooLow, LineUp.MoonTooHigh -> return null
+        LineUp.NoReading -> "refused: no compass reading"
+        LineUp.NotOnMoon -> "refused: tilt not on the moon"
+        is LineUp.TooFarOut -> "refused: too far out, ${signedDegrees(outcome.change)}"
+    }
+    return "line up $what (accuracy ${accuracy ?: "unknown"}, aim $aim)"
+}
+
+private fun signedDegrees(degrees: Double): String {
+    val whole = degrees.roundToInt()
+    return if (whole > 0) "+$whole°" else "$whole°"
 }
 
 /** What Line up did, given the change it made to the correction, in degrees. */

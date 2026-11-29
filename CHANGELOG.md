@@ -25,6 +25,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Line up corrects a compass that is a long way out.** A compass the phone
+  calls unreliable or low can be a quarter turn out, and Line up refused
+  anything over 30 degrees with "Point at the moon first." even when the phone
+  was on the moon, so the only way through was to creep up on it. It now
+  corrects such a compass however far; a compass the phone vouches for is still
+  held to 30 degrees, and when that refuses it says to move the phone in a
+  figure of eight instead, unless the change would undo an earlier correction.
+  Each Line up is written to the log, without where the moon or the phone
+  pointed.
+
 - **Gloaming works on Android 12 and older.** On anything before Android 13
   the app could not check the signature on the list of addresses it fetches
   from, so it had no aurora, satellite or comet data, sent no alerts, and said

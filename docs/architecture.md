@@ -653,7 +653,7 @@ is a file replacement.
   stays level with the real one,
   heard by TalkBack as the instruction and where; the instruction line is a
   polite live region. The words are pure functions in `FindWords.kt`
-  (`whereLine`, `findInstruction`, `chipLabel`, `lineUpRefusal`, and
+  (`whereLine`, `findInstruction`, `chipLabel`, `lineUpWords`, and
   `findTarget`, which maps a timeline row to what Find can point at), so they
   are tested on the JVM. Readings come through `data.CompassSource`
   (`CompassSensor.kt`): `AndroidCompassSource` registers the rotation vector for
@@ -673,8 +673,16 @@ is a file replacement.
   found when Find is left. `CompassCheck.shouldOffer` opens `CompassSheet` on a
   low or unreliable reading at most once a week, stamping `compassOfferedAt`;
   the sheet shows the accuracy live, Done stamps `compassCheckedAt`, and Line
-  up, offered while the moon is up, stores `CompassCheck.offsetFromMoon` or says
-  why it refused. Find it on a row's sheet switches to Find aimed at that row;
+  up, offered while the moon is up, stores the offset `CompassCheck.lineUp`
+  corrects to or says why it refused. It caps one correction at
+  `MAX_OFFSET_DEGREES` only while the platform calls the compass medium or
+  high, and even then lets through a change that brings the total back within
+  it, which undoes a large correction made while unsure; an unreliable or low
+  compass can be a quarter turn out and is corrected however far. Each tap
+  writes one journal line (`lineUpNote`, tag `CompassCheck`) with the outcome,
+  the change and the accuracy - never the moon's or the phone's direction, and
+  no line for a moon too low or too high, since at a known time either would
+  narrow where the user stood. Find it on a row's sheet switches to Find aimed at that row;
   `GloamingNav` holds the target as its encoded string. Find it on a
   notification (`notify/FindIt.kt`) sends the same string as an extra to
   `MainActivity`, which is `singleTop` so a second tap while the app is open

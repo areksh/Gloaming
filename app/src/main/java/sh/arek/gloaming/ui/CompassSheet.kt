@@ -27,12 +27,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +42,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import sh.arek.gloaming.Notes
 import sh.arek.gloaming.astronomy.SkyBody
 import sh.arek.gloaming.astronomy.SkyPositions
 import sh.arek.gloaming.data.CompassReading
@@ -47,6 +52,7 @@ import sh.arek.gloaming.data.FindAim
 import sh.arek.gloaming.data.magneticDeclination
 import sh.arek.gloaming.domain.CompassAccuracy
 import sh.arek.gloaming.domain.CompassCheck
+import sh.arek.gloaming.domain.LineUp
 import sh.arek.gloaming.domain.Pointing
 import sh.arek.gloaming.ui.theme.LocalPalette
 
@@ -65,6 +71,9 @@ const val COMPASS_DONE_TAG = "compass-done"
 /** The accuracy bar, heard as one sentence. */
 const val COMPASS_ACCURACY_TAG = "compass-accuracy"
 
+/** The journal tag for what Line up did. */
+private const val LINE_UP_LOG_TAG = "CompassCheck"
+
 /**
  * Checking the compass: the figure of eight, the accuracy live as it moves,
  * then a fine-tune on the moon where it is up.
@@ -75,7 +84,7 @@ const val COMPASS_ACCURACY_TAG = "compass-accuracy"
  *
  * The moon is the one target whose true bearing the app knows and the user
  * can point at without doubt, so Line up turns the gap between the two into a
- * standing correction ([CompassCheck.offsetFromMoon]). It is offered only
+ * standing correction ([CompassCheck.lineUp]). It is offered only
  * while the moon is up.
  *
  * @param reading the compass as it reads now, from the screen that opened this.
@@ -153,7 +162,7 @@ fun CompassSheet(
  * The fine-tune on the moon, or a word on when it can be done.
  *
  * Its result stays on the sheet: a refusal says why in words that point at
- * the cause ([lineUpRefusal]), and a correction says how far out the compass
+ * the cause ([lineUpWords]), and a correction says how far out the compass
  * was.
  */
 @Composable
@@ -171,6 +180,8 @@ private fun LineUp(reading: CompassReading?, state: MainUiState, actions: UiActi
         null
     }
     var result by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Text("Then fine-tune on the moon", style = MaterialTheme.typography.titleSmall)
     // Lined up the same way Find is aimed, so the correction is for the hold
@@ -196,12 +207,13 @@ private fun LineUp(reading: CompassReading?, state: MainUiState, actions: UiActi
         onClick = {
             val current = state.settings.compassOffsetDegrees
             val pointing = reading?.let { Pointing.direction(it.rotation, aim, declination, current) }
-            val next = pointing?.let { CompassCheck.offsetFromMoon(it, moon, current) }
-            result = if (next == null) {
-                lineUpRefusal(moon)
-            } else {
-                actions.onCompassOffsetChange(next)
-                lineUpResult(next - current)
+            val outcome = CompassCheck.lineUp(pointing, moon, current, reading?.accuracy)
+            if (outcome is LineUp.Corrected) actions.onCompassOffsetChange(outcome.offset)
+            result = lineUpWords(outcome)
+            // So a report of a compass that would not line up can be read from
+            // the log; the journal is a file, so off the main thread.
+            lineUpNote(outcome, reading?.accuracy, aim)?.let { note ->
+                scope.launch(Dispatchers.IO) { Notes.i(context, LINE_UP_LOG_TAG, note) }
             }
         },
         modifier = Modifier.testTag(LINE_UP_TAG),
