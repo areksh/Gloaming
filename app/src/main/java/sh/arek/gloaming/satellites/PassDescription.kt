@@ -173,6 +173,14 @@ data class PassDescription(
         const val CLOSE_KM: Double = 700.0
 
         /**
+         * Whether [pass] is graded [Prominence.Striking] or [Prominence.Good]
+         * for someone already in the dark: the same call the planner makes, so
+         * Sky and the notifications never disagree about which passes are good.
+         */
+        fun isGood(pass: SatellitePass): Boolean =
+            of(pass, observerIsDark = true).prominence.let { it == Prominence.Striking || it == Prominence.Good }
+
+        /**
          * @param observerIsDark whether the sun is far enough below the horizon
          *   where the observer stands, from
          *   [sh.arek.gloaming.astronomy.Twilight]. Passed in rather than

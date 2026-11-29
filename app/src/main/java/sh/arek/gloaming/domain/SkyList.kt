@@ -5,6 +5,7 @@ import sh.arek.gloaming.astronomy.ConstellationTonight
 import sh.arek.gloaming.astronomy.PlanetTonight
 import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.satellites.PassChannel
+import sh.arek.gloaming.satellites.PassDescription
 import sh.arek.gloaming.satellites.SatellitePass
 
 /**
@@ -23,8 +24,15 @@ import sh.arek.gloaming.satellites.SatellitePass
  * @property alwaysUp the patterns that never set from here, by name: the same
  *   every night, so the order of the night says nothing about them.
  * @property events tonight's events, comets and noctilucent prompt, by time.
- * @property filteredOut there are passes tonight, and the chosen channels hide
- *   every one - a different thing to say from a night with none.
+ * @property filteredOut there are passes tonight, and the chosen channels (and
+ *   "good passes only", when it is on) hide every one - a different thing to
+ *   say from a night with none.
+ * @property goodAhead the next [SHORT_PASSES] passes still to come or under
+ *   way that are good, by rise, for Sky's short view. It ignores the chosen
+ *   channels and "good passes only": the short view shows no chips, so it
+ *   never hides anything without showing why.
+ * @property passCount every pass tonight, the ones already set included,
+ *   before any filter: the total the all-passes page starts from.
  */
 data class SkyList(
     val earlierPasses: List<SatellitePass>,
@@ -34,15 +42,27 @@ data class SkyList(
     val alwaysUp: List<ConstellationTonight>,
     val events: List<SkyEvent>,
     val filteredOut: Boolean,
+    val goodAhead: List<SatellitePass>,
+    val passCount: Int,
 ) {
     companion object {
+        /** How many passes Sky's short view shows at most. */
+        const val SHORT_PASSES = 5
+
+        /**
+         * @param goodOnly keep only passes [PassDescription.isGood] grades
+         *   good, in the fold and the hours alike.
+         */
         fun of(
             list: TonightList,
             nowMillis: Long,
             channels: Set<PassChannel>,
+            goodOnly: Boolean = false,
             zone: TimeZone = TimeZone.getDefault(),
         ): SkyList {
-            val shown = list.passes.filter { it.channel in channels }.sortedBy { it.risesAt }
+            val shown = list.passes
+                .filter { it.channel in channels && (!goodOnly || PassDescription.isGood(it)) }
+                .sortedBy { it.risesAt }
             val (gone, ahead) = shown.partition { it.setsAt <= nowMillis }
             // Under the hour each is highest in, since that is the time its
             // row says; by rise, one rising at 18:58 would read "19:03" under
@@ -65,6 +85,11 @@ data class SkyList(
                 alwaysUp = patterns.filter { it.isCircumpolar }.sortedBy { it.constellation.name },
                 events = (list.events + list.comets + listOfNotNull(list.noctilucent)).sortedBy { it.at },
                 filteredOut = shown.isEmpty() && list.passes.isNotEmpty(),
+                goodAhead = list.passes
+                    .filter { it.setsAt > nowMillis && PassDescription.isGood(it) }
+                    .sortedBy { it.risesAt }
+                    .take(SHORT_PASSES),
+                passCount = list.passes.size,
             )
         }
     }

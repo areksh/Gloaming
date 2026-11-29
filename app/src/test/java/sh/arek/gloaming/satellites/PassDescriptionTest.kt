@@ -2,6 +2,7 @@ package sh.arek.gloaming.satellites
 
 import sh.arek.gloaming.astronomy.Compass
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -260,4 +261,12 @@ class PassDescriptionTest {
             }
         }
     }
+
+    /** "Good" for Sky's short view is the grade the planner uses, not a test of its own. */
+    @Test
+    fun `a high sunlit pass is good`() = assertTrue(PassDescription.isGood(pass(peakElevation = 40.0, sunlitAtPeak = true)))
+
+    @Test
+    fun `a pass in shadow throughout is not good`() =
+        assertFalse(PassDescription.isGood(pass(sunlitAtPeak = false, entersShadowAt = null, leavesShadowAt = null)))
 }
