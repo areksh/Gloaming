@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import sh.arek.gloaming.domain.FindTarget
 import sh.arek.gloaming.domain.Outlook
 import sh.arek.gloaming.ui.theme.LocalPalette
@@ -246,11 +245,9 @@ private fun OutlookLines(state: MainUiState, timeline: Timeline?, onFindIt: ((Fi
     val nextClear = (report?.outlook as? Outlook.Overcast)
         ?.takeIf { state.settings.hasLocation }
         ?.let { OutlookWords.nextClear(it, state.nowMillis) }
-    val headlineStyle = MaterialTheme.typography.headlineMedium.copy(
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        fontWeight = FontWeight.Medium,
-    )
+    // A step down from the largest size, so the strip starts higher on the
+    // first screen; the scale's own size and line height, the weight lighter.
+    val headlineStyle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium)
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -290,7 +287,7 @@ private fun OutlookLines(state: MainUiState, timeline: Timeline?, onFindIt: ((Fi
             follow?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = palette.muted)
             }
-            countdown?.let { CountdownChip(it) }
+            countdown?.let { Countdown(it) }
             nextClear?.let { NextClearCard(it) }
         }
         // Under the answer even once what is next leads: a strong reading is
@@ -390,19 +387,20 @@ fun AuroraFootnote(state: MainUiState) {
     }
 }
 
-/** How long until the trip out, as a filled pill: weight and fill, not colour alone. */
+/**
+ * How long until the trip out, as bold accent text: weight, not colour alone,
+ * marks it out. Deliberately not a filled pill, so it is not shaped like the
+ * Watch tonight button and nobody tries to press it.
+ */
 @Composable
-private fun CountdownChip(text: String) {
+private fun Countdown(text: String) {
     val palette = LocalPalette.current
     Text(
         text,
         style = MaterialTheme.typography.labelLarge,
         fontWeight = FontWeight.Bold,
-        color = palette.onAccent,
-        modifier = Modifier
-            .background(palette.accent, RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .testTag(COUNTDOWN_TAG),
+        color = palette.accent,
+        modifier = Modifier.testTag(COUNTDOWN_TAG),
     )
 }
 
