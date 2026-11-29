@@ -144,15 +144,15 @@ class GloamingNavTest {
 
     private val shownAt = 1_800_000_000_000L
 
-    private fun passRising(at: Long) = SatellitePass(
-        28499, "ARIANE 5 R/B", PassChannel.Bright, at, 13.0, at + 360_000L, 75.0, 288.0,
+    private fun passRising(at: Long, catalogue: Int = 28499, name: String = "ARIANE 5 R/B") = SatellitePass(
+        catalogue, name, PassChannel.Bright, at, 13.0, at + 360_000L, 75.0, 288.0,
         at + 780_000L, 202.0, 697.0, true, null, null,
     )
 
-    private fun nightWith(pass: SatellitePass) = TonightList(
+    private fun nightWith(vararg passes: SatellitePass) = TonightList(
         darkFrom = shownAt - 3_600_000L,
         darkUntil = shownAt + 36_000_000L,
-        passes = listOf(pass),
+        passes = passes.toList(),
         bestPasses = emptyList(),
         events = emptyList(),
         comets = emptyList(),
@@ -201,9 +201,48 @@ class GloamingNavTest {
         show(tonight = nightWith(gone))
 
         compose.onNodeWithTag(Section.Sky.tag).performClick()
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).performClick()
 
         compose.onNodeWithTag(SKY_EARLIER_TAG).assertIsDisplayed()
         compose.onAllNodesWithTag(skyRowTag(RowSubject.Pass(gone))).assertCountEquals(0)
+    }
+
+    /** Choosing Sky on the bar leaves the all-passes page, as Settings leaves a page. */
+    @Test
+    fun skyBarReturnsFromThePage() {
+        show(tonight = nightWith(passRising(shownAt + 600_000L)))
+
+        compose.onNodeWithTag(Section.Sky.tag).performClick()
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).performClick()
+        compose.onNodeWithTag(SKY_PASSES_PAGE_TAG).assertIsDisplayed()
+        compose.onNodeWithTag(Section.Sky.tag).performClick()
+
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun backLeavesThePage() {
+        show(tonight = nightWith(passRising(shownAt + 600_000L)))
+
+        compose.onNodeWithTag(Section.Sky.tag).performClick()
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).performClick()
+        compose.onNodeWithTag(SKY_PASSES_PAGE_TAG).assertIsDisplayed()
+        Espresso.pressBack()
+
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).assertIsDisplayed()
+    }
+
+    /** The short view holds five passes; a notification's may be any of the night's. */
+    @Test
+    fun aNotificationForAPassOutsideTheFiveOpensItsSheet() {
+        val passes = (1..8).map { passRising(shownAt + it * 1_200_000L, catalogue = 40000 + it, name = "OBJECT $it") }
+        val eighth = passes.last()
+        initialShow = SubjectRef.Pass(eighth.catalogue, eighth.risesAt).encode()
+        show(tonight = nightWith(*passes.toTypedArray()))
+
+        compose.onNodeWithTag(Section.Sky.tag).assertIsSelected()
+        compose.onNode(hasText("OBJECT 8", substring = true) and hasAnyAncestor(hasTestTag(ROW_SHEET_TAG)))
+            .assertIsDisplayed()
     }
 
     @Test

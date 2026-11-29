@@ -131,6 +131,11 @@ fun GloamingNav(
     val settingsScroll = rememberScrollState()
     val aheadScroll = rememberLazyListState()
     val skyScroll = rememberLazyListState()
+    // Sky's all-passes page, open or not, and its own scroll so the short
+    // view keeps its place underneath. Held here, as Settings' page is, so the
+    // bar and a notification's tap can close it.
+    var skyPasses by rememberSaveable { mutableStateOf(false) }
+    val skyPassesScroll = rememberLazyListState()
     var starredOnly by rememberSaveable { mutableStateOf(false) }
     // What Find is aimed at, encoded, so Find it on a row can open it on that
     // row and a target picked on Find is still chosen after a visit elsewhere;
@@ -163,11 +168,13 @@ fun GloamingNav(
             val settings = state.settings
             when (val shown = resolve(ref, state.tonight, state.elements, settings.latitude, settings.longitude, state.nowMillis)) {
                 is Shown.Sheet -> {
+                    skyPasses = false
                     skyNote = null
                     skyOpen = shown.subject
                     selected = Section.Sky.ordinal
                 }
                 is Shown.Finished -> {
+                    skyPasses = false
                     skyNote = shown.note
                     selected = Section.Sky.ordinal
                 }
@@ -182,6 +189,8 @@ fun GloamingNav(
 
     // System Back leaves a page for the index rather than the app.
     BackHandler(enabled = page != null) { openPage = null }
+    // And leaves Sky's all-passes page for the short view.
+    BackHandler(enabled = sections[selected] == Section.Sky && skyPasses) { skyPasses = false }
 
     // Night vision when finding covers the whole screen while Find is shown,
     // the bar and the strip behind the status bar included, not only Find's
@@ -205,6 +214,7 @@ fun GloamingNav(
                             onClick = {
                                 selected = index
                                 openPage = null
+                                skyPasses = false
                             },
                             icon = { SectionIcon(section) },
                             label = { Text(section.label) },
@@ -256,6 +266,9 @@ fun GloamingNav(
                     state = state,
                     actions = actions,
                     listState = skyScroll,
+                    allPasses = skyPasses,
+                    onAllPassesChange = { skyPasses = it },
+                    passesListState = skyPassesScroll,
                     modifier = content.fillMaxSize(),
                     openSubject = skyOpen,
                     onSubjectShown = { skyOpen = null },

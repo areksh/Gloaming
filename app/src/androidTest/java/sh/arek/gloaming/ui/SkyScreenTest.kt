@@ -1,9 +1,15 @@
 package sh.arek.gloaming.ui
 
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -23,7 +29,8 @@ import sh.arek.gloaming.satellites.PassChannel
 import sh.arek.gloaming.satellites.SatellitePass
 
 /**
- * The Sky tab: every pass of the night, every pattern, each with a sheet.
+ * The Sky tab: the next five good passes, every pattern, each with a sheet,
+ * and every pass of the night on a page of its own.
  *
  * **These need the device unlocked**, for the reason recorded in [ScreensTest].
  */
@@ -35,14 +42,19 @@ class SkyScreenTest {
     private val minute = 60_000L
     private val now = 1_793_642_400_000L // 2026-11-02 18:00 UTC
 
-    private fun pass(catalogue: Int, risesIn: Long, channel: PassChannel = PassChannel.Bright) = SatellitePass(
+    private fun pass(
+        catalogue: Int,
+        risesIn: Long,
+        channel: PassChannel = PassChannel.Bright,
+        elevation: Double = 40.0,
+    ) = SatellitePass(
         catalogue = catalogue,
         name = "OBJECT $catalogue",
         channel = channel,
         risesAt = now + risesIn,
         riseAzimuth = 10.0,
         peaksAt = now + risesIn + 5 * minute,
-        peakElevation = 40.0,
+        peakElevation = elevation,
         peakAzimuth = 280.0,
         setsAt = now + risesIn + 10 * minute,
         setAzimuth = 200.0,
@@ -52,11 +64,12 @@ class SkyScreenTest {
         leavesShadowAt = null,
     )
 
-    /** Twenty passes across three hours, two of them already gone, and two of them the station. */
+    /** Twenty passes across three hours, three of them already gone, and three of them the station. */
     private val passes = (0 until 20).map { i ->
         pass(30000 + i, risesIn = (i - 2) * 9 * minute - 15 * minute, channel = if (i % 7 == 3) PassChannel.Iss else PassChannel.Bright)
     }
     private val gone = passes.filter { it.setsAt <= now }
+    private val ahead = passes.filter { it.setsAt > now }.sortedBy { it.risesAt }
 
     private fun pattern(name: String, circumpolar: Boolean) = ConstellationTonight(
         Constellations.WATCHED.first { it.name == name }, 50.0, now + 4 * 60 * minute, 180.0, circumpolar, false,
@@ -64,7 +77,7 @@ class SkyScreenTest {
     private val orion = pattern("Orion", circumpolar = false)
     private val ursaMajor = pattern("Ursa Major", circumpolar = true)
 
-    private val night = TonightList(
+    private fun nightOf(passes: List<SatellitePass>) = TonightList(
         darkFrom = now - 40 * minute,
         darkUntil = now + 12 * 60 * minute,
         passes = passes,
@@ -75,10 +88,14 @@ class SkyScreenTest {
         planets = listOf(PlanetTonight(SkyBody.Saturn, 39.0, now + 3 * 60 * minute, 180.0, 0.9, null, null)),
         everyConstellation = listOf(orion, ursaMajor),
     )
+    private val night = nightOf(passes)
 
     private val found = mutableListOf<FindTarget>()
 
-    private fun state(settings: UserSettings = UserSettings(latitude = 53.0, longitude = -3.0)) = MainUiState(
+    private fun state(
+        settings: UserSettings = UserSettings(latitude = 53.0, longitude = -3.0),
+        tonight: TonightList = night,
+    ) = MainUiState(
         settings = settings,
         alertState = AlertState(),
         latitudeInput = "53",
@@ -88,28 +105,115 @@ class SkyScreenTest {
         batteryExempt = true,
         notificationsAllowed = true,
         nowMillis = now,
-        tonight = night,
+        tonight = tonight,
     )
 
-    private fun show() {
+    private val pageChanges = mutableListOf<Boolean>()
+
+    /** The list being looked at: the short view's, or the all-passes page's. */
+    private var listTag = SKY_LIST_TAG
+
+    private fun show(tonight: TonightList = night, allPasses: Boolean = false) {
+        listTag = if (allPasses) SKY_PASSES_PAGE_TAG else SKY_LIST_TAG
         compose.setContent {
             SkyScreen(
-                state = state(),
+                state = state(tonight = tonight),
                 actions = UiActions(),
                 listState = rememberLazyListState(),
                 onFindIt = { found += it },
                 nowMillis = now,
+                allPasses = allPasses,
+                onAllPassesChange = { pageChanges += it },
             )
         }
     }
 
+    /** The all-passes page, open. */
+    private fun showPage(tonight: TonightList = night) = show(tonight, allPasses = true)
+
     private fun scrollTo(tag: String) {
-        compose.onNodeWithTag(SKY_LIST_TAG).performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag(listTag).performScrollToNode(hasTestTag(tag))
+    }
+
+    private fun absent(tag: String) {
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun theShortViewListsTheNextFiveGoodPasses() {
+        show()
+
+        for (pass in ahead.take(5)) {
+            val tag = skyRowTag(RowSubject.Pass(pass))
+            scrollTo(tag)
+            compose.onNodeWithTag(tag).assertIsDisplayed()
+        }
+        absent(skyRowTag(RowSubject.Pass(ahead[5])))
+    }
+
+    @Test
+    fun theLinkCountsEveryPassAndOpensThePage() {
+        show()
+
+        scrollTo(SKY_ALL_PASSES_LINK_TAG)
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).assertTextEquals("All passes tonight (20)")
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).performClick()
+
+        assertEquals(listOf(true), pageChanges)
+    }
+
+    @Test
+    fun noGoodPassesLeftSaysSoAndKeepsTheLink() {
+        show(tonight = nightOf(passes.map { it.copy(peakElevation = 10.0) }))
+
+        scrollTo(SKY_NO_GOOD_TAG)
+        compose.onNodeWithTag(SKY_NO_GOOD_TAG).assertIsDisplayed()
+        scrollTo(SKY_ALL_PASSES_LINK_TAG)
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun goodOnlyHidesAPoorPass() {
+        val poor = pass(39999, risesIn = 30 * minute, elevation = 10.0)
+        showPage(tonight = nightOf(passes + poor))
+        val tag = skyRowTag(RowSubject.Pass(poor))
+
+        scrollTo(tag)
+        compose.onNodeWithTag(tag).assertIsDisplayed()
+
+        scrollTo(SKY_GOOD_ONLY_TAG)
+        compose.onNodeWithTag(SKY_GOOD_ONLY_TAG).performClick()
+        absent(tag)
+    }
+
+    @Test
+    fun thePageSurvivesRotation() {
+        val restoration = StateRestorationTester(compose)
+        restoration.setContent {
+            var allPasses by rememberSaveable { mutableStateOf(false) }
+            SkyScreen(
+                state = state(),
+                actions = UiActions(),
+                listState = rememberLazyListState(),
+                onFindIt = {},
+                nowMillis = now,
+                allPasses = allPasses,
+                onAllPassesChange = { allPasses = it },
+            )
+        }
+        compose.onNodeWithTag(SKY_LIST_TAG).performScrollToNode(hasTestTag(SKY_ALL_PASSES_LINK_TAG))
+        compose.onNodeWithTag(SKY_ALL_PASSES_LINK_TAG).performClick()
+        compose.onNodeWithTag(SKY_PASSES_PAGE_TAG).assertIsDisplayed()
+
+        restoration.emulateSavedInstanceStateRestore()
+
+        compose.onNodeWithTag(SKY_PASSES_PAGE_TAG).assertIsDisplayed()
     }
 
     @Test
     fun listsEveryPassStillToCome() {
-        show()
+        showPage()
 
         for (pass in passes - gone.toSet()) {
             val tag = skyRowTag(RowSubject.Pass(pass))
@@ -120,7 +224,7 @@ class SkyScreenTest {
 
     @Test
     fun foldsThePassesAlreadySet() {
-        show()
+        showPage()
         val tag = skyRowTag(RowSubject.Pass(gone.first()))
 
         assertEquals(0, compose.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().size)
@@ -133,7 +237,7 @@ class SkyScreenTest {
 
     @Test
     fun channelChipsHideAndShow() {
-        show()
+        showPage()
         val bright = passes.first { it.channel == PassChannel.Bright && it.setsAt > now }
         val tag = skyRowTag(RowSubject.Pass(bright))
 
@@ -149,7 +253,7 @@ class SkyScreenTest {
     @Test
     fun tappingAPassOpensItsSheetWithFindIt() {
         show()
-        val pass = passes.last()
+        val pass = ahead.first()
         val tag = skyRowTag(RowSubject.Pass(pass))
 
         scrollTo(tag)
