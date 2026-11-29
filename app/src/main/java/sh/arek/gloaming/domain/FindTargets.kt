@@ -136,6 +136,14 @@ object FindTargets {
      * before tonight's list is worked out, and outside [MORE_PATTERNS].
      */
     private val SIGNPOSTS = listOf(PLOUGH, SOUTHERN_CROSS)
+
+    /**
+     * How many patterns beyond the [SIGNPOSTS] Find offers.
+     *
+     * Not applied when every pattern is asked for: then tonight's list holds
+     * every pattern up, the ones that never set among them, and somebody
+     * working through them all wants every one offered.
+     */
     private const val MORE_PATTERNS = 3
 
     /** What a pattern is called on Find: the signposts by the names people use. */
@@ -279,8 +287,8 @@ object FindTargets {
      * Not what is merely up: the moon whenever it is above the horizon, since
      * it is seen by day and is what the compass check aims at; a planet from
      * [Outlooks.PLANET_MIN_ALTITUDE] once the sun is below [PLANET_SUN_LIMIT];
-     * the [SIGNPOSTS] and up to three more patterns above the horizon once
-     * the sun is below [DARK_SUN_LIMIT]; a pass under way or rising within
+     * the [SIGNPOSTS] and up to three more patterns above the horizon (all of
+     * them when [everyPattern]) once the sun is below [DARK_SUN_LIMIT]; a pass under way or rising within
      * [PASS_LEAD_MILLIS], the soonest [MAX_PASSES] of Tonight's best; and
      * aurora when [Sky.auroraNow] and the sun is below [DARK_SUN_LIMIT].
      * Nothing is offered for rising later: [nextUp] says what that is.
@@ -299,6 +307,7 @@ object FindTargets {
         altitudeOf: (FindTarget) -> Double?,
         passFixOf: (FindTarget.Pass) -> TargetFix?,
         sky: Sky,
+        everyPattern: Boolean = false,
     ): List<FindTarget> {
         val targets = mutableListOf<FindTarget>()
         var morePatterns = MORE_PATTERNS
@@ -306,7 +315,11 @@ object FindTargets {
             if (!sunAllows(candidate, sky.sunAltitude)) continue
             val altitude = altitudeOf(candidate) ?: continue
             if (!highEnough(candidate, altitude)) continue
-            if (candidate is FindTarget.Pattern && candidate.name !in SIGNPOSTS && morePatterns-- <= 0) continue
+            if (candidate is FindTarget.Pattern && candidate.name !in SIGNPOSTS && !everyPattern &&
+                morePatterns-- <= 0
+            ) {
+                continue
+            }
             targets += candidate
         }
         // Anything else Find was handed - a pattern from Sky beyond the three
@@ -344,11 +357,13 @@ object FindTargets {
         nowMillis: Long,
         handedIn: FindTarget?,
         sky: Sky,
+        everyPattern: Boolean = false,
     ): List<FindTarget> = available(
         list, nowMillis, handedIn,
         altitudeOf = { altitudeAt(it, latitude, longitude, nowMillis) },
         passFixOf = { fix(it, list, elements, latitude, longitude, nowMillis) },
         sky = sky,
+        everyPattern = everyPattern,
     )
 
     /**

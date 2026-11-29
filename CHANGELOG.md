@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **"Every constellation" reaches Find.** With the switch on, Find offers
+  every pattern above the horizon, the ones that never set among them, rather
+  than the Plough or the Southern Cross and three more.
+
 - **`./go check` runs lint, and a call older Android lacks fails it.** The
   suite runs on a JVM and on one phone ten Android versions newer than the
   oldest supported, so two such calls passed everything and shipped: one left

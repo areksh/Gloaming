@@ -271,9 +271,11 @@ private fun FindContent(
         val available = remember(
             now / MINUTE_MILLIS, list, state.elements, latitude, longitude,
             state.settings.threshold, state.alertState.lastProbability, state.alertState.readingAt, handedIn,
+            state.settings.showEveryConstellation,
         ) {
             FindTargets.availableAt(
                 list, state.elements, latitude, longitude, now, handedIn, skyFor(state, latitude, longitude, now),
+                everyPattern = state.settings.showEveryConstellation,
             )
         }
         // The search a day ahead is for the empty state only, and runs off the

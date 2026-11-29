@@ -1054,12 +1054,13 @@ private fun ConstellationCard(state: MainUiState, onChange: (Boolean) -> Unit) {
             Text(
                 if (state.settings.showEveryConstellation) {
                     "Every pattern above the horizon tonight, highest first - about " +
-                        "fifteen of them on a clear winter night."
+                        "fifteen of them on a clear winter night - and every one offered on Find."
                 } else {
                     "The handful worth leading with, and the ones that never set named " +
                         "in a line at the end. Ranked by height alone the patterns that " +
                         "are up every night of the year fill the list, and what has " +
-                        "changed since last month never reaches it."
+                        "changed since last month never reaches it. Find offers the " +
+                        "Plough or the Southern Cross and three more."
                 },
                 style = MaterialTheme.typography.bodySmall,
             )

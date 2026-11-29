@@ -122,11 +122,13 @@ class FindTargetsTest {
         sky: Sky = dark,
         handedIn: FindTarget? = null,
         fixOf: (FindTarget) -> TargetFix? = everythingAt(30.0),
+        everyPattern: Boolean = false,
     ) = FindTargets.available(
         list, at, handedIn,
         altitudeOf = { fixOf(it)?.position?.altitude },
         passFixOf = { fixOf(it) },
         sky = sky,
+        everyPattern = everyPattern,
     )
 
     private fun offeredPasses(
@@ -170,6 +172,23 @@ class FindTargetsTest {
             patterns.map { it.name },
         )
         assertEquals("The Plough", fix(patterns.first())!!.label)
+    }
+
+    /**
+     * With "Every constellation" on, Tonight's list already holds every
+     * pattern up, the ones that never set among them; Find offers them all
+     * rather than three.
+     */
+    @Test
+    fun `offers every pattern on tonight's list when every constellation is asked for`() {
+        val list = tonight(constellations = listOf("Orion", "Ursa Major", "Cygnus", "Lyra", "Cassiopeia", "Ursa Minor"))
+
+        val patterns = offered(list, everyPattern = true).filterIsInstance<FindTarget.Pattern>()
+
+        assertEquals(
+            listOf("Ursa Major", "Crux", "Orion", "Cygnus", "Lyra", "Cassiopeia", "Ursa Minor"),
+            patterns.map { it.name },
+        )
     }
 
     @Test

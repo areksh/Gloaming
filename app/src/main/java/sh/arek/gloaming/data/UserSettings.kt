@@ -359,7 +359,8 @@ data class UserSettings(
 
     /**
      * Whether the constellations card lists every pattern up tonight, or the
-     * handful worth leading with.
+     * handful worth leading with; and with it, whether Find offers every one
+     * of them or the signposts and three more.
      *
      * Off by default, and the default is the interesting half. Ranked by
      * height alone the patterns that never set come first on every night of
