@@ -5,6 +5,7 @@ import sh.arek.gloaming.astronomy.SkyEvent
 import sh.arek.gloaming.astronomy.Visibility
 import sh.arek.gloaming.domain.Excluded
 import sh.arek.gloaming.domain.OutlookReport
+import sh.arek.gloaming.domain.Outlooks
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.displayName
 
@@ -117,7 +118,10 @@ object TonightLists {
 
         val entries = mutableListOf<ListEntry>()
         report?.let { held ->
-            held.excluded.forEach {
+            // The aurora is judged against a live reading that can change at any
+            // moment, so "skipped tonight" would be wrong; its reading is on the
+            // header and in the footnote instead.
+            held.excluded.filter { it.subject != Outlooks.AURORA_SUBJECT }.forEach {
                 entries += ListEntry(title(it), OutlookWords.excluded(it, held.threshold, nowMillis), happeningNow = underWay(it))
             }
         }

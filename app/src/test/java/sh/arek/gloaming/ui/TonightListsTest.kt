@@ -19,6 +19,7 @@ import sh.arek.gloaming.domain.Gate
 import sh.arek.gloaming.domain.MoonTonight
 import sh.arek.gloaming.domain.Outlook
 import sh.arek.gloaming.domain.OutlookReport
+import sh.arek.gloaming.domain.Outlooks
 import sh.arek.gloaming.domain.PickKind
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.PassChannel
@@ -230,9 +231,24 @@ class TonightListsTest {
 
         val entries = TonightLists.notWorth(list(passes = listOf(station)), report(cloudy, weak), true, null, now)
 
-        assertEquals(listOf("ISS (ZARYA) at 19:03", "Aurora"), entries.map { it.title })
+        assertEquals(listOf("ISS (ZARYA) at 19:03"), entries.map { it.title })
         assertEquals("Forecast 80% cloud when it crosses.", entries[0].detail)
-        assertEquals("12%, too weak to see from here.", entries[1].detail)
+    }
+
+    /**
+     * The aurora is judged against a live reading that can change at any
+     * moment, so "skipped tonight" at 14:00 would be a claim nobody can make.
+     * The reading itself stays on the header and in the footnote.
+     */
+    @Test
+    fun `leaves the aurora out of what was set aside`() {
+        val cloudy = Excluded(station.name, station.peaksAt, Gate.Cloud, note = "80")
+        val weak = Excluded(Outlooks.AURORA_SUBJECT, null, Gate.Aurora, note = "12")
+
+        val titles = TonightLists.notWorth(list(passes = listOf(station)), report(cloudy, weak), true, null, now).map { it.title }
+
+        assertFalse("Aurora" in titles)
+        assertTrue("ISS (ZARYA) at 19:03" in titles)
     }
 
     /**
