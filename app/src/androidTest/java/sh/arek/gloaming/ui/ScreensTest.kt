@@ -274,11 +274,12 @@ class ScreensTest {
     }
 
     /**
-     * How old the reading is, on the status line, and the aurora itself among
-     * what was left out - in the outlook's words, with the figure in them.
+     * How old the reading is, on the status line. The aurora is not among
+     * what was skipped: it is judged against a live reading that can change
+     * at any moment, so "skipped tonight" would be wrong.
      */
     @Test
-    fun showsTheAgeOfTheReadingAndListsTheAuroraLeftOut() {
+    fun showsTheAgeOfTheReadingAndLeavesTheAuroraOutOfWhatWasSkipped() {
         show(
             alertState = AlertState(lastProbability = 32, lastPollAt = now - 10 * 60_000L),
             tonight = quietNight(),
@@ -287,8 +288,9 @@ class ScreensTest {
 
         compose.onNodeWithTag(STATUS_LINE_TAG)
             .assertTextContains("Checked 10 minutes ago", substring = true)
-        inList(NOT_WORTH_TAG, "Aurora")
-        inList(NOT_WORTH_TAG, "32%, too weak to see from here.")
+        openList(NOT_WORTH_TAG)
+        compose.onNode(hasText("32%, too weak to see from here.") and hasAnyAncestor(hasTestTag(NOT_WORTH_TAG)))
+            .assertDoesNotExist()
     }
 
     /** The night is drawn, and each list under it says what it is. */
@@ -1982,10 +1984,10 @@ class ScreensTest {
 
         compose.onNodeWithTag(ALSO_UP_TAG).assertDoesNotExist()
         compose.onNodeWithTag(NOT_WORTH_TAG).assertDoesNotExist()
-        // The aurora set aside, and the satellites with nothing crossing.
+        // The satellites with nothing crossing; the aurora set aside is not listed.
         compose.onNodeWithTag(disclosureTag(NOT_WORTH_TAG)).performScrollTo()
-            .assertTextContains("Skipped tonight · 2", substring = true)
-            .assertTextContains("Aurora and Satellites")
+            .assertTextContains("Skipped tonight · 1", substring = true)
+            .assertTextContains("Satellites")
         compose.onNodeWithTag(disclosureTag(NOT_WORTH_TAG)).performClick()
         compose.onNodeWithTag(NOT_WORTH_TAG).performScrollTo().assertIsDisplayed()
     }
