@@ -152,7 +152,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Clear until 22:00, and again from 04:00 to 06:00. Go out at 05:41 for H-2A R/B.",
+            "Clear until 22:00, and again from 04:00 to 06:00. Go out at 05:41 for H-2A rocket body.",
             OutlookWords.headline(r),
         )
     }
@@ -853,7 +853,7 @@ class OutlookWordsTest {
         )
 
         assertEquals("Clear all night. Go out at 20:00 for Saturn.", OutlookWords.headline(r))
-        assertEquals("Also tonight: H-2A R/B at 05:41.", OutlookWords.follow(r, now))
+        assertEquals("Also tonight: H-2A rocket body at 05:41.", OutlookWords.follow(r, now))
     }
 
     /** A shower under the headline is watched from its time, as it is in the headline. */
@@ -885,7 +885,7 @@ class OutlookWordsTest {
         )
 
         assertEquals(
-            "Also tonight: Mars at 23:00 and H-2A R/B at 05:41.",
+            "Also tonight: Mars at 23:00 and H-2A rocket body at 05:41.",
             OutlookWords.follow(r, now),
         )
     }

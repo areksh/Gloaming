@@ -17,6 +17,7 @@ import sh.arek.gloaming.domain.LineUp
 import sh.arek.gloaming.domain.TargetFix
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.SatellitesDocument
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * What a row of the night can be pointed at, or null where there is nothing
@@ -209,9 +210,9 @@ fun chipLabel(
         is FindTarget.Pass -> list.passes
             .filter { FindTargets.same(FindTarget.Pass(it.catalogue, it.risesAt), target) }
             .minByOrNull { abs(it.risesAt - target.risesAt) }
-            ?.let { withRise(it.name, it.risesAt) }
+            ?.let { withRise(displayName(it.name), it.risesAt) }
             ?: elements?.satellites?.firstOrNull { it.catalogue == target.catalogue }
-                ?.let { withRise(it.name, target.risesAt) }
+                ?.let { withRise(displayName(it.name), target.risesAt) }
             ?: "Satellite ${target.catalogue}"
         FindTarget.Aurora -> "Aurora"
     }

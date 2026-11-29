@@ -21,6 +21,7 @@ import sh.arek.gloaming.satellites.describeTrain
 import sh.arek.gloaming.data.Conditions
 import sh.arek.gloaming.data.VerdictChannel
 import sh.arek.gloaming.satellites.SatellitePass
+import sh.arek.gloaming.satellites.displayName
 import sh.arek.gloaming.work.FollowPassReceiver
 import sh.arek.gloaming.work.PassAlarm
 
@@ -68,7 +69,7 @@ class AndroidPassNotifier(private val context: Context) : PassNotifier {
         val title = if (channel == PassChannel.Trains) {
             "Starlink train at ${clock.format(Date(pass.risesAt))}"
         } else {
-            "${pass.name} passes at ${clock.format(Date(pass.peaksAt))}"
+            "${displayName(pass.name)} passes at ${clock.format(Date(pass.peaksAt))}"
         }
 
         val notification = NotificationCompat.Builder(context, channel.id)

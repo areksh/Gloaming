@@ -75,7 +75,7 @@ class SubjectSheetWordsTest {
     @Test
     fun `heads a pass's sheet the way its row is headed`() {
         assertEquals(
-            SheetHeading(clock(ariane.peaksAt), "ARIANE 5 R/B, 75 degrees high", "Rises north, sets south"),
+            SheetHeading(clock(ariane.peaksAt), "ARIANE 5 rocket body, 75 degrees high", "Rises north, sets south"),
             heading(RowSubject.Pass(ariane)),
         )
     }

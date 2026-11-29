@@ -168,7 +168,7 @@ class GloamingNavTest {
 
         compose.onNodeWithTag(Section.Sky.tag).assertIsSelected()
         compose.onNodeWithTag(ROW_SHEET_TAG).assertIsDisplayed()
-        compose.onNode(hasText("ARIANE 5 R/B", substring = true) and hasAnyAncestor(hasTestTag(ROW_SHEET_TAG)))
+        compose.onNode(hasText("ARIANE 5 rocket body", substring = true) and hasAnyAncestor(hasTestTag(ROW_SHEET_TAG)))
             .assertIsDisplayed()
     }
 

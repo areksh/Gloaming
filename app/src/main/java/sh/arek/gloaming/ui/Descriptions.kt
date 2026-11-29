@@ -22,6 +22,7 @@ import sh.arek.gloaming.satellites.IssCoverage
 import sh.arek.gloaming.satellites.PassChannel
 import sh.arek.gloaming.satellites.SatellitePass
 import sh.arek.gloaming.satellites.describeTrain
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * The sentences the screens are made of, apart from the screens themselves.
@@ -450,7 +451,7 @@ internal fun describeConstellation(seen: ConstellationTonight): String {
 
 /** One pass in one line: when, which way, and how high. */
 internal fun describePassLine(pass: SatellitePass): String =
-    "${clock(pass.risesAt)}  ${pass.name} - rises ${Compass.of(pass.riseAzimuth).label}, " +
+    "${clock(pass.risesAt)}  ${displayName(pass.name)} - rises ${Compass.of(pass.riseAzimuth).label}, " +
         "highest ${pass.peakElevation.roundToInt()} degrees ${Compass.of(pass.peakAzimuth).label} " +
         "at ${clock(pass.peaksAt)}"
 

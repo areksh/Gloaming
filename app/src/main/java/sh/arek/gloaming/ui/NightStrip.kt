@@ -3,6 +3,7 @@ package sh.arek.gloaming.ui
 import java.util.Calendar
 import java.util.TimeZone
 import sh.arek.gloaming.domain.startOfLocalHour
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * The stretch of the night the strip draws: all of it, or the hours round now.
@@ -131,7 +132,7 @@ object NightStrips {
  * its title up to the first comma ("Saturn" for "Saturn, 30 degrees high").
  */
 internal fun shortLabel(row: TimelineRow): String = when (val subject = row.subject) {
-    is RowSubject.Pass -> subject.pass.name.substringBefore(" (")
+    is RowSubject.Pass -> displayName(subject.pass.name.substringBefore(" ("))
     else -> row.title.substringBefore(",")
 }
 

@@ -16,6 +16,7 @@ import sh.arek.gloaming.domain.Outlooks
 import sh.arek.gloaming.domain.Pick
 import sh.arek.gloaming.domain.PickKind
 import sh.arek.gloaming.domain.StormMode
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * The outlook as words.
@@ -472,7 +473,7 @@ object OutlookWords {
                 // "The moon passes Venus" is a sentence; "Venus and Jupiter at their
                 // closest" is already a phrase and keeps its planet's capital.
                 if (pick.subject.startsWith("The ")) lower.replace(" passes ", " passing ") else pick.subject
-            else -> pick.subject
+            else -> displayName(pick.subject)
         }
     }
 

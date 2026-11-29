@@ -6,6 +6,7 @@ import sh.arek.gloaming.astronomy.Visibility
 import sh.arek.gloaming.domain.Excluded
 import sh.arek.gloaming.domain.OutlookReport
 import sh.arek.gloaming.domain.TonightList
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * One entry in a list under the timeline.
@@ -75,7 +76,7 @@ object TonightLists {
                 !drawn(RowSubject.Pass(pass)) &&
                     excluded.none { it.subject == pass.name && it.atMillis == pass.peaksAt }
             }
-            .forEach { entries += ListEntry(it.name, describePassLine(it)) }
+            .forEach { entries += ListEntry(displayName(it.name), describePassLine(it)) }
 
         list.constellations
             .filter { !drawn(RowSubject.Constellation(it)) }
@@ -105,8 +106,8 @@ object TonightLists {
         val planets = list.planets.map { it.body.label }.toSet()
 
         fun title(e: Excluded): String {
-            val at = e.atMillis?.takeIf { e.subject !in planets } ?: return e.subject
-            return "${e.subject} at ${clock(at)}"
+            val at = e.atMillis?.takeIf { e.subject !in planets } ?: return displayName(e.subject)
+            return "${displayName(e.subject)} at ${clock(at)}"
         }
 
         // Set aside is not the same as over: a shower the moon washes out is

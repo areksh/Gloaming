@@ -22,6 +22,7 @@ import sh.arek.gloaming.domain.PickKind
 import sh.arek.gloaming.domain.Tonight
 import sh.arek.gloaming.domain.TonightList
 import sh.arek.gloaming.satellites.SatellitePass
+import sh.arek.gloaming.satellites.displayName
 
 /**
  * How loudly a row speaks: dimmed where it will not be seen - behind cloud, or
@@ -56,7 +57,7 @@ sealed interface RowSubject {
 }
 
 /** How a pass is headed, on its timeline row and on its sheet alike. */
-internal fun passTitle(pass: SatellitePass): String = "${pass.name}, ${pass.peakElevation.roundToInt()} degrees high"
+internal fun passTitle(pass: SatellitePass): String = "${displayName(pass.name)}, ${pass.peakElevation.roundToInt()} degrees high"
 
 /** The line under a pass's heading: the two ends of it. */
 internal fun passEnds(pass: SatellitePass): String =
