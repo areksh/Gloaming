@@ -105,7 +105,7 @@ fun AheadScreen(
     // By its key rather than as itself, so that an open sheet survives a
     // rotation, and is about the event as the calendar now has it.
     var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val opened = openedKey?.let { key -> events.firstOrNull { EventPlanner.starKey(it) == key } }
+    val opened = openedKey?.let { key -> EventPlanner.find(key, events) }
     // Read from the configuration, so a change of language recomposes the
     // headings; Locale.getDefault() would be read once and never again.
     val locale = LocalConfiguration.current.locales[0]
@@ -114,7 +114,7 @@ fun AheadScreen(
     // the calendar holds it: on a cold start it is still being worked out.
     LaunchedEffect(initialOpen, events) {
         if (initialOpen == null) return@LaunchedEffect
-        val event = events.firstOrNull { EventPlanner.starKey(it) == initialOpen } ?: return@LaunchedEffect
+        val event = EventPlanner.find(initialOpen, events) ?: return@LaunchedEffect
         openedKey = EventPlanner.starKey(event)
         onInitialOpenShown()
     }

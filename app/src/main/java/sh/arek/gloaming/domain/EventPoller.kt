@@ -165,12 +165,12 @@ class EventPoller(
         val events = calendar.events(latitude, longitude, at) { now() >= buildBy } +
             listOfNotNull(Noctilucent.event(latitude, longitude, at)) +
             byComet.values
-        // The settings as asked of this calendar. A star on a shower names
-        // the moment of its best night, and that moment moved when the peaks
-        // were corrected: a star put on before then is read here as being on
-        // the shower it was put on. Read so and not written - the screen puts
+        // The settings as asked of this calendar. A star names the moment of
+        // its event, and that moment moves: with the phone, and for a shower
+        // when the peaks were corrected. A star put on before then is read
+        // here as being on the event it was put on. Read so and not written - the screen puts
         // the stored star right when it is next opened - so that nothing has
-        // to have opened the app for a starred shower to be announced.
+        // to have opened the app for a starred event to be announced.
         val asked = user.copy(starredEvents = EventPlanner.rekeyStars(user.starredEvents, events))
         // What may be announced: all of it, less a comet back at the edge it
         // fell from days ago. Still in the calendar and still synced; just not
@@ -181,7 +181,15 @@ class EventPoller(
         // had its goodbye - which is this check's own goodbyes too, further
         // down. Let go before deciding, so a comet that is back in the
         // calendar is one this check can speak about.
-        val known = held.copy(announcedEvents = watch.release(held.announcedEvents, held.announcedComets))
+        //
+        // And read as said about the events where they now are, the phone
+        // having perhaps moved since: see EventPlanner.rekeyAnnounced.
+        val known = held.copy(
+            announcedEvents = EventPlanner.rekeyAnnounced(
+                watch.release(held.announcedEvents, held.announcedComets),
+                events,
+            ),
+        )
         val pending = EventPlanner.due(alertable, at, asked, known)
 
         // The forecast is only worth a request when something is about to be

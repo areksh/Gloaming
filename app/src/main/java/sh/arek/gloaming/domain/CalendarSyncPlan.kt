@@ -33,11 +33,14 @@ object CalendarSyncPlan {
      * @param starred star keys, as [EventPlanner.starKey] makes them.
      * @param events the calendar as it currently stands.
      * @param synced star key to calendar row id, for what the app has written.
+     * @param moved keys in [synced] whose event has moved since its row was
+     *   written, so that the row is written again in place.
      */
     fun of(
         starred: Set<String>,
         events: List<SkyEvent>,
         synced: Map<String, String>,
+        moved: Set<String> = emptySet(),
     ): Plan {
         val wanted = events.associateBy { EventPlanner.starKey(it) }.filterKeys { it in starred }
 
@@ -59,7 +62,17 @@ object CalendarSyncPlan {
         // does once it is well past. That is the right order: an entry for an
         // eclipse that has already happened is harmless, and an entry deleted
         // because a list had not finished loading is not.
-        val orphaned = synced.filterKeys { it !in starred }
+        //
+        // Nor by a star that names a slightly different moment. A check in
+        // the background follows a star to where its event has moved without
+        // rewriting the star, so a row can be recorded under the later moment;
+        // once the event leaves the list there is nothing to match the two by
+        // but that they are close.
+        val listed = events.mapTo(HashSet()) { EventPlanner.starKey(it) }
+        val unmatched = starred.filter { it !in listed && it !in synced }
+        val orphaned = synced.filterKeys { key ->
+            key !in starred && (key in listed || unmatched.none { EventPlanner.couldBeSame(it, key) })
+        }
 
         return Plan(
             write = write.filterNot { EventPlanner.starKey(it) in synced },
@@ -67,12 +80,13 @@ object CalendarSyncPlan {
             keep = synced - orphaned.keys,
         ).let { plan ->
             // Events already in the record still need writing when their times
-            // may have moved, which is only ever a comet - everything else has
-            // a moment fixed by orbital mechanics and is keyed on it.
-            val moved = wanted.values.filter {
-                EventPlanner.starKey(it) in plan.keep && movesOnRecompute(it)
+            // may have moved: a comet's always, and anything else's when its
+            // key has just been carried to a new moment.
+            val again = wanted.values.filter {
+                val key = EventPlanner.starKey(it)
+                key in plan.keep && (movesOnRecompute(it) || key in moved)
             }
-            plan.copy(write = plan.write + moved)
+            plan.copy(write = plan.write + again)
         }
     }
 
@@ -84,7 +98,7 @@ object CalendarSyncPlan {
      * Whether this event's own times can change under a stable key.
      *
      * Only a comet. Every other event here is keyed on the instant it happens,
-     * so a changed time is a different key and a different entry; a comet is
+     * so a changed time is a changed key, which the caller says; a comet is
      * keyed on its name because the calendar invents its moment, and that
      * moment moves every time the calendar is recomputed.
      */

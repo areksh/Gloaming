@@ -929,4 +929,76 @@ class EventPollerTest {
         assertTrue(notifier.faded.toString(), notifier.faded.isEmpty())
         assertEquals(setOf(haleBopp), state.value.announcedComets)
     }
+
+    private fun geminids(at: String) = SkyEvent(
+        kind = EventKind.MeteorShower,
+        at = at(at),
+        from = at("2026-12-14T17:00:00Z"),
+        until = at("2026-12-15T07:00:00Z"),
+        title = "Geminids at their best",
+        detail = "Up to 150 an hour.",
+        visibility = Visibility.Good,
+    )
+
+    /**
+     * The best moment of a shower is worked out from dusk where the phone is,
+     * so it is a few seconds different after a few kilometres. A phone carried
+     * about gave the Geminids' heads-up four times over.
+     */
+    @Test
+    fun `does not announce an event again because the phone has moved`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val state = State()
+        val notifier = Notifier()
+        val now = at("2026-12-14T18:00:00Z")
+
+        for (best in listOf("2026-12-15T02:08:10Z", "2026-12-15T02:10:02Z", "2026-12-15T02:10:26Z")) {
+            state.value = state.value.copy(nextEventCheckAt = null)
+            poller(settings, state, notifier, now, events = listOf(geminids(best))).poll()
+        }
+
+        assertEquals(1, notifier.told.size)
+    }
+
+    @Test
+    fun `still announces the next night's event of the same kind`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false))
+        val notifier = Notifier()
+        val lastNight = geminids("2026-12-14T02:10:00Z")
+        val state = State(
+            AlertState(announcedEvents = setOf(EventPlanner.key(lastNight, EventPlanner.Phase.Tonight))),
+        )
+
+        poller(
+            settings, state, notifier, at("2026-12-14T18:00:00Z"),
+            events = listOf(geminids("2026-12-15T02:10:00Z")),
+        ).poll()
+
+        assertEquals(1, notifier.told.size)
+    }
+
+    /** Once the window is open its moment is the time of the check, which is hours on by morning. */
+    @Test
+    fun `noctilucent conditions are announced once a night, however late they are looked at again`() = runTest {
+        val settings = Settings(located.copy(cloudGateEnabled = false, notifyAboutEveryEvent = true))
+        fun conditions(at: String) = geminids(at).copy(
+            kind = EventKind.Noctilucent,
+            from = at(at),
+            until = at(at) + 3_600_000L,
+            title = "Good conditions for noctilucent clouds",
+        )
+        val state = State()
+        val notifier = Notifier()
+
+        // December, so that the poller adds none of its own.
+        for (checked in listOf("2026-12-14T21:30:00Z", "2026-12-15T02:30:00Z", "2026-12-15T21:29:00Z")) {
+            state.value = state.value.copy(nextEventCheckAt = null)
+            poller(settings, state, notifier, at(checked), events = listOf(conditions(checked))).poll()
+        }
+
+        assertEquals(
+            listOf(at("2026-12-14T21:30:00Z"), at("2026-12-15T21:29:00Z")),
+            notifier.told.map { it.first.at },
+        )
+    }
 }

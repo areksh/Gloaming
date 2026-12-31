@@ -338,4 +338,64 @@ class CalendarSyncerTest {
 
         assertEquals(CalendarSync.OwnCalendar, record.destination)
     }
+
+    /** Taken out and put back, a row loses any reminder the user set on it. */
+    @Test
+    fun `an event that moved with the observer keeps its row, updated in place`() {
+        val before = event(kind = EventKind.Conjunction, from = "2027-02-08T18:20:00Z")
+        val after = event(kind = EventKind.Conjunction, from = "2027-02-08T18:20:24Z")
+        val writer = FakeWriter()
+
+        val record = CalendarSyncer.sync(
+            writer = writer,
+            destination = CalendarSync.OwnCalendar,
+            starred = setOf(key(after)),
+            events = listOf(after),
+            synced = setOf("${key(before)}|7"),
+        )
+
+        assertEquals(emptyList<String>(), writer.removed)
+        assertEquals(listOf(Triple(after, CalendarSync.OwnCalendar, "7")), writer.written)
+        assertEquals(setOf("${key(after)}|7"), record.rows)
+    }
+
+    /**
+     * The check in the background follows a star without rewriting it, so the
+     * record can name a later moment than the star does. Once the event is
+     * over neither matches anything, and that is no reason to delete the entry.
+     */
+    @Test
+    fun `an entry whose star names a slightly different moment survives the event leaving the list`() {
+        val starred = event(kind = EventKind.Conjunction, from = "2027-02-08T18:20:00Z")
+        val written = event(kind = EventKind.Conjunction, from = "2027-02-08T18:20:24Z")
+        val writer = FakeWriter()
+
+        val record = CalendarSyncer.sync(
+            writer = writer,
+            destination = CalendarSync.OwnCalendar,
+            starred = setOf(key(starred)),
+            events = emptyList(),
+            synced = setOf("${key(written)}|7"),
+        )
+
+        assertEquals(emptyList<String>(), writer.removed)
+        assertEquals(setOf("${key(written)}|7"), record.rows)
+    }
+
+    @Test
+    fun `taking the star off one of two on a night removes only its row`() {
+        val off = event(kind = EventKind.Conjunction, from = "2027-02-08T18:20:00Z")
+        val kept = event(kind = EventKind.Conjunction, from = "2027-02-08T18:40:00Z")
+        val writer = FakeWriter()
+
+        CalendarSyncer.sync(
+            writer = writer,
+            destination = CalendarSync.OwnCalendar,
+            starred = setOf(key(kept)),
+            events = listOf(off, kept),
+            synced = setOf("${key(off)}|7", "${key(kept)}|8"),
+        )
+
+        assertEquals(listOf("7"), writer.removed)
+    }
 }

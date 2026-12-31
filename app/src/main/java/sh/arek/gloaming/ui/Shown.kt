@@ -53,8 +53,8 @@ fun resolve(
                 else -> Shown.Sheet(RowSubject.Pass(pass))
             }
         }
-        is SubjectRef.Event -> (list.events + list.comets + listOfNotNull(list.noctilucent))
-            .firstOrNull { EventPlanner.starKey(it) == ref.starKey }
+        is SubjectRef.Event -> EventPlanner
+            .find(ref.starKey, list.events + list.comets + listOfNotNull(list.noctilucent))
             ?.let { Shown.Sheet(RowSubject.Event(it)) }
             ?: Shown.Later(ref.starKey)
     }

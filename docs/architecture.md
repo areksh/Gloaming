@@ -1496,6 +1496,15 @@ errors; the sourcing document is strong.
     than by a failing test. Comet keys now carry the name, and are kept until
     the comet fades.
 
+    The assumption was wrong for more than comets. A shower, a conjunction, a
+    solar eclipse and a noctilucent night are placed by when they are best
+    seen *from here*, so their moments move by seconds with every few
+    kilometres, and in December 2026 a phone carried about was given the
+    Geminids' heads-up four times. A key is therefore looked up with
+    `EventPlanner.find`, which follows an event to a nearby moment, and never
+    compared as it stands: by the announced record, stars, calendar rows and
+    notification taps alike.
+
 30. **The Starlink train alerting worked overnight, through a seventeen-hour
     upstream outage. 2026-08-26.** A train notification arrived on the device
     without anybody watching for it - the first end-to-end confirmation of the

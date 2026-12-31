@@ -35,7 +35,13 @@ object CalendarSyncer {
         synced: Set<String>,
         syncedTo: CalendarSync? = null,
     ): Synced {
-        val held = CalendarSyncPlan.read(synced)
+        // Each row under the key its event has now. The moment in a key moves
+        // with the phone, and a row left under the old one was taken for an
+        // entry nobody wanted and one not yet written: deleted and put back,
+        // without whatever reminder the user had set on it.
+        val stored = CalendarSyncPlan.read(synced)
+        val carried = EventPlanner.moves(stored.keys, events)
+        val held = stored.mapKeys { (key, _) -> carried[key] ?: key }
 
         // Nothing to do and nothing to undo. Notably this is also the answer
         // when the permission has been revoked from the system settings: the
@@ -58,7 +64,7 @@ object CalendarSyncer {
             destination == CalendarSync.Off -> CalendarSyncPlan.clearing(held)
             moved -> CalendarSyncPlan.of(starred, events, emptyMap())
                 .let { it.copy(remove = held.values.toList()) }
-            else -> CalendarSyncPlan.of(starred, events, held)
+            else -> CalendarSyncPlan.of(starred, events, held, moved = carried.values.toSet())
         }
 
         plan.remove.forEach { writer.remove(it) }

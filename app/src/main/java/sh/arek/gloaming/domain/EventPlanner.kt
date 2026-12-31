@@ -198,41 +198,147 @@ object EventPlanner {
     fun pruneStars(keys: Set<String>, now: Long): Set<String> = prune(keys, now)
 
     /**
-     * The starred record with a shower's star carried to where its shower now is.
+     * The event [starKey] names, as [events] now has it, or null for none.
      *
-     * A shower is keyed by the moment of its best night, as everything but a
-     * comet is keyed by its moment, on the grounds that the moment is fixed by
-     * orbital mechanics. It is; what was not fixed was this app's working of
-     * it. Shower peaks were nine hours early until 2026-11-26, and putting
-     * them right moved many of them to the next night - the Geminids of 2026,
-     * seen from Europe, among them. A star put on a shower before that names a
-     * moment no event is at any more: its alert is silently dropped, and its
-     * calendar entry stays on the night that was wrong.
+     * The one with that very key if there is one, and otherwise the same
+     * event at the moment it has moved to. Most of what is listed is placed
+     * by when it is best seen from here, counted from dusk here, so a phone
+     * carried a few kilometres works out a moment a few seconds different.
+     * Taken for another event, that was the Geminids' heads-up given four
+     * times over, and a star that no longer did anything.
+     */
+    fun find(starKey: String, events: List<SkyEvent>): SkyEvent? =
+        events.firstOrNull { starKey(it) == starKey } ?: movedTo(starKey, events)
+
+    /**
+     * Where the event of a key that matches nothing exactly has moved to.
      *
-     * So a shower star that matches no event exactly is moved to the one
-     * shower within [REKEY_REACH_MILLIS] of it, when there is exactly one and
-     * it has no star already. Two in reach, and it is left: a star moved on a
-     * guess is a star on a shower nobody chose. Everything else is untouched -
-     * a star on any other kind that matches nothing is on something past, or
-     * something this list does not reach to.
+     * The nearest of its kind within [SAME_MOMENT_MILLIS]. Failing that, for
+     * a phone that has gone further, the one of its kind within reach of the
+     * same night ([sameNightMillis]), if there is exactly one: between two it
+     * would be a guess. A comet is keyed on its name, which does not move.
+     */
+    private fun movedTo(starKey: String, events: List<SkyEvent>): SkyEvent? {
+        val (kind, at) = momentOf(starKey) ?: return null
+        val alike = events.filter { it.kind.name == kind }
+        fun within(reach: Long) = alike.filter { Math.abs(it.at - at) <= reach }
+        return within(SAME_MOMENT_MILLIS).minByOrNull { Math.abs(it.at - at) }
+            ?: within(sameNightMillis(kind)).singleOrNull()
+    }
+
+    /** The kind and the moment in a star key, or null for a comet's or a malformed one. */
+    private fun momentOf(starKey: String): Pair<String, Long>? {
+        if (starKey.startsWith(COMET_PREFIX)) return null
+        val at = starKey.substringAfter('|', "").toLongOrNull() ?: return null
+        return starKey.substringBefore('|') to at
+    }
+
+    /** Whether two star keys can be one event, seen from two places. */
+    fun couldBeSame(one: String, other: String): Boolean {
+        val (kind, at) = momentOf(one) ?: return false
+        val (otherKind, otherAt) = momentOf(other) ?: return false
+        return kind == otherKind && Math.abs(at - otherAt) <= sameNightMillis(kind)
+    }
+
+    /**
+     * How far a moment can move and the nearest event be taken for the same
+     * one with another of its kind on that night: a quarter of a degree of
+     * longitude, which is ordinary moving about.
+     *
+     * Short on purpose. The best moment of a night is searched for in steps
+     * of ten minutes from dusk, so two events of one night are whole steps
+     * apart and a journey shifts both alike. The nearest is then the wrong one
+     * only where the journey was itself within this of a whole step, and the
+     * shorter this is the fewer those are.
+     */
+    private const val SAME_MOMENT_MILLIS: Long = 60 * 1000L
+
+    /**
+     * How far a moment can move at all: forty-five degrees of longitude.
+     * Well short of the day between one night's event and the next night's,
+     * so that what was said about the one never silences the other.
+     */
+    private const val SAME_NIGHT_MILLIS: Long = 3 * 60 * 60 * 1000L
+
+    /**
+     * The same for noctilucent conditions, of which a night has one. Once
+     * their window is open their moment is the moment of the check, so by
+     * morning it is hours from the one that was announced.
+     */
+    private const val SAME_NIGHT_NOCTILUCENT_MILLIS: Long = 12 * 60 * 60 * 1000L
+
+    private fun sameNightMillis(kind: String): Long =
+        if (kind == EventKind.Noctilucent.name) SAME_NIGHT_NOCTILUCENT_MILLIS else SAME_NIGHT_MILLIS
+
+    /**
+     * The starred record with each star carried to where its event now is.
+     *
+     * Events move a little with the observer: see [find]. A shower's star is
+     * carried further. Shower peaks were nine hours early until 2026-11-26,
+     * and putting them right moved many of them to the next night - the
+     * Geminids of 2026, seen from Europe, among them. So a shower star is
+     * moved to the one shower within [REKEY_REACH_MILLIS] of it, when there is
+     * exactly one.
+     *
+     * Two in reach, and it is left: a star moved on a guess is a star on
+     * something nobody chose. So is one whose event has a star already, and
+     * one that matches nothing, which is on something past or something this
+     * list does not reach to.
      */
     fun rekeyStars(keys: Set<String>, events: List<SkyEvent>): Set<String> {
-        val showers = events.filter { it.kind == EventKind.MeteorShower }
-        if (showers.isEmpty()) return keys
-        val present = events.mapTo(HashSet(), ::starKey)
-        val prefix = "${EventKind.MeteorShower}|"
+        val moved = moves(keys, events)
+        return if (moved.isEmpty()) keys else keys.mapTo(LinkedHashSet()) { moved[it] ?: it }
+    }
 
-        val moved = HashMap<String, String>()
+    /**
+     * [keys] without any star on [event], under its present key or an earlier
+     * one.
+     *
+     * An event starred again after its moment moved has two stars, and
+     * [rekeyStars] leaves the older where it is. With only the newer taken
+     * off, the older would be carried to the event and star it again.
+     */
+    fun unstar(keys: Set<String>, event: SkyEvent, events: List<SkyEvent>): Set<String> {
+        val current = starKey(event)
+        return keys.filterTo(LinkedHashSet()) { key ->
+            val names = find(key, events) ?: correctedShower(key, events)
+            key != current && names?.let(::starKey) != current
+        }
+    }
+
+    /** Which of the star keys in [keys] have moved, and to what. See [rekeyStars]. */
+    fun moves(keys: Set<String>, events: List<SkyEvent>): Map<String, String> {
+        val present = events.mapTo(HashSet(), ::starKey)
+        val moved = LinkedHashMap<String, String>()
         for (key in keys) {
-            if (key in present || !key.startsWith(prefix)) continue
-            val at = key.removePrefix(prefix).toLongOrNull() ?: continue
-            val inReach = showers.filter { Math.abs(it.at - at) <= REKEY_REACH_MILLIS }
-            val target = inReach.singleOrNull()?.let(::starKey) ?: continue
+            if (key in present) continue
+            val target = (movedTo(key, events) ?: correctedShower(key, events))?.let(::starKey) ?: continue
             if (target in keys || target in moved.values) continue
             moved[key] = target
         }
-        return if (moved.isEmpty()) keys else keys.mapTo(LinkedHashSet()) { moved[it] ?: it }
+        return moved
     }
+
+    private fun correctedShower(starKey: String, events: List<SkyEvent>): SkyEvent? {
+        val (kind, at) = momentOf(starKey) ?: return null
+        if (kind != EventKind.MeteorShower.name) return null
+        return events.singleOrNull {
+            it.kind == EventKind.MeteorShower && Math.abs(it.at - at) <= REKEY_REACH_MILLIS
+        }
+    }
+
+    /**
+     * The announced record as asked of [events]: what was said about an event
+     * before the phone moved counts as said about it now. See [find].
+     *
+     * For reading only. What is stored keeps the moment it was said with, so
+     * that a journey of many small moves is measured from where it began.
+     */
+    fun rekeyAnnounced(keys: Set<String>, events: List<SkyEvent>): Set<String> =
+        keys.mapTo(LinkedHashSet()) { key ->
+            val moved = find(key.substringBeforeLast('|'), events) ?: return@mapTo key
+            "${starKey(moved)}|${key.substringAfterLast('|')}"
+        }
 
     /**
      * How far a shower's best night can have moved and still be the same
@@ -247,9 +353,12 @@ object EventPlanner {
      * Kind and time rather than the title, because a title is prose and prose
      * gets reworded - a star should survive that.
      *
+     * The time is as seen from where the phone was, so a key kept from earlier
+     * is looked up with [find] and never compared as it stands.
+     *
      * **A comet is the exception, and has to be.** Every other event here has a
-     * moment fixed by orbital mechanics: an eclipse is at its instant whenever
-     * you ask. A comet has no such moment, so the calendar invents one - the
+     * moment that stays put: from one place, an eclipse is at its instant
+     * whenever you ask. A comet has no such moment, so the calendar invents one - the
      * best night from now - which moves every time the calendar is recomputed.
      * Keyed on time, a star would be lost within a day of being set and a comet
      * would be announced afresh on every wake. Its name is the stable thing, so

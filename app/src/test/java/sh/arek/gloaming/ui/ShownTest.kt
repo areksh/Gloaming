@@ -94,4 +94,12 @@ class ShownTest {
     fun `nothing worked out yet says so`() {
         assertEquals(Shown.Finished(STILL_WORKING_OUT), shown(SubjectRef.Pass(28499, ariane.risesAt), list = null))
     }
+
+    /** A notification keeps the key it was posted with, and the phone may have moved since. */
+    @Test
+    fun `an event whose moment moved with the phone is still the one the tap was about`() {
+        val posted = EventPlanner.starKey(shower.copy(at = shower.at - 24_000L))
+
+        assertEquals(Shown.Sheet(RowSubject.Event(shower)), shown(SubjectRef.Event(posted)))
+    }
 }

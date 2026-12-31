@@ -1013,8 +1013,8 @@ private fun GloamingApp(
     // written to is there to be shown. Cheap and skipped entirely when the
     // feature is off, which is the default.
     LaunchedEffect(results.calendar, settings.calendarSync) {
-        // A star on a shower whose best night has moved since it was put on
-        // is put right here, against the year just worked out, and before the
+        // A star on an event whose moment has moved since it was put on is
+        // put right here, against the year just worked out, and before the
         // sync so that the calendar entry moves with it. See
         // EventPlanner.rekeyStars; the poller reads stars the same way.
         if (!results.calendarLoading) {
@@ -1448,7 +1448,7 @@ private fun GloamingApp(
                         val kept = if (starring) {
                             settings.starredEvents + key
                         } else {
-                            settings.starredEvents - key
+                            EventPlanner.unstar(settings.starredEvents, event, results.calendar)
                         }
                         settings = settings.copy(
                             // Pruned as it is written, so a star on something long

@@ -877,12 +877,71 @@ class EventPlannerTest {
         assertEquals(setOf(old), EventPlanner.rekeyStars(setOf(old), listOf(far)))
     }
 
-    /** Only a shower's moment moved. A star on anything else that matches nothing is past, or not yet listed. */
+    /** A day is the reach of a corrected shower peak, and of nothing else. */
     @Test
-    fun `only a shower's star is ever moved`() {
+    fun `only a shower's star is moved as far as another night`() {
         val eclipseStar = "SolarEclipse|${at("2027-08-01T09:00:00Z")}"
 
         assertEquals(setOf(eclipseStar), EventPlanner.rekeyStars(setOf(eclipseStar), listOf(eclipse())))
         assertEquals(setOf("nonsense", "MeteorShower|soon"), EventPlanner.rekeyStars(setOf("nonsense", "MeteorShower|soon"), listOf(shower("2026-12-15T02:15:02Z"))))
+    }
+
+    private fun pairing(at: String, title: String) = conjunction().copy(at = at(at), title = title)
+
+    /** The best moment is counted from dusk, so it moves with the observer. */
+    @Test
+    fun `a star follows any kind of event whose moment moved with the observer`() {
+        val starred = pairing("2027-02-08T18:20:00Z", "The moon close to Venus")
+        val here = pairing("2027-02-08T18:20:24Z", "The moon close to Venus")
+
+        val stars = EventPlanner.rekeyStars(setOf(EventPlanner.starKey(starred)), listOf(here))
+
+        assertEquals(setOf(EventPlanner.starKey(here)), stars)
+    }
+
+    @Test
+    fun `with two on one night a star follows the one that moved a little`() {
+        val starred = pairing("2027-02-08T18:20:00Z", "The moon close to Venus")
+        val here = pairing("2027-02-08T18:20:24Z", "The moon close to Venus")
+        val other = pairing("2027-02-08T18:40:24Z", "The moon close to Mars")
+
+        val stars = EventPlanner.rekeyStars(setOf(EventPlanner.starKey(starred)), listOf(other, here))
+
+        assertEquals(setOf(EventPlanner.starKey(here)), stars)
+    }
+
+    /** The moon passes one planet tonight and another tomorrow: they are two events. */
+    @Test
+    fun `a star on last night's conjunction does not pass to tonight's`() {
+        val old = EventPlanner.starKey(pairing("2027-02-08T18:20:00Z", "The moon close to Venus"))
+        val tonight = pairing("2027-02-09T18:20:00Z", "The moon close to Mars")
+
+        assertEquals(setOf(old), EventPlanner.rekeyStars(setOf(old), listOf(tonight)))
+    }
+
+    /** A long journey can bring one event close to where the other was. */
+    @Test
+    fun `a star is not moved to the other event of a night after a longer journey`() {
+        val starred = EventPlanner.starKey(pairing("2027-02-08T18:30:00Z", "The moon close to Mars"))
+        val first = pairing("2027-02-08T18:27:00Z", "The moon close to Venus")
+        val second = pairing("2027-02-08T18:37:00Z", "The moon close to Mars")
+
+        assertEquals(setOf(starred), EventPlanner.rekeyStars(setOf(starred), listOf(first, second)))
+    }
+
+    /** Left behind, the older of two stars on one event would put the star back on by itself. */
+    @Test
+    fun `taking a star off takes off every star on that event and no other`() {
+        val here = pairing("2027-02-08T18:20:24Z", "The moon close to Venus")
+        val earlier = EventPlanner.starKey(pairing("2027-02-08T18:20:00Z", "The moon close to Venus"))
+        val other = pairing("2027-03-08T18:20:00Z", "The moon close to Venus")
+
+        val left = EventPlanner.unstar(
+            setOf(earlier, EventPlanner.starKey(here), EventPlanner.starKey(other)),
+            here,
+            listOf(here, other),
+        )
+
+        assertEquals(setOf(EventPlanner.starKey(other)), left)
     }
 }
