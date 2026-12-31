@@ -508,6 +508,7 @@ private fun KindsSheet(
         containerColor = palette.raised,
         contentColor = palette.text,
     ) {
+        HideStatusBarInNightVision()
         Column(
             Modifier
                 .verticalScroll(rememberScrollState())

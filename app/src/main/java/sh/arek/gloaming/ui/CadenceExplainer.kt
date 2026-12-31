@@ -99,7 +99,10 @@ fun CadenceExplainerDialog(explainer: CadenceExplainer) {
     if (explainer.pending == null) return
     AlertDialog(
         onDismissRequest = explainer::cancel,
-        title = { Text(CADENCE_EXPLAINER_TITLE) },
+        title = {
+            HideStatusBarInNightVision()
+            Text(CADENCE_EXPLAINER_TITLE)
+        },
         text = { Text(cadenceExplainerText()) },
         confirmButton = {
             TextButton(

@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   darkness. It now asks for the lowest brightness the screen has, on Find too.
   Android 9 to 11 ignore that request, so they stay at one per cent.
 
+- **Night vision hides the status bar.** Its clock and icons are
+  Android's, white over a dark app, and an app cannot turn them red. They are hidden in the whole app with
+  night vision on, and only on Find with night vision when finding; a swipe
+  down from the top shows them for a moment.
+
 - **"Every constellation" reaches Find.** With the switch on, Find offers
   every pattern above the horizon, the ones that never set among them, rather
   than the Plough or the Southern Cross and three more.

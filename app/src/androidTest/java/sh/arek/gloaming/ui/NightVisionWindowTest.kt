@@ -1,6 +1,9 @@
 package sh.arek.gloaming.ui
 
+import android.os.SystemClock
 import android.view.WindowManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -54,6 +57,30 @@ class NightVisionWindowTest {
             scenario.onActivity { brightness = it.window.attributes.screenBrightness }
         }
         return brightness
+    }
+
+    /**
+     * The status bar's icons are the system's and stay white, so night vision
+     * hides them, and only night vision does.
+     */
+    @Test
+    fun hidesTheStatusBarOnlyInNightVision() {
+        for (nightVision in listOf(true, false)) {
+            BootAware.saveSettings(context, original.copy(nightVision = nightVision))
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                var shown: Boolean? = null
+                val giveUp = SystemClock.uptimeMillis() + 5_000
+                // The system hides it a moment after it is asked to.
+                while (shown != !nightVision && SystemClock.uptimeMillis() < giveUp) {
+                    SystemClock.sleep(50)
+                    scenario.onActivity {
+                        shown = ViewCompat.getRootWindowInsets(it.window.decorView)
+                            ?.isVisible(WindowInsetsCompat.Type.statusBars())
+                    }
+                }
+                assertEquals("night vision $nightVision", !nightVision, shown)
+            }
+        }
     }
 
     @Test

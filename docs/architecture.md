@@ -670,7 +670,9 @@ is a file replacement.
   With `nightVisionWhenFinding` on the whole app is in the night-vision theme
   while Find is shown (`GloamingNav` reports it through `onFindInRed`, and
   `MainActivity` turns its own theme, which colours the strips behind the
-  system bars), and Find dims the window through `DimScreen` (`DimScreen.kt`, shared with the
+  system bars, and hides the status bar, whose icons an app cannot turn red; each
+  sheet and dialog hides it for its own window through
+  `HideStatusBarInNightVision`), and Find dims the window through `DimScreen` (`DimScreen.kt`, shared with the
   app-wide night vision in `MainActivity`), which restores the brightness it
   found when Find is left. `CompassCheck.shouldOffer` opens `CompassSheet` on a
   low or unreliable reading at most once a week, stamping `compassOfferedAt`;

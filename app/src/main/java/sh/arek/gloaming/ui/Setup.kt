@@ -175,7 +175,10 @@ const val OFFER_DECLINE_TAG = "background-offer-decline"
 internal fun BackgroundUpdatesOffer(onAccept: () -> Unit, onDecline: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDecline,
-        title = { Text("Keep your location up to date?") },
+        title = {
+            HideStatusBarInNightVision()
+            Text("Keep your location up to date?")
+        },
         text = {
             Text(
                 "Gloaming can refresh your position in the background, so alerts stay " +

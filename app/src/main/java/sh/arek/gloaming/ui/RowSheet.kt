@@ -117,6 +117,7 @@ fun SubjectSheet(
         containerColor = palette.raised,
         contentColor = palette.text,
     ) {
+        HideStatusBarInNightVision()
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())

@@ -47,6 +47,7 @@ fun ChecksSheet(state: MainUiState, actions: UiActions, onDismiss: () -> Unit) {
         containerColor = palette.raised,
         contentColor = palette.text,
     ) {
+        HideStatusBarInNightVision()
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())

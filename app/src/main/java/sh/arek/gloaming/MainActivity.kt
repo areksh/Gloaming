@@ -17,9 +17,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -95,6 +98,7 @@ import sh.arek.gloaming.ui.CalendarKey
 import sh.arek.gloaming.ui.DownloadRow
 import sh.arek.gloaming.ui.DimScreen
 import sh.arek.gloaming.ui.GloamingRoot
+import sh.arek.gloaming.ui.HideStatusBarInNightVision
 import sh.arek.gloaming.ui.downloadRows
 import sh.arek.gloaming.domain.NotificationAsk
 import sh.arek.gloaming.ui.MainUiState
@@ -338,6 +342,7 @@ private fun granted(context: Context, permission: String): Boolean =
  * setting and the settings are read here.
  */
 @androidx.compose.runtime.Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun GloamingApp(
     initialFind: String?,
     onInitialFindShown: () -> Unit,
@@ -1204,8 +1209,12 @@ private fun GloamingApp(
     var findInRed by remember { mutableStateOf(false) }
     GloamingTheme(nightVision = settings.nightVision || findInRed) {
         DimScreen(settings.nightVision)
+        HideStatusBarInNightVision()
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            // Room for the status bar whether or not it is hidden, so nothing
+            // jumps as Find is chosen or slides under the camera.
+            contentWindowInsets = WindowInsets.systemBarsIgnoringVisibility,
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
             GloamingRoot(
