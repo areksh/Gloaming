@@ -39,6 +39,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Alerts about sky events are not repeated when you move.** The best time
+  for a meteor shower, a conjunction or a solar eclipse is worked out from
+  where you are, and a few hundred metres made it look like a new event: the
+  Geminids' heads-up could arrive four times. Stars on those events stopped
+  working for the same reason, and an alert tapped after moving did not open
+  its event. Noctilucent cloud alerts could also repeat within a night.
+
+- **The log says why an aurora reading is too old.** It gives the network
+  error, or none where the server had nothing newer.
+
 - **Line up corrects a compass that is a long way out.** A compass the phone
   calls unreliable or low can be a quarter turn out, and Line up refused
   anything over 30 degrees with "Point at the moon first." even when the phone
