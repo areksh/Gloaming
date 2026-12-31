@@ -37,6 +37,12 @@ class SkySnapshot(
      * not used: it would measure the device clock against the server's.
      */
     val receivedAt: Long?,
+    /**
+     * What went wrong with the fetch the reading was served from the cache
+     * for, or null where nothing did: it has just arrived, or the server
+     * answered that it has nothing newer.
+     */
+    val failure: Throwable? = null,
 )
 
 /** The cached grid and the ETag it was served with. */
@@ -108,7 +114,7 @@ class SkyRepository(
             ?: throw SkyUnavailableException("Manifest advertises no status endpoint")
 
         val cachedStatus = cache.readStatus()
-        val (status, statusArrived) = fetchStatus(statusUrl, cachedStatus)
+        val (status, statusArrived, statusFailure) = fetchStatus(statusUrl, cachedStatus)
         val grid = resolveGrid(manifest, status)
 
         // As of the status that says so, which is not always now: a status
@@ -123,7 +129,7 @@ class SkyRepository(
             statusArrived == null || grid.arrived == null -> null
             else -> minOf(statusArrived, grid.arrived)
         }
-        return SkySnapshot(status, grid.grid, receivedAt)
+        return SkySnapshot(status, grid.grid, receivedAt, failure = statusFailure ?: grid.failure)
     }
 
     /**
@@ -133,11 +139,22 @@ class SkyRepository(
      * A grid the status names is as current as the status, however long ago it
      * was written: the grid often goes unchanged for hours.
      */
-    private class ResolvedGrid(val grid: OvalGrid?, val current: Boolean, val arrived: Long?)
+    private class ResolvedGrid(
+        val grid: OvalGrid?,
+        val current: Boolean,
+        val arrived: Long?,
+        val failure: Throwable? = null,
+    )
 
-    /** The status, and when this device received it. See [SkySnapshot.receivedAt]. */
-    private suspend fun fetchStatus(url: String, cached: Pair<String, String?>?): Pair<SkyStatus, Long?> {
-        val fetched = runCatchingUnlessCancelled {
+    /**
+     * The status, when this device received it, and why it is not a new one
+     * where the fetch failed. See [SkySnapshot.receivedAt].
+     */
+    private suspend fun fetchStatus(
+        url: String,
+        cached: Pair<String, String?>?,
+    ): Triple<SkyStatus, Long?, Throwable?> {
+        val attempt = runCatchingUnlessCancelled {
             when (val result = http.get(url, cached?.second)) {
                 HttpResult.NotModified -> null
                 is HttpResult.Ok -> {
@@ -149,14 +166,15 @@ class SkyRepository(
                     parsed
                 }
             }
-        }.getOrNull()
+        }
+        val fetched = attempt.getOrNull()
 
-        if (fetched != null) return fetched to now()
+        if (fetched != null) return Triple(fetched, now(), null)
 
         val body = cached?.first ?: throw SkyUnavailableException("No status available")
         val status = runCatching { json.decodeFromString(SkyStatus.serializer(), body) }
             .getOrElse { throw SkyUnavailableException("Cached status is unreadable", it) }
-        return status to cache.statusWrittenAt()
+        return Triple(status, cache.statusWrittenAt(), attempt.exceptionOrNull())
     }
 
     /**
@@ -182,10 +200,11 @@ class SkyRepository(
         // The server saying the held grid is still its grid makes it current,
         // whatever the status claimed.
         var confirmed = haveCurrent
+        var failure: Throwable? = null
         if (!haveCurrent) {
             val url = manifest.endpoints[ENDPOINT_OVAL]
             if (url != null) {
-                val fetched = runCatchingUnlessCancelled {
+                val attempt = runCatchingUnlessCancelled {
                     when (val result = http.get(url, cached?.etag)) {
                         HttpResult.NotModified -> {
                             confirmed = true
@@ -199,13 +218,15 @@ class SkyRepository(
                             grid
                         }
                     }
-                }.getOrNull()
+                }
+                failure = attempt.exceptionOrNull()
+                val fetched = attempt.getOrNull()
                 if (fetched != null) return ResolvedGrid(fetched, current = true, arrived = now())
             }
         }
 
         val held = cached?.let { runCatching { OvalGrid.fromGzip(it.gzipped) }.getOrNull() }
-        return ResolvedGrid(held, current = confirmed, arrived = cache.gridCurrentAt())
+        return ResolvedGrid(held, current = confirmed, arrived = cache.gridCurrentAt(), failure = failure)
     }
 
     /** How old the held status document is, or null when there is none. */

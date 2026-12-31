@@ -84,8 +84,12 @@ sealed interface PollOutcome {
      * The only reading to be had arrived [ageMinutes] ago, past
      * [SkyPoller.READING_MAX_AGE_MILLIS], so nothing was decided on it. Null
      * minutes is a reading whose age could not be told at all.
+     *
+     * @property failure why no newer one was had, for the journal. Null where
+     *   the fetch worked and the server had nothing newer, which is the
+     *   publisher stalled and not this phone's connection.
      */
-    data class TooOld(val ageMinutes: Long?) : PollOutcome {
+    data class TooOld(val ageMinutes: Long?, val failure: String? = null) : PollOutcome {
         /** For the trouble line on Tonight, which shows it as it stands. */
         fun sentence(): String {
             val age = ageMinutes ?: return "The aurora reading's age cannot be told and no newer one " +
@@ -238,7 +242,7 @@ class SkyPoller(
         val age = receivedAt?.let { now() - it }
         if (age == null || age < 0 || age > READING_MAX_AGE_MILLIS) {
             val minutes = age?.takeIf { it >= 0 }?.let { it / 60_000L }
-            return Attempt(PollOutcome.TooOld(minutes), readingAt = receivedAt)
+            return Attempt(PollOutcome.TooOld(minutes, snapshot.failure?.describe()), readingAt = receivedAt)
         }
         // A status that names no map, which the reading's age cannot see: the
         // status that says so arrives as fresh as any. After the age all the

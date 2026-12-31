@@ -951,7 +951,7 @@ class SkyPollerTest {
 
         val result = poller(70, settingsAt(), State(), Notifier(), failing = setOf(statusUrl, ovalUrl), cache = cache).poll()
 
-        assertEquals(PollOutcome.TooOld(180), result.outcome)
+        assertEquals(180L, (result.outcome as PollOutcome.TooOld).ageMinutes)
     }
 
     // A background wake that crashes is worse than one that records a failure
@@ -1439,4 +1439,19 @@ class SkyPollerTest {
             assertEquals(PollOutcome.NoLocation, result.outcome)
             assertEquals(15, result.next.delayMinutes)
         }
+
+    /**
+     * A night of readings set aside as too old was a journal that could not
+     * say whether the phone had no network or the server had nothing newer.
+     */
+    @Test
+    fun `a reading too old to go by says why no newer one was had`() = runTest {
+        val offline = poller(
+            70, settingsAt(), State(), Notifier(),
+            failing = setOf(statusUrl, ovalUrl),
+            cache = heldFor(2 * 3_600_000L),
+        ).poll()
+
+        assertTrue(offline.outcome.toString(), offline.outcome.toString().contains("offline"))
+    }
 }

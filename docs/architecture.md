@@ -786,7 +786,8 @@ the project does not yet need.
   because neither can see the other's case. **The phone could not fetch**:
   a reading is dated from when its status last arrived on this device, by
   this device's clock at both ends, and one more than half an hour old is not
-  decided on (`SkyPoller.READING_MAX_AGE_MILLIS`, `PollOutcome.TooOld`).
+  decided on (`SkyPoller.READING_MAX_AGE_MILLIS`, `PollOutcome.TooOld`),
+  and the journal says beside it why the fetch failed.
   A status that arrives naming a map the phone could not then fetch is
   the same case, and the map held is dated from when a status last named it
   (`SkyCache.gridCurrentAt`), not from when its file was written: a map
