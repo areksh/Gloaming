@@ -6,7 +6,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import sh.arek.gloaming.Graph
@@ -61,7 +60,7 @@ class NightVisionWindowTest {
     fun dimsTheScreenWhenNightVisionIsOn() {
         val brightness = brightnessWith(nightVision = true)
 
-        assertTrue("screen was left at $brightness", brightness in 0f..0.1f)
+        assertEquals(NIGHT_BRIGHTNESS, brightness, 0f)
     }
 
     /**

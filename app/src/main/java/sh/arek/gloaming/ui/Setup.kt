@@ -197,8 +197,8 @@ internal fun BackgroundUpdatesOffer(onAccept: () -> Unit, onDecline: () -> Unit)
 
 /**
  * What the app shows: first-run setup until it has been walked through or
- * skipped, and the navigation after. [initialFind] and [initialShow] are
- * passed on to the navigation; see [GloamingNav].
+ * skipped, and the navigation after. [initialFind], [initialShow] and
+ * [onFindInRed] are passed on to the navigation; see [GloamingNav].
  */
 @Composable
 fun GloamingRoot(
@@ -211,12 +211,14 @@ fun GloamingRoot(
     onInitialFindShown: () -> Unit = {},
     initialShow: String? = null,
     onInitialShowShown: () -> Unit = {},
+    onFindInRed: (Boolean) -> Unit = {},
 ) {
     if (state.settings.setupDone) {
         GloamingNav(
             state, actions, modifier, compass, initialFind, onInitialFindShown,
             initialShow = initialShow,
             onInitialShowShown = onInitialShowShown,
+            onFindInRed = onFindInRed,
         )
     } else {
         // Setup comes first: a target handed in before it is done is dropped

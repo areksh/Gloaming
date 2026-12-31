@@ -3,12 +3,23 @@ package sh.arek.gloaming.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
 
-/** As dim as the platform allows without switching the backlight off entirely. */
-internal const val NIGHT_BRIGHTNESS = 0.01f
+/**
+ * The window brightness that dims the screen furthest on Android [sdk].
+ *
+ * Zero means the lowest the panel supports, not off, and any fraction above
+ * it can be brighter than that. But Android 9 and 10 ignore a zero, and 11
+ * ignores one below the panel's own lowest, which leaves the screen as bright
+ * as it was; those get a hundredth.
+ */
+internal fun nightBrightness(sdk: Int): Float =
+    if (sdk in Build.VERSION_CODES.P..Build.VERSION_CODES.R) 0.01f else 0f
+
+internal val NIGHT_BRIGHTNESS = nightBrightness(Build.VERSION.SDK_INT)
 
 /**
  * Dims the screen while [enabled], and hands back the brightness that was

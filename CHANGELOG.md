@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Night vision dims the screen as far as the phone goes.** It asked for one
+  per cent, which many phones can go below, and was still too bright in full
+  darkness. It now asks for the lowest brightness the screen has, on Find too.
+  Android 9 to 11 ignore that request, so they stay at one per cent.
+
 - **"Every constellation" reaches Find.** With the switch on, Find offers
   every pattern above the horizon, the ones that never set among them, rather
   than the Plough or the Southern Cross and three more.
@@ -56,9 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   selector, the cards in the guide, progress bars, the pull-to-refresh disc
   and the dialogs showed in grey and pale purple.
 
-- **Night vision when finding reddens the bottom bar too.** Only Find's own
-  view went red on black, so the bar under it stayed in the day colours. The
-  whole screen now goes red while Find is shown, and back as you leave it.
+- **Night vision when finding covers the whole screen.** Only Find's own view
+  went red on black, so the bar under it and the strips at the very top and
+  bottom of the screen stayed in the day colours. The whole app now goes red
+  while Find is shown, and back as you leave it.
 
 - **The aurora reading is always on Tonight.** A reading at or over your
   threshold and under three hours old is a card under the headline saying what

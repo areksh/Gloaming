@@ -69,6 +69,9 @@ class GloamingNavTest {
     private var initialShow by mutableStateOf<String?>(null)
     private var initialShowShown = 0
 
+    /** Whether the caller was last told Find is shown in night vision. */
+    private var findInRed: Boolean? = null
+
     private val eclipse = SkyEvent(
         kind = EventKind.SolarEclipse,
         at = 1_800_000_000_000L,
@@ -99,6 +102,7 @@ class GloamingNavTest {
                 onInitialFindShown = { initialFindShown++ },
                 initialShow = initialShow,
                 onInitialShowShown = { initialShowShown++ },
+                onFindInRed = { findInRed = it },
                 state = MainUiState(
                     settings = settings,
                     alertState = AlertState(),
@@ -373,6 +377,30 @@ class GloamingNavTest {
         compose.waitForIdle()
 
         assertNotNull(bar().notRedOnBlack())
+    }
+
+    /**
+     * The activity draws the strips behind the system bars, so it is told to
+     * redden them as Find is chosen and to put them back as Find is left.
+     */
+    @Test
+    fun nightVisionWhenFindingIsReportedOnlyWhileFindIsShown() {
+        show(settings = located.copy(nightVisionWhenFinding = true))
+        compose.runOnIdle { assertEquals(false, findInRed) }
+
+        compose.onNodeWithTag(Section.Find.tag).performClick()
+        compose.runOnIdle { assertEquals(true, findInRed) }
+
+        compose.onNodeWithTag(Section.Tonight.tag).performClick()
+        compose.runOnIdle { assertEquals(false, findInRed) }
+    }
+
+    @Test
+    fun findIsNotReportedInRedWithTheSettingOff() {
+        show(settings = located.copy(nightVisionWhenFinding = false))
+
+        compose.onNodeWithTag(Section.Find.tag).performClick()
+        compose.runOnIdle { assertEquals(false, findInRed) }
     }
 
     /** The calendar is a tab away and shows what it was given. */

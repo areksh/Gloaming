@@ -1196,7 +1196,13 @@ private fun GloamingApp(
         }
     }
 
-    GloamingTheme(nightVision = settings.nightVision) {
+    // Find in night vision turns the whole app red, not only what the
+    // navigation draws: the strips behind the system bars and the snackbar
+    // belong to the Scaffold here. The colours only. Find dims the window
+    // itself, and a second DimScreen switched on after it would take the
+    // dimmed value for the one to restore, leaving the app dim after Find.
+    var findInRed by remember { mutableStateOf(false) }
+    GloamingTheme(nightVision = settings.nightVision || findInRed) {
         DimScreen(settings.nightVision)
         Scaffold(
             modifier = Modifier.fillMaxSize(),
@@ -1661,6 +1667,7 @@ private fun GloamingApp(
                 compass = compass,
                 initialFind = initialFind,
                 onInitialFindShown = onInitialFindShown,
+                onFindInRed = { findInRed = it },
                 initialShow = initialShow,
                 onInitialShowShown = onInitialShowShown,
             )

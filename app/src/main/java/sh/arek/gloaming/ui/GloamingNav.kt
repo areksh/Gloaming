@@ -18,11 +18,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -101,6 +103,8 @@ const val NAV_BAR_TAG = "nav-bar"
  *   saying why it cannot be shown, or Ahead with a later event open. Held
  *   until tonight is known, since a cold start has none for a moment, then
  *   [onInitialShowShown] is called.
+ * @param onFindInRed told whether Find is being shown in night vision, so the
+ *   caller can put everything it draws around this in night vision too.
  * @param findClock the time Find works from; a parameter so a test can hold
  *   it still, since what Find offers depends on what is up in the real sky.
  */
@@ -114,6 +118,7 @@ fun GloamingNav(
     onInitialFindShown: () -> Unit = {},
     initialShow: String? = null,
     onInitialShowShown: () -> Unit = {},
+    onFindInRed: (Boolean) -> Unit = {},
     findClock: () -> Long = { System.currentTimeMillis() },
 ) {
     var selected by rememberSaveable { mutableIntStateOf(0) }
@@ -193,9 +198,15 @@ fun GloamingNav(
     BackHandler(enabled = sections[selected] == Section.Sky && skyPasses) { skyPasses = false }
 
     // Night vision when finding covers the whole screen while Find is shown,
-    // the bar and the strip behind the status bar included, not only Find's
-    // own content: the bar is held up to the sky with the rest.
+    // not only Find's own content: the bar is held up to the sky with the
+    // rest. The strips behind the system bars are drawn outside this, by the
+    // caller, which is told so it can turn them.
     val findInRed = sections[selected] == Section.Find && state.settings.nightVisionWhenFinding
+    val tellFindInRed by rememberUpdatedState(onFindInRed)
+    DisposableEffect(findInRed) {
+        tellFindInRed(findInRed)
+        onDispose { tellFindInRed(false) }
+    }
     NightVisionWhen(findInRed) {
         Scaffold(
             modifier = modifier.fillMaxSize(),

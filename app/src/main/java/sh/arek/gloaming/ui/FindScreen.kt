@@ -185,7 +185,7 @@ private fun skyFor(state: MainUiState, latitude: Double, longitude: Double, now:
  * and a reticle at the centre, the one line saying what to do, where the
  * target is in words, and how to recognise it. Buzzes once on lining up,
  * keeps the screen on while it is shown, and turns red on black when night
- * vision when finding is on - which applies to this screen only, because it
+ * vision when finding is on - which lasts only while this screen is shown, because it
  * is the one held up to the sky.
  *
  * The compass is listened to only while this is composed and the app is in
