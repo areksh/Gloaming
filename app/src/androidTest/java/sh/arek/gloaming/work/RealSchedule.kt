@@ -3,6 +3,8 @@ package sh.arek.gloaming.work
 import android.content.Context
 import sh.arek.gloaming.Graph
 import sh.arek.gloaming.data.BootAware
+import sh.arek.gloaming.data.credentialPreferences
+import sh.arek.gloaming.data.devicePreferences
 
 /**
  * Puts the phone's own poll schedule back after a test has moved it.
@@ -34,6 +36,11 @@ object RealSchedule {
      * Arms the alarm at the interval this phone is actually set to, or leaves
      * it unarmed if alerting is switched off here. The background location
      * refresh likewise, from the settings as they stand.
+     *
+     * And sees those settings onto the disk. The stores write with `apply`, in
+     * the background, and the last test's restore is followed at once by the
+     * end of the process: lost there, it left night vision on in the phone's
+     * own settings. An empty commit waits for what is outstanding.
      */
     fun restore(context: Context) {
         val settings = BootAware.pollSettings(context).read()
@@ -44,5 +51,7 @@ object RealSchedule {
         }
         // The suite runs unlocked, which is when BootReceiver arms this too.
         LocationAlarm.arm(context, Graph.settings(context).read())
+        check(credentialPreferences(context).edit().commit()) { "could not write the settings back" }
+        check(devicePreferences(context).edit().commit()) { "could not write the mirror back" }
     }
 }
