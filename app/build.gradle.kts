@@ -100,7 +100,7 @@ android {
         minSdk = 24
         targetSdk = 37
         versionCode = buildNumber ?: 1
-        versionName = "1.0.0-rc3"
+        versionName = "1.0.0-rc4"
         buildConfigField("String", "GIT_COMMIT", "\"$buildCommit\"")
         buildConfigField("boolean", "GIT_MODIFIED", "$buildModified")
 

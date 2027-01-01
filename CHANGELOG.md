@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc4] - 2027-01-01
+
 ### Changed
 
 - **Night vision dims the screen as far as the phone goes.** It asked for one
