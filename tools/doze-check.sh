@@ -84,10 +84,11 @@
 #                     knows where it is.
 #
 #   --settle N        minutes to let the app re-plan from the borrowed sky
-#                     before the watch starts (default 8). The seeded interval
-#                     arms the first wake; that poll is the one that reads the
-#                     new position and sets the real schedule, so the watch
-#                     begins after it rather than measuring it.
+#                     before the watch starts (default 8), or longer, up to half
+#                     an hour, if the system may deliver the first wake later
+#                     than that. The first poll after the seed is the one that
+#                     reads the new position and sets the real schedule, so the
+#                     watch begins after it rather than measuring it.
 #
 set -euo pipefail
 
@@ -99,9 +100,12 @@ BUCKET=""
 EXPECT_LATE=""
 OBSERVER=""
 SETTLE=8
-# The interval seeded purely to arm the first wake. Never the schedule under
-# test: that one is PollingPolicy's, and the settling poll below is what
-# replaces this with it.
+# The longest a settle may run however far out the pending wake is. Counted in
+# the darkness asked of the observer, so a long settle cannot run into dawn. The
+# wake armed for the settle has a deadline of about a quarter of an hour.
+SETTLE_LIMIT=30
+# The interval seeded to arm the first wake. Never the schedule under test: that
+# one is PollingPolicy's, and a poll that fell back to this one planned nothing.
 ARM_INTERVAL=2
 # The bucket the app was in before `--bucket` forced it, so `restore` can put it
 # back. Set before anything is forced, and empty when nothing was.
@@ -191,6 +195,31 @@ configured_interval() {
 # saying plainly that the device is left seeded. This is a harness for a test
 # phone; it says what it did and leaves it done.
 SEEDED=0
+
+# The record the app keeps of the last wake it armed: WakeRecordStore in
+# work/WakeAudit.kt.
+WAKE_RECORD="$DE_PREFS/wake.xml"
+
+# The minutes the app's last finished plan asked for, or nothing while the wake
+# pending is a provisional one. Both values from one read of the file, so they
+# cannot come from two different records.
+planned_minutes() {
+    as_app "cat $WAKE_RECORD 2>/dev/null" | tr -d '\r' | awk -F'"' '
+        /name="wake_complete"/ { complete = $4 }
+        /name="wake_asked_minutes"/ { asked = $4 }
+        END { if (complete == "true") print asked }' || true
+}
+
+# Drops the moment the last wake was armed for, so that opening the app arms a
+# fresh one at the seeded interval. With it there, opening keeps that moment
+# (PollAlarm.onOpen), which is right for the app and can be hours away: until
+# dusk, on a phone whose own sky is in daylight.
+#
+# Only while the app is stopped, as the seeding leaves it: a running one holds
+# the file in memory and would write the moment back.
+forget_last_wake() {
+    as_app "sed -i /wake_target_elapsed/d $WAKE_RECORD 2>/dev/null" || true
+}
 
 # Writes a whole settings object through the same path the settings screen uses.
 # Everything not being changed is passed straight back in.
@@ -419,12 +448,12 @@ fi
 
 # Borrowing a sky the app will poll under.
 #
-# The order matters. The position is seeded first, then the app is opened, which
-# is what arms a wake at the seeded interval (MainActivity schedules on start).
-# That first poll reads the new position and replaces the alarm with the one
-# PollingPolicy really wants - and it is that second alarm the watch is here to
-# measure, so the settle below waits for it rather than starting the clock on a
-# schedule that is about to be thrown away.
+# The order matters. The position is seeded first, then the wake the app had
+# planned is forgotten, then the app is opened, which arms one at the seeded
+# interval. The first poll reads the new position and replaces the alarm with the
+# one PollingPolicy really wants - and it is that second alarm the watch is here
+# to measure, so the settle below waits for it rather than starting the clock on
+# a schedule that is about to be thrown away.
 if [ -n "$OBSERVER" ]; then
     if ! adb shell pm list packages 2>/dev/null | tr -d '\r' | has "^package:${PACKAGE}.test$"; then
         echo "--observer seeds settings through the instrumentation APK, which is not" >&2
@@ -437,7 +466,7 @@ if [ -n "$OBSERVER" ]; then
             # top: a site whose dawn arrives during the last poll would have the
             # app re-plan to DAYLIGHT, and that gap reads exactly like a
             # deferral.
-            picked=$("$HERE/pick-observer.sh" --dark-for $((MINUTES + SETTLE + 60))) \
+            picked=$("$HERE/pick-observer.sh" --dark-for $((MINUTES + (SETTLE > SETTLE_LIMIT ? SETTLE : SETTLE_LIMIT) + 60))) \
                 || { echo "could not choose an observer" >&2; exit 1; }
             OBS_LAT=$(printf '%s' "$picked" | cut -f1)
             OBS_LON=$(printf '%s' "$picked" | cut -f2)
@@ -468,6 +497,14 @@ if [ -n "$OBSERVER" ]; then
         echo "  could not seed the borrowed position" >&2
         exit 1
     fi
+    forget_last_wake
+    # Every poll from here on reads the new position, because the seeding stops
+    # the app on its way out. Taken before the app is opened rather than when the
+    # settle begins: a poll that lands as the app opens counts, and a settle
+    # counting from its own start missed one and waited for the next, which was
+    # half an hour away.
+    seeded_at=$(adb shell date +%s 2>/dev/null | tr -d '\r')
+    [ -n "$seeded_at" ] || seeded_at=$(date +%s)
     # Opening the app is what arms the wake; HOME puts it back in the background
     # so the device can reach deep idle afterwards.
     adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
@@ -527,47 +564,46 @@ if [ "$idle_state" != "IDLE" ]; then
     exit 1
 fi
 
-# Let the seeded wake fire once, so the schedule being measured is the one
-# PollingPolicy chose from the borrowed sky rather than the two minutes used to
-# arm it. Done inside deep idle, because a poll that lands here is also the
-# first evidence that wakes are getting through at all.
+# Let one poll read the borrowed position, so the schedule being measured is the
+# one PollingPolicy chose from that sky.
 if [ -n "$OBSERVER" ]; then
+    # As long as the pending wake is allowed to take, and a little over for the
+    # poll itself, when that is longer than --settle.
+    settle_seconds=$((SETTLE * 60))
+    if [ -n "$ALARM_DUE" ] && [ $((ALARM_DUE + 120)) -gt "$settle_seconds" ]; then
+        settle_seconds=$((ALARM_DUE + 120))
+        if [ "$settle_seconds" -gt $((SETTLE_LIMIT * 60)) ]; then
+            settle_seconds=$(( (SETTLE > SETTLE_LIMIT ? SETTLE : SETTLE_LIMIT) * 60 ))
+        fi
+    fi
+    settle_minutes=$(( (settle_seconds + 59) / 60 ))
+
     printf '\n== Settling ==\n'
-    printf '  waiting up to %sm for the first poll to re-plan from the new position\n' "$SETTLE"
-    settle_from=$(adb shell date +%s 2>/dev/null | tr -d '\r')
-    [ -n "$settle_from" ] || settle_from=$(date +%s)
-    settle_deadline=$(( $(date +%s) + SETTLE * 60 ))
+    printf '  waiting up to %sm for a poll to re-plan from the new position\n' "$settle_minutes"
+    settle_deadline=$(( $(date +%s) + settle_seconds ))
     polled=0
     settled=0
 
     # Two things have to happen, and waiting for the first is not waiting for
-    # the second. PollReceiver arms a provisional alarm at the seeded interval
-    # *before* it does any work, and only replaces it with the real one in its
-    # `finally`, after the pass and calendar checks have run too. Measured on
-    # this phone that is around thirty seconds after the outcome is logged:
+    # the second. PollReceiver arms a provisional alarm *before* it does any
+    # work, and only replaces it with the real one in its `finally`, after the
+    # pass and calendar checks have run too, around thirty seconds after the
+    # outcome is logged.
     #
-    #   11:08:36  poll outcome: Quiet(...) (next in 30m: QUIET)
-    #   11:08:50  pass check: ...
-    #   11:09:04  calendar check: ...
-    #
-    # So a settle that re-read the alarm the moment the outcome appeared caught
-    # the provisional one every time, and the watch then measured the two-minute
-    # arming interval while reporting it as the app's own schedule. The
-    # condition below is the honest one: wait until the pending request is
-    # longer than the interval used to arm it, which is what "the app has
-    # re-planned" actually means. ELEVATED_MINUTES is five, so any schedule the
-    # policy can choose clears the arming interval and its minute of slack.
-    arming_seconds=$((ARM_INTERVAL * 60 + 60))
+    # The app's own record says which of the two is pending: it is written
+    # incomplete with the provisional alarm and complete with the real one. The
+    # length of the request does not say, because the provisional alarm is never
+    # shorter than fifteen minutes (PollAlarm.provisionalMinutes).
     while [ "$(date +%s)" -lt "$settle_deadline" ]; do
         if [ "$polled" -eq 0 ] && adb logcat -d -b all -v epoch 2>/dev/null | tr -d '\r' \
-            | awk -v since="$settle_from" \
+            | awk -v since="$seeded_at" \
                 '/PollReceiver.*(poll outcome|skipping|poll failed)/ && int($1) >= since' \
             | has . ; then
             polled=1
         fi
         if [ "$polled" -eq 1 ]; then
-            asked_now=$(alarm_requested_seconds "$(poll_alarm)")
-            if [ -n "$asked_now" ] && [ "$asked_now" -gt "$arming_seconds" ]; then
+            asked_minutes=$(planned_minutes)
+            if [ -n "$asked_minutes" ] && [ "$asked_minutes" -gt "$ARM_INTERVAL" ]; then
                 settled=1
                 break
             fi
@@ -583,18 +619,14 @@ if [ -n "$OBSERVER" ]; then
         # below compares against this, not against the arming interval.
         ALARM=$(poll_alarm)
         ALARM_DUE=$(alarm_due_seconds "$ALARM")
-        ALARM_ASKED=$(alarm_requested_seconds "$ALARM")
-        # Read in the moment after the reschedule, so this one is the interval
-        # itself rather than a countdown part way through it.
         pass "the app re-planned from the borrowed sky"
-        printf '  it now asks to wake every %sm %ss\n' \
-            "$((ALARM_ASKED / 60))" "$((ALARM_ASKED % 60))"
+        printf '  it asked for its next wake in %sm\n' "$asked_minutes"
     elif [ "$polled" -eq 1 ]; then
-        fail "a poll landed but the schedule stayed at the arming interval" \
-            "The poll most likely failed and fell back to the flat interval, so there is no plan from the borrowed sky to measure. Check ./go log."
+        fail "a poll landed but set no schedule of its own" \
+            "The poll most likely failed or never finished, so there is no plan from the borrowed sky to measure. Check ./go log."
     else
-        fail "no poll landed in ${SETTLE}m of deep Doze, so nothing re-planned" \
-            "The watch below would measure the arming interval, not the app's own schedule."
+        fail "no poll landed in ${settle_minutes}m of deep Doze, so nothing re-planned" \
+            "The watch below would measure a schedule from before the borrowed sky."
     fi
 fi
 

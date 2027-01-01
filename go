@@ -788,12 +788,16 @@ run_bfu_seeded() {
 # something is wrong with the app rather than with the waiting, and doze-check
 # says so in its own words a moment later - it has the better message and the
 # advice to go with it.
+#
+# `grep -c` and not `grep -q`, which stops at the first match and closes the
+# pipe on sed: under pipefail that failed every match, so this always waited its
+# full three minutes and then said nothing was pending.
 wait_for_poll_alarm() {
     local waited=0
     while [ "$waited" -lt 180 ]; do
         if adb shell dumpsys alarm 2>/dev/null | tr -d '\r' \
             | sed -n '1,/App Alarm history/p' \
-            | grep -q "walarm\*:${PACKAGE}/\.work\.PollReceiver"; then
+            | grep -c "walarm\*:${PACKAGE}/\.work\.PollReceiver" >/dev/null; then
             if [ "$waited" -gt 0 ]; then
                 echo "  the app re-armed its schedule ${waited}s after the reboot"
             fi
